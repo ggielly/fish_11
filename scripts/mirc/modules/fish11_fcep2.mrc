@@ -293,9 +293,14 @@ alias fish11_fcep2_sync {
   if ($left(%result, 12) == SYNC_REQUEST) {
     var %envelope = $gettok(%result, 2-, 32)
     echo $color(Mode text) -ts *** FiSH_11 FCEP-2: sync request generated
-    ; Send as NOTICE to known peers or relay
-    ; For now, display it
-    echo $color(Mode text) -ts *** FiSH_11 FCEP-2: %envelope
+    ; Send as NOTICE to the relay bot
+    if (%Fish11RelayNick) {
+      notice %Fish11RelayNick %envelope
+      echo $color(Mode text) -ts *** FiSH_11 FCEP-2: sent sync request to %Fish11RelayNick
+    }
+    else {
+      echo $color(Mode text) -ts *** FiSH_11 FCEP-2: %envelope
+    }
   }
   else {
     echo 4 -ts *** FiSH_11 FCEP-2 ERROR: %result
@@ -316,10 +321,10 @@ alias fish11_fcep2_state {
   
   if ($left(%result, 5) == STATE) {
     ; STATE channel=<ch> group_id=<gid> epoch=<n> in_conflict=<bool>
-    var %ch = $gettok(%result, 2, 61)
-    var %gid = $gettok(%result, 4, 61)
-    var %epoch = $gettok(%result, 6, 61)
-    var %conflict = $gettok(%result, 8, 61)
+    var %ch = $gettok($gettok(%result, 2, 32), 2, 61)
+    var %gid = $gettok($gettok(%result, 3, 32), 2, 61)
+    var %epoch = $gettok($gettok(%result, 4, 32), 2, 61)
+    var %conflict = $gettok($gettok(%result, 5, 32), 2, 61)
     
     echo $color(Mode text) -ts *** FiSH_11 FCEP-2 Group State:
     echo $color(Mode text) -ts   Channel: %ch

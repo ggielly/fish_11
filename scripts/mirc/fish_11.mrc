@@ -24,6 +24,9 @@ alias fish11_startup {
   %Fish11InjectDllFile = $qt(%exe_dir $+ fish_11_inject.dll)
   %Fish11DllFile = $qt(%exe_dir $+ fish_11.dll)
 
+  ; Relay bot nickname for FCEP-2 sync/backlog (set to your MLS test bot's nick)
+  %Fish11RelayNick = fish11_mls_bot
+
   echo 4 -a DEBUG : loading DLLs...
   echo 4 -a DEBUG : Fish11_InjectDllFile = %Fish11InjectDllFile
   echo 4 -a DEBUG : Fish11_DllFile = %Fish11DllFile
@@ -2606,7 +2609,14 @@ alias fish11_fcep2_sync {
   var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_SyncGroup, $1)
   if ($left(%result, 12) == SYNC_REQUEST) {
     echo $color(Mode text) -ts *** FiSH_11 FCEP-2: sync request generated
-    echo $color(Mode text) -ts *** FiSH_11 FCEP-2: $gettok(%result, 2-, 32)
+    var %envelope = $gettok(%result, 2-, 32)
+    if (%Fish11RelayNick) {
+      notice %Fish11RelayNick %envelope
+      echo $color(Mode text) -ts *** FiSH_11 FCEP-2: sent sync request to %Fish11RelayNick
+    }
+    else {
+      echo $color(Mode text) -ts *** FiSH_11 FCEP-2: %envelope
+    }
   }
   else { echo 4 -ts *** FiSH_11 FCEP-2 ERROR: %result }
 }
@@ -2617,10 +2627,10 @@ alias fish11_fcep2_state {
   var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_GetGroupState, $1)
   if ($left(%result, 5) == STATE) {
     echo $color(Mode text) -ts *** FiSH_11 FCEP-2 Group State:
-    echo $color(Mode text) -ts   Channel: $gettok(%result, 2, 61)
-    echo $color(Mode text) -ts   Group ID: $gettok(%result, 4, 61)
-    echo $color(Mode text) -ts   Epoch: $gettok(%result, 6, 61)
-    echo $color(Mode text) -ts   In Conflict: $gettok(%result, 8, 61)
+    echo $color(Mode text) -ts   Channel: $gettok($gettok(%result, 2, 32), 2, 61)
+    echo $color(Mode text) -ts   Group ID: $gettok($gettok(%result, 3, 32), 2, 61)
+    echo $color(Mode text) -ts   Epoch: $gettok($gettok(%result, 4, 32), 2, 61)
+    echo $color(Mode text) -ts   In Conflict: $gettok($gettok(%result, 5, 32), 2, 61)
   }
   elseif ($left(%result, 8) == NO_GROUP) {
     echo $color(Mode text) -ts *** FiSH_11 FCEP-2: no group for $1
