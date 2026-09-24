@@ -324,6 +324,12 @@ impl FragmentAssembler {
 
         // Single fragment = complete
         if fragment.count == 1 {
+            if fragment.data.len() > MAX_REASSEMBLY_SIZE {
+                return Err(Fcep2Error::RateLimit(format!(
+                    "Single fragment too large: {} bytes (max {})",
+                    fragment.data.len(), MAX_REASSEMBLY_SIZE
+                )));
+            }
             return Ok(Some(fragment.data.clone()));
         }
 

@@ -86,6 +86,14 @@ pub struct LoggingConfig {
 
 // ── Defaults ──────────────────────────────────────────────────────────────
 
+/// Generate a cryptographically random 32-byte key as a hex string.
+fn generate_random_key_hex() -> String {
+    use rand::RngCore;
+    let mut key = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut key);
+    hex::encode(key)
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
@@ -116,7 +124,7 @@ impl Default for AppConfig {
             },
             database: DatabaseConfig {
                 path: "./mls_bot_data".into(),
-                encryption_key: "CHANGE_ME_32_BYTES_SECRET_KEY!!".into(),
+                encryption_key: generate_random_key_hex(),
                 auto_compact: true,
             },
             logging: LoggingConfig { level: "info".into(), file: String::new() },
@@ -175,6 +183,15 @@ impl AppConfig {
         }
         if self.database.encryption_key.len() < 16 {
             anyhow::bail!("database.encryption_key must be at least 16 characters");
+        }
+        const KNOWN_PLACEHOLDERS: &[&str] = &[
+            "CHANGE_ME_32_BYTES_SECRET_KEY!!",
+            "CHANGE_ME",
+            "change_me",
+            "placeholder",
+        ];
+        if KNOWN_PLACEHOLDERS.contains(&self.database.encryption_key.as_str()) {
+            anyhow::bail!("database.encryption_key is a placeholder value - please set a real secret key");
         }
         match self.mls.mode.as_str() {
             "relay" | "full" | "master-key" => {}

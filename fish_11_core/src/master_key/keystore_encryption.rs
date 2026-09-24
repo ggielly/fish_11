@@ -12,23 +12,24 @@ const ENCRYPTED_KEYSTORE_HEADER: &str = "# FiSH_11_ENCRYPTED_KEYSTORE_V1\n";
 pub fn derive_system_specific_key() -> Result<[u8; 32], Box<dyn std::error::Error>> {
     use std::env;
 
-    use sha2::{Digest, Sha256};
+    use hkdf::Hkdf;
+    use sha2::Sha256;
 
     let hostname = env::var("COMPUTERNAME").or_else(|_| env::var("HOSTNAME")).unwrap_or_default();
     let username = env::var("USERNAME").or_else(|_| env::var("USER")).unwrap_or_default();
-    let current_dir =
-        env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let current_dir = env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
 
-    let mut seed = String::new();
-    seed.push_str(&hostname);
-    seed.push_str(&username);
-    seed.push_str(&current_dir);
-    seed.push_str("fish_11_keystore_encryption_salt");
+    let mut ikm = Vec::new();
+    ikm.extend_from_slice(hostname.as_bytes());
+    ikm.extend_from_slice(username.as_bytes());
+    ikm.extend_from_slice(current_dir.as_bytes());
 
-    let hash = Sha256::digest(seed.as_bytes());
-
+    let salt = b"fish_11_keystore_v1_salt";
+    let info = b"fish_11_keystore_encryption";
+    let hk = Hkdf::<Sha256>::new(Some(salt), &ikm);
     let mut key = [0u8; 32];
-    key.copy_from_slice(&hash);
+    hk.expand(info, &mut key).map_err(|e| format!("HKDF expansion failed: {}", e))?;
+
     Ok(key)
 }
 

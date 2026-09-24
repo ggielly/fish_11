@@ -54,6 +54,8 @@ pub fn change_master_password(
     password_verifier: Option<&str>,
 ) -> ChangePasswordResult<String> {
     use sha2::{Digest, Sha256};
+    use subtle::ConstantTimeEq;
+    use zeroize::Zeroize;
 
     use crate::master_key::derivation::derive_master_key_with_salt;
     use crate::master_key::password_validation::PasswordValidator;
@@ -64,17 +66,26 @@ pub fn change_master_password(
 
     // Verify the current password by checking against the password verifier
     if let Some(verifier) = password_verifier {
-        let derived_key = derive_master_key_with_salt(current_password, Some(current_salt))
+        let mut derived_key = derive_master_key_with_salt(current_password, Some(current_salt))
             .map_err(|_| PasswordChangeError::CurrentPasswordIncorrect)?
             .0;
 
         let mut hasher = Sha256::new();
         hasher.update(&derived_key);
-        let key_hash = format!("{:x}", hasher.finalize());
+        let computed_hash = hasher.finalize();
 
-        if key_hash != verifier {
+        // Constant-time comparison against the stored hex verifier
+        let expected_bytes =
+            hex::decode(verifier).map_err(|_| PasswordChangeError::CurrentPasswordIncorrect)?;
+        if computed_hash.len() != expected_bytes.len()
+            || bool::from(computed_hash[..].ct_eq(&expected_bytes[..])) == false
+        {
+            derived_key.zeroize();
             return Err(PasswordChangeError::CurrentPasswordIncorrect);
         }
+
+        // Zeroize intermediate derived key
+        derived_key.zeroize();
     } else {
         // If no verifier exists, we can't properly verify the password
         // This might be the first time setting up the master key
@@ -100,8 +111,12 @@ pub fn change_master_password(
 
 /// Verify a password without changing it
 pub fn verify_password(password: &str) -> bool {
-    // We can't directly verify without storing a password verifier,
-    // but we can try to derive the key to see if it works
+    // Argon2 derivation succeeds for any non-empty input.
+    // A real verifier requires a stored hash to compare against.
+    // This function checks that the password is non-empty and can be hashed.
+    if password.is_empty() {
+        return false;
+    }
     derive_master_key(password).is_ok()
 }
 

@@ -9,12 +9,17 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use rand::RngCore;
+
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use rand::RngCore;
 
 use super::types::EnvelopeKind;
 use crate::unified_error::DllError;
+
+fn decode_unpadded_b64(input: &str) -> std::result::Result<Vec<u8>, DllError> {
+    Ok(URL_SAFE_NO_PAD.decode(input)?)
+}
 
 // ===== Constants (RFC Section 8.4 / 10.3) ──────────────────────────
 
@@ -80,24 +85,30 @@ pub fn check_line_budget(command: &str, destination: &str, line: &str) -> Result
 
 // ===== Encode / Decode Helpers ─────────────────────────────────────
 
-/// Decode strict unpadded Base64Url string (RFC 4648 Section 5)
-fn decode_unpadded_b64(input: &str) -> Result<Vec<u8>, DllError> {
-    if input.contains('=') {
+/// Decode Z85 string to bytes
+fn decode_z85(input: &str) -> Result<Vec<u8>, DllError> {
+    if input.is_empty() {
         return Err(DllError::InvalidInput {
-            param: "base64url".to_string(),
-            reason: "Base64Url padding is strictly prohibited".to_string(),
+            param: "z85".to_string(),
+            reason: "Empty Z85 string".to_string(),
         });
     }
-    // Validate characters: alphanumeric, '-', '_'
-    if !input.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+    // Validate characters: only printable ASCII
+    if !input.bytes().all(|b| b.is_ascii_graphic()) {
         return Err(DllError::InvalidInput {
-            param: "base64url".to_string(),
-            reason: "Invalid unpadded base64url character".to_string(),
+            param: "z85".to_string(),
+            reason: "Invalid Z85 character (only printable ASCII allowed)".to_string(),
         });
     }
-    URL_SAFE_NO_PAD.decode(input.as_bytes()).map_err(|e| DllError::InvalidInput {
-        param: "base64url".to_string(),
-        reason: format!("Failed to decode Base64Url: {}", e),
+    if input.len() % 5 != 0 {
+        return Err(DllError::InvalidInput {
+            param: "z85".to_string(),
+            reason: format!("Z85 string length must be multiple of 5, got {}", input.len()),
+        });
+    }
+    z85::decode(input).map_err(|e| DllError::InvalidInput {
+        param: "z85".to_string(),
+        reason: format!("Failed to decode Z85: {}", e),
     })
 }
 

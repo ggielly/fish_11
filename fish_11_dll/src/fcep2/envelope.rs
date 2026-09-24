@@ -1,10 +1,7 @@
 //! FCEP-2 Transport Envelope Parser & Serializer
 //!
-//! Implements Base64Url (RFC 4648 Section 5 unpadded) parsing and formatting
+//! Implements Z85 (ZeroMQ/ RFC 32 binary-to-text) parsing and formatting
 //! for FCEP-2 envelopes (+FCEP2 <type> <group-id/id> <payload>).
-
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use super::types::EnvelopeKind;
 use crate::unified_error::DllError;
@@ -24,9 +21,9 @@ pub enum FcepEnvelope {
 impl FcepEnvelope {
     /// Encode a standard FCEP-2 envelope into printable ASCII string (`+FCEP2 <kind> <target-id> <payload>`)
     pub fn encode_standard(kind: EnvelopeKind, target_id: &[u8], payload: &[u8]) -> String {
-        let target_b64 = URL_SAFE_NO_PAD.encode(target_id);
-        let payload_b64 = URL_SAFE_NO_PAD.encode(payload);
-        format!("+FCEP2 {} {} {}", kind.to_char(), target_b64, payload_b64)
+        let target_z85 = z85::encode(target_id);
+        let payload_z85 = z85::encode(payload);
+        format!("+FCEP2 {} {} {}", kind.to_char(), target_z85, payload_z85)
     }
 
     /// Encode a fragment FCEP-2 envelope (`+FCEP2 F <object-id> <index> <count> <kind> <fragment>`)
@@ -37,9 +34,9 @@ impl FcepEnvelope {
         kind: EnvelopeKind,
         fragment_payload: &[u8],
     ) -> String {
-        let obj_b64 = URL_SAFE_NO_PAD.encode(object_id);
-        let frag_b64 = URL_SAFE_NO_PAD.encode(fragment_payload);
-        format!("+FCEP2 F {} {} {} {} {}", obj_b64, index, count, kind.to_char(), frag_b64)
+        let obj_z85 = z85::encode(object_id);
+        let frag_z85 = z85::encode(fragment_payload);
+        format!("+FCEP2 F {} {} {} {} {}", obj_z85, index, count, kind.to_char(), frag_z85)
     }
 
     /// Parse a line text input into a `FcepEnvelope`
@@ -104,7 +101,7 @@ impl FcepEnvelope {
                 });
             }
 
-            let obj_id_raw = decode_unpadded_b64(parts[1])?;
+            let obj_id_raw = decode_z85(parts[1])?;
             if obj_id_raw.len() != 16 {
                 return Err(DllError::InvalidInput {
                     param: "fragment".to_string(),
@@ -160,7 +157,7 @@ impl FcepEnvelope {
                 DllError::InvalidInput { param: "fragment_kind".to_string(), reason }
             })?;
 
-            let fragment = decode_unpadded_b64(parts[5])?;
+            let fragment = decode_z85(parts[5])?;
 
             // Reject empty fragments (RFC Section 10.2: fragment must be non-empty)
             if fragment.is_empty() {
@@ -188,8 +185,8 @@ impl FcepEnvelope {
                 DllError::InvalidInput { param: "envelope_kind".to_string(), reason }
             })?;
 
-            let target_id = decode_unpadded_b64(parts[1])?;
-            let payload = decode_unpadded_b64(parts[2])?;
+            let target_id = decode_z85(parts[1])?;
+            let payload = decode_z85(parts[2])?;
 
             // Validation per RFC Section 8.2
             if (kind == EnvelopeKind::Application
@@ -224,33 +221,36 @@ pub fn is_fcep2_line(line: &str) -> bool {
     line.trim().starts_with(FCEP2_PREFIX)
 }
 
-/// Helper to decode strict unpadded Base64Url string (RFC 4648 Section 5)
-fn decode_unpadded_b64(input: &str) -> Result<Vec<u8>, DllError> {
+/// Helper to decode Z85 string to bytes
+fn decode_z85(input: &str) -> Result<Vec<u8>, DllError> {
     // Reject empty string
     if input.is_empty() {
         return Err(DllError::InvalidInput {
-            param: "base64url".to_string(),
-            reason: "Empty base64url string".to_string(),
+            param: "z85".to_string(),
+            reason: "Empty Z85 string".to_string(),
         });
     }
-    // Reject padding characters explicitly
-    if input.contains('=') {
+    // Validate Z85 characters: only printable ASCII excluding whitespace
+    if !input.bytes().all(|b| b.is_ascii_graphic()) {
         return Err(DllError::InvalidInput {
-            param: "base64url".to_string(),
-            reason: "Base64Url padding is strictly prohibited".to_string(),
+            param: "z85".to_string(),
+            reason: "Invalid Z85 character (only printable ASCII allowed)".to_string(),
         });
     }
-    // Validate characters: only base64url alphabet (A-Z, a-z, 0-9, -, _)
-    if !input.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+    // Z85 string length must be a multiple of 5
+    if input.len() % 5 != 0 {
         return Err(DllError::InvalidInput {
-            param: "base64url".to_string(),
-            reason: "Invalid base64url character (only A-Z, a-z, 0-9, -, _ allowed)".to_string(),
+            param: "z85".to_string(),
+            reason: format!(
+                "Z85 string length must be a multiple of 5, got {}",
+                input.len()
+            ),
         });
     }
 
-    URL_SAFE_NO_PAD.decode(input.as_bytes()).map_err(|e| DllError::InvalidInput {
-        param: "base64url".to_string(),
-        reason: format!("Failed to decode Base64Url: {}", e),
+    z85::decode(input).map_err(|e| DllError::InvalidInput {
+        param: "z85".to_string(),
+        reason: format!("Failed to decode Z85: {}", e),
     })
 }
 
@@ -300,8 +300,17 @@ mod tests {
     }
 
     #[test]
-    fn test_reject_padded_b64() {
-        let padded = "+FCEP2 A AQIDBAUGBwgJCgsMDQ4PEA== SGVsbG8=";
-        assert!(FcepEnvelope::parse(padded).is_err());
+    fn test_reject_invalid_z85() {
+        // Z85 rejects non-printable characters
+        let invalid = "+FCEP2 A !!!invalid!!! 1234567890abc";
+        assert!(FcepEnvelope::parse(invalid).is_err());
+    }
+
+    #[test]
+    fn test_z85_roundtrip_binary() {
+        let data = b"\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10";
+        let encoded = z85::encode(data);
+        let decoded = z85::decode(&encoded).unwrap();
+        assert_eq!(data.to_vec(), decoded);
     }
 }

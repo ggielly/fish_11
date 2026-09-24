@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key};
-use sha2::{Digest, Sha256};
+use zeroize::Zeroize;
 
 /// Primary Master Key - protects all other keys in the system
 #[derive(Debug, Clone)]
@@ -15,26 +15,27 @@ pub struct MasterKey {
 }
 
 impl MasterKey {
-    /// Create a new MasterKey from password and salt
+    /// Create a new MasterKey from password and salt using Argon2id
     pub fn new(password: &str, salt: &[u8]) -> Self {
-        let mut key_material = [0u8; 32];
-        let mut hasher = Sha256::new();
-        hasher.update(password.as_bytes());
-        hasher.update(salt);
-        let hash = hasher.finalize();
-        key_material.copy_from_slice(&hash[..32]);
-
+        // Convert salt bytes to base64 string for Argon2id
+        use base64::Engine as _;
+        let salt_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(salt);
+        let (key_material, _) =
+            crate::master_key::derivation::derive_master_key_with_salt(password, Some(&salt_b64))
+                .expect("Argon2id derivation should not fail with valid inputs");
         Self { key_material, salt: salt.to_vec(), is_unlocked: true }
     }
 
-    /// Derive a subkey for specific purpose (config, logs, etc.)
+    /// Derive a subkey for specific purpose (config, logs, etc.) using HKDF
     pub fn derive_subkey(&self, purpose: &str) -> [u8; 32] {
+        use hkdf::Hkdf;
+        use sha2::Sha256;
+
+        let full_context = format!("fish11:master:{}", purpose);
+        let hk = Hkdf::<Sha256>::new(None, &self.key_material);
         let mut subkey = [0u8; 32];
-        let mut hasher = Sha256::new();
-        hasher.update(&self.key_material);
-        hasher.update(purpose.as_bytes());
-        let hash = hasher.finalize();
-        subkey.copy_from_slice(&hash[..32]);
+        hk.expand(full_context.as_bytes(), &mut subkey)
+            .expect("HKDF expansion to 32 bytes should never fail");
         subkey
     }
 
@@ -78,9 +79,10 @@ impl MasterKey {
         nonce
     }
 
-    /// Lock the master key (clear from memory)
+    /// Lock the master key (zeroize from memory)
     pub fn lock(&mut self) {
-        self.key_material = [0u8; 32];
+        self.key_material.zeroize();
+        self.salt.zeroize();
         self.is_unlocked = false;
     }
 
@@ -92,6 +94,13 @@ impl MasterKey {
     /// Get the salt used for this key
     pub fn salt(&self) -> &[u8] {
         &self.salt
+    }
+}
+
+impl Drop for MasterKey {
+    fn drop(&mut self) {
+        self.key_material.zeroize();
+        self.salt.zeroize();
     }
 }
 

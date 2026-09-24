@@ -290,7 +290,10 @@ impl Fcep2Envelope {
 
     /// Check if a line is an FCEP-2 message.
     pub fn is_fcep2_line(line: &str) -> bool {
-        line.contains(FCEP2_PREFIX)
+        // Extract the trailing parameter after IRC prefix/command,
+        // then check if it starts with +FCEP2
+        line.split(" :").last().map_or(false, |t| t.starts_with(FCEP2_PREFIX))
+            || line.strip_prefix(FCEP2_PREFIX).is_some()
     }
 }
 

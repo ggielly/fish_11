@@ -49,6 +49,7 @@ pub struct RelayStore {
     data_dir: PathBuf,
     inner: Arc<RwLock<StoreInner>>,
     dirty: Arc<AtomicBool>,
+    encryption_key: Option<[u8; 32]>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -60,7 +61,7 @@ struct StoreInner {
 }
 
 impl RelayStore {
-    pub fn new<P: AsRef<Path>>(data_dir: P) -> Self {
+    pub fn new<P: AsRef<Path>>(data_dir: P, encryption_key: Option<[u8; 32]>) -> Self {
         let dir = data_dir.as_ref().to_path_buf();
         if !dir.exists() {
             let _ = std::fs::create_dir_all(&dir);
@@ -68,10 +69,17 @@ impl RelayStore {
 
         let store_file = dir.join("relay_store.json");
         let inner = if store_file.exists() {
-            std::fs::read_to_string(&store_file)
-                .ok()
-                .and_then(|c| serde_json::from_str(&c).ok())
-                .unwrap_or_default()
+            let raw = std::fs::read_to_string(&store_file).ok();
+            if let Some(ref content) = raw {
+                // Try to parse - if encrypted, decrypt first
+                if let Some(key) = &encryption_key {
+                    decrypt_and_parse(content, key).unwrap_or_default()
+                } else {
+                    serde_json::from_str(content).ok().unwrap_or_default()
+                }
+            } else {
+                StoreInner::default()
+            }
         } else {
             StoreInner::default()
         };
@@ -80,6 +88,7 @@ impl RelayStore {
             data_dir: dir,
             inner: Arc::new(RwLock::new(inner)),
             dirty: Arc::new(AtomicBool::new(false)),
+            encryption_key,
         }
     }
 
@@ -107,8 +116,14 @@ impl RelayStore {
         let final_path = dir.join("relay_store.json");
         let tmp_path = dir.join("relay_store.json.tmp");
 
+        let output = if let Some(ref key) = self.encryption_key {
+            encrypt_data(json.as_bytes(), key)?
+        } else {
+            json.into_bytes()
+        };
+
         // §19.3: write to temp file, flush, then atomic rename
-        tokio::fs::write(&tmp_path, json.as_bytes()).await?;
+        tokio::fs::write(&tmp_path, &output).await?;
         tokio::fs::rename(&tmp_path, &final_path).await?;
 
         Ok(())
@@ -315,4 +330,44 @@ impl RelayStore {
             .map(|log| log.iter().filter(|c| c.epoch > known_epoch).cloned().collect())
             .unwrap_or_default()
     }
+}
+
+use chacha20poly1305::aead::Aead;
+use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce};
+use rand::RngCore;
+
+fn encrypt_data(data: &[u8], key: &[u8; 32]) -> Result<Vec<u8>> {
+    let cipher = ChaCha20Poly1305::new(chacha20poly1305::Key::from_slice(key));
+    let mut nonce_bytes = [0u8; 12];
+    rand::thread_rng().fill_bytes(&mut nonce_bytes);
+    let nonce = Nonce::from_slice(&nonce_bytes);
+    let ciphertext = cipher.encrypt(nonce, data)
+        .map_err(|e| anyhow::anyhow!("Encryption failed: {}", e))?;
+    let mut result = Vec::with_capacity(12 + ciphertext.len());
+    result.extend_from_slice(&nonce_bytes);
+    result.extend_from_slice(&ciphertext);
+    Ok(result)
+}
+
+fn decrypt_data(encrypted: &[u8], key: &[u8; 32]) -> Result<Vec<u8>> {
+    if encrypted.len() < 13 {
+        anyhow::bail!("Encrypted data too short");
+    }
+    let cipher = ChaCha20Poly1305::new(chacha20poly1305::Key::from_slice(key));
+    let (nonce_bytes, ciphertext) = encrypted.split_at(12);
+    let nonce = Nonce::from_slice(nonce_bytes);
+    cipher.decrypt(nonce, ciphertext)
+        .map_err(|e| anyhow::anyhow!("Decryption failed: {}", e))
+}
+
+fn decrypt_and_parse(content: &str, key: &[u8; 32]) -> Option<StoreInner> {
+    // Try base64-encoded encrypted format first
+    use base64::Engine;
+    if let Ok(encrypted) = base64::engine::general_purpose::STANDARD.decode(content.trim()) {
+        if let Ok(decrypted) = decrypt_data(&encrypted, key) {
+            return serde_json::from_slice(&decrypted).ok();
+        }
+    }
+    // Fall back to plaintext JSON
+    serde_json::from_str(content).ok()
 }

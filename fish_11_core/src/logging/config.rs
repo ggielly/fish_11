@@ -62,7 +62,7 @@ impl LogConfig {
             console_output: false,
             console_level: LevelFilter::Off,
             enable_context: false,
-            mask_sensitive: false,
+            mask_sensitive: true,
             structured_logs: false,
             enable_metrics: false,
             include_target: false,
@@ -79,7 +79,7 @@ impl LogConfig {
             console_output: false,
             console_level: LevelFilter::Off,
             enable_context: false,
-            mask_sensitive: false,
+            mask_sensitive: true,
             structured_logs: false,
             enable_metrics: false,
             include_target: false,
@@ -120,7 +120,7 @@ mod tests {
         assert_eq!(config.file_path, PathBuf::from("fish11_inject.log"));
         assert!(!config.console_output);
         assert!(!config.enable_context);
-        assert!(!config.mask_sensitive);
+        assert!(config.mask_sensitive);
         assert!(config.include_source_location);
         assert!(!config.include_target);
     }
@@ -133,7 +133,7 @@ mod tests {
         assert_eq!(config.file_path, PathBuf::from("fish_11_dll.log"));
         assert!(!config.console_output);
         assert!(!config.enable_context);
-        assert!(!config.mask_sensitive);
+        assert!(config.mask_sensitive);
         assert!(config.include_source_location);
         assert!(!config.include_target);
     }

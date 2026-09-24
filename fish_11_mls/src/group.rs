@@ -142,6 +142,55 @@ pub fn remove_member(
     Ok((commit, GroupMode::PendingLocalCommit))
 }
 
+/// Propose a self-update to rotate the local device's leaf key.
+///
+/// This provides post-compromise security: after a key compromise,
+/// the device can heal by generating fresh key material.
+///
+/// Returns the Proposal message to broadcast and the new GroupMode.
+pub fn propose_self_update(
+    group: &mut MlsGroup,
+    mode: &GroupMode,
+    provider: &OpenMlsRustCrypto,
+    signer: &SignatureKeyPair,
+) -> Result<(MlsMessageOut, GroupMode)> {
+    if *mode != GroupMode::Active {
+        return Err(Fcep2Error::Mls(format!(
+            "Cannot propose self-update in mode {:?}: must be Active",
+            mode
+        )));
+    }
+
+    let (proposal, _) = group
+        .propose_self_update(provider, signer, LeafNodeParameters::default())
+        .map_err(|e| Fcep2Error::Mls(format!("Failed to propose self-update: {}", e)))?;
+
+    Ok((proposal, GroupMode::Active))
+}
+
+/// Commit pending proposals (including self-update proposals).
+///
+/// Returns the Commit message to broadcast and the new mode (PendingLocalCommit).
+pub fn commit_pending_proposals(
+    group: &mut MlsGroup,
+    mode: &GroupMode,
+    provider: &OpenMlsRustCrypto,
+    signer: &SignatureKeyPair,
+) -> Result<(MlsMessageOut, GroupMode)> {
+    if *mode != GroupMode::Active {
+        return Err(Fcep2Error::Mls(format!(
+            "Cannot commit proposals in mode {:?}: must be Active",
+            mode
+        )));
+    }
+
+    let (commit, _, _) = group
+        .commit_to_pending_proposals(provider, signer)
+        .map_err(|e| Fcep2Error::Mls(format!("Failed to commit pending proposals: {}", e)))?;
+
+    Ok((commit, GroupMode::PendingLocalCommit))
+}
+
 /// Join a group from a Welcome message with optional group ID validation.
 ///
 /// The Welcome must be received via NOTICE (never broadcast).

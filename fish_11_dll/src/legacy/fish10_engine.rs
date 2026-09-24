@@ -3,7 +3,7 @@
 //! This module provides an engine that can be registered with fish_inject
 //! to automatically detect and process FiSH 10 messages.
 
-use std::ffi::{CStr, CString};
+use std::ffi::CString;
 use std::sync::OnceLock;
 
 use fish_11_core::globals::FISH_INJECT_ENGINE_VERSION;
@@ -91,31 +91,19 @@ unsafe extern "C" fn fish10_on_outgoing_irc_line(
 ) -> *mut i8 {
     trace!("FiSH10 Engine: processing outgoing line on socket {}", socket);
 
-    if line.is_null() {
+    if line.is_null() || len == 0 {
         error!("FiSH10 Engine: received null pointer for outgoing line");
         return std::ptr::null_mut();
     }
 
     // Use len parameter to validate and create a slice
     // This is safer than relying solely on null termination
-    let line_str = if len > 0 {
-        // If len is provided, use it for validation
-        let slice = std::slice::from_raw_parts(line as *const u8, len);
-        match std::str::from_utf8(slice) {
-            Ok(s) => s.trim_end_matches('\0'),
-            Err(e) => {
-                error!("FiSH10 Engine: failed to convert outgoing line to UTF-8: {}", e);
-                return std::ptr::null_mut();
-            }
-        }
-    } else {
-        // Fallback to CStr for null-terminated strings
-        match CStr::from_ptr(line).to_str() {
-            Ok(s) => s,
-            Err(e) => {
-                error!("FiSH10 Engine: failed to convert outgoing line to UTF-8: {}", e);
-                return std::ptr::null_mut();
-            }
+    let slice = std::slice::from_raw_parts(line as *const u8, len);
+    let line_str = match std::str::from_utf8(slice) {
+        Ok(s) => s.trim_end_matches('\0'),
+        Err(e) => {
+            error!("FiSH10 Engine: failed to convert outgoing line to UTF-8: {}", e);
+            return std::ptr::null_mut();
         }
     };
 
@@ -221,31 +209,19 @@ unsafe extern "C" fn fish10_on_incoming_irc_line(
     #[cfg(debug_assertions)]
     trace!("FiSH10 Engine: processing incoming line on socket {}", socket);
 
-    if line.is_null() {
+    if line.is_null() || len == 0 {
         error!("FiSH10 Engine: received null pointer for incoming line");
         return std::ptr::null_mut();
     }
 
     // Use len parameter to validate and create a slice
     // This is safer than relying solely on null termination
-    let line_str = if len > 0 {
-        // If len is provided, use it for validation
-        let slice = std::slice::from_raw_parts(line as *const u8, len);
-        match std::str::from_utf8(slice) {
-            Ok(s) => s.trim_end_matches('\0'),
-            Err(e) => {
-                error!("FiSH10 Engine: failed to convert incoming line to UTF-8: {}", e);
-                return std::ptr::null_mut();
-            }
-        }
-    } else {
-        // Fallback to CStr for null-terminated strings
-        match CStr::from_ptr(line).to_str() {
-            Ok(s) => s,
-            Err(e) => {
-                error!("FiSH10 Engine: failed to convert incoming line to UTF-8: {}", e);
-                return std::ptr::null_mut();
-            }
+    let slice = std::slice::from_raw_parts(line as *const u8, len);
+    let line_str = match std::str::from_utf8(slice) {
+        Ok(s) => s.trim_end_matches('\0'),
+        Err(e) => {
+            error!("FiSH10 Engine: failed to convert incoming line to UTF-8: {}", e);
+            return std::ptr::null_mut();
         }
     };
 

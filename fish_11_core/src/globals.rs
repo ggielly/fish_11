@@ -61,7 +61,9 @@ pub static MIRC_BUFFER_SIZE: Mutex<usize> = Mutex::new(DEFAULT_MIRC_BUFFER_SIZE)
 
 /// In-memory master key for the key derivation system.
 /// This key is session-only and is never written to disk.
-pub static MASTER_KEY: Lazy<Mutex<Option<[u8; 32]>>> = Lazy::new(|| Mutex::new(None));
+/// Wrapped in `Zeroizing` so the key material is scrubbed on drop.
+pub static MASTER_KEY: Lazy<Mutex<Option<zeroize::Zeroizing<[u8; 32]>>>> =
+    Lazy::new(|| Mutex::new(None));
 
 // Maximum size of a message that can be encrypted/decrypted
 pub const MAX_MESSAGE_SIZE: usize = 4096;

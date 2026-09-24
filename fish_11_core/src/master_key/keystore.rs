@@ -12,7 +12,6 @@ use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use ini::Ini;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 /// Metadata associated with keys
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -75,9 +74,12 @@ impl Keystore {
     /// Create a new keystore with a random salt
     pub fn new() -> Self {
         use rand::RngCore;
+        use zeroize::Zeroize;
+
         let mut salt_bytes = [0u8; 32];
         rand::thread_rng().fill_bytes(&mut salt_bytes);
         let salt = general_purpose::STANDARD.encode(&salt_bytes);
+        salt_bytes.zeroize();
 
         Self {
             master_key_salt: salt,
@@ -392,35 +394,29 @@ impl Keystore {
     }
 
     /// Derive a system-specific encryption key for keystore protection
-    /// This key is derived from system-specific information and is not stored
+    /// This key is derived from system-specific information using HKDF and is not stored
     fn derive_keystore_encryption_key() -> Result<[u8; 32], Box<dyn std::error::Error>> {
         use std::env;
 
-        // Get system-specific information
-        let hostname = env::var("COMPUTERNAME").or_else(|_| env::var("HOSTNAME"));
-        let username = env::var("USERNAME").or_else(|_| env::var("USER"));
+        use hkdf::Hkdf;
+        use sha2::Sha256;
+
+        // Gather system entropy sources
+        let hostname = env::var("COMPUTERNAME").or_else(|_| env::var("HOSTNAME")).unwrap_or_default();
+        let username = env::var("USERNAME").or_else(|_| env::var("USER")).unwrap_or_default();
         let current_dir = env::current_dir()?;
 
-        // Create a seed from system information
-        let mut seed = String::new();
-        if let Ok(h) = hostname {
-            seed.push_str(&h);
-        }
-        if let Ok(u) = username {
-            seed.push_str(&u);
-        }
-        seed.push_str(&current_dir.to_string_lossy());
+        // Use HKDF with a fixed salt and system info as IKM
+        let mut ikm = Vec::new();
+        ikm.extend_from_slice(hostname.as_bytes());
+        ikm.extend_from_slice(username.as_bytes());
+        ikm.extend_from_slice(current_dir.to_string_lossy().as_bytes());
 
-        // Add some fixed salt for consistency
-        seed.push_str("fish_11_keystore_encryption_salt");
-
-        // Derive a 32-byte key using SHA-256
-        let mut hasher = Sha256::new();
-        hasher.update(seed.as_bytes());
-        let hash = hasher.finalize();
-
+        let salt = b"fish_11_keystore_v1_salt";
+        let info = b"fish_11_keystore_encryption";
+        let hk = Hkdf::<Sha256>::new(Some(salt), &ikm);
         let mut key = [0u8; 32];
-        key.copy_from_slice(&hash);
+        hk.expand(info, &mut key).map_err(|e| format!("HKDF expansion failed: {}", e))?;
 
         Ok(key)
     }
@@ -474,14 +470,19 @@ impl Keystore {
 
     /// Check if keystore data is encrypted
     fn is_encrypted_data(data: &[u8]) -> bool {
-        // Encrypted data should start with a random nonce (not all zeros)
-        if data.len() < 12 {
-            return false;
+        // Check for the encrypted keystore header first
+        if data.len() >= 12 {
+            // Encrypted data starts with a 12-byte random nonce (very unlikely to be valid UTF-8 text)
+            // Plaintext INI files start with section headers like '[MasterKey]'
+            let looks_like_ini = data.first().map_or(false, |&b| b == b'[' || b == b'#');
+            if looks_like_ini {
+                return false;
+            }
+            // Non-zero first 12 bytes AND doesn't look like INI => likely encrypted
+            let nonce = &data[0..12];
+            return !nonce.iter().all(|&b| b == 0);
         }
-
-        // Check if the first 12 bytes (nonce) are not all zeros
-        let nonce = &data[0..12];
-        !nonce.iter().all(|&b| b == 0)
+        false
     }
 }
 

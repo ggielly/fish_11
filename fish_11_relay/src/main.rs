@@ -145,7 +145,7 @@ async fn run_relay_bot(bridge: &DllBridge, config_path: &Path, insecure_cli: boo
     let app_config = AppConfig::load_or_create(config_path)?;
     app_config.validate()?;
     let insecure = insecure_cli || app_config.server.danger_accept_invalid_certs;
-    let store = RelayStore::new(&app_config.storage.data_dir);
+    let store = RelayStore::new(&app_config.storage.data_dir, None);
 
     // Start periodic persist and purge task (every 30s)
     let persist_store = store.clone();

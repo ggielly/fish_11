@@ -46,14 +46,9 @@ pub fn get_config_key() -> Option<ConfigKey> {
 
 /// Rotate all keys in the system
 pub fn rotate_all_keys() {
-    let master_key = {
-        let state = KEY_SYSTEM.lock().unwrap();
-        state.master_key.as_ref().cloned()
-    };
-
-    if let Some(master_key) = master_key {
-        let mut state = KEY_SYSTEM.lock().unwrap();
-        state.config_key = Some(ConfigKey::new_from_master(&master_key));
+    let mut state = KEY_SYSTEM.lock().unwrap();
+    if let Some(ref master_key) = state.master_key {
+        state.config_key = Some(ConfigKey::new_from_master(master_key));
     }
 }
 

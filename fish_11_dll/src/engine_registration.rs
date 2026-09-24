@@ -46,17 +46,15 @@ unsafe extern "C" fn get_network_name_impl(socket: u32) -> *mut c_char {
 }
 
 // Callback for outgoing messages (encryption)
-unsafe extern "C" fn on_outgoing(socket: u32, line: *const c_char, _len: usize) -> *mut c_char {
-    if line.is_null() {
+unsafe extern "C" fn on_outgoing(socket: u32, line: *const c_char, len: usize) -> *mut c_char {
+    if line.is_null() || len == 0 {
         #[cfg(debug_assertions)]
         log_debug!("Engine: received null line pointer, ignoring");
         return ptr::null_mut();
     }
 
-    // CRITICAL: use CStr::from_ptr (borrow) NOT CString::from_raw (take ownership)
-    //
-    // The caller (inject DLL) still owns this pointer!
-    let c_str = match std::ffi::CStr::from_ptr(line).to_str() {
+    // Borrow only the caller-provided `len` bytes; do not take ownership of or free the pointer.
+    let c_str = match std::str::from_utf8(std::slice::from_raw_parts(line.cast::<u8>(), len)) {
         Ok(s) => s,
         Err(e) => {
             log_error!("Invalid UTF-8 in outgoing line: {}", e);
@@ -102,17 +100,15 @@ unsafe extern "C" fn on_outgoing(socket: u32, line: *const c_char, _len: usize) 
 }
 
 // Callback for incoming messages (decryption)
-unsafe extern "C" fn on_incoming(socket: u32, line: *const c_char, _len: usize) -> *mut c_char {
-    if line.is_null() {
+unsafe extern "C" fn on_incoming(socket: u32, line: *const c_char, len: usize) -> *mut c_char {
+    if line.is_null() || len == 0 {
         #[cfg(debug_assertions)]
         log_debug!("Engine: received null line pointer for incoming message, ignoring");
         return ptr::null_mut();
     }
 
-    // CRITICAL: use CStr::from_ptr (borrow) NOT CString::from_raw (take ownership)
-    //
-    // The caller (inject DLL) still owns this pointer!
-    let c_str = match std::ffi::CStr::from_ptr(line).to_str() {
+    // Borrow only the caller-provided `len` bytes; do not take ownership of or free the pointer.
+    let c_str = match std::str::from_utf8(std::slice::from_raw_parts(line.cast::<u8>(), len)) {
         Ok(s) => s,
         Err(e) => {
             log_error!("Invalid UTF-8 in incoming line: {}", e);

@@ -6,6 +6,9 @@
 use std::fs;
 use std::path::Path;
 
+use chacha20poly1305::aead::Aead;
+use chacha20poly1305::{ChaCha20Poly1305, Key, KeyInit, Nonce};
+use rand::RngCore;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Fcep2Error, Result};
@@ -110,24 +113,67 @@ impl PersistedGroup {
     ///   passphrase or biometric key, using a random 12-byte nonce per write.
     /// - Never store the encryption key alongside the data.
     pub fn save(&self, path: &Path) -> Result<()> {
-        // TODO: Encrypt serialized_mls_group with AEAD before writing,
-        // using a key derived from a user secret (see security note above).
-        let json = serde_json::to_vec_pretty(self)
+        self.save_encrypted(path, None)
+    }
+
+    pub fn save_encrypted(&self, path: &Path, encryption_key: Option<&[u8; 32]>) -> Result<()> {
+        let mut group_to_save = self.clone();
+
+        // Encrypt serialized_mls_group if a key is provided
+        if let Some(key) = encryption_key {
+            let cipher = ChaCha20Poly1305::new(Key::from_slice(key));
+            let mut nonce_bytes = [0u8; 12];
+            rand::thread_rng().fill_bytes(&mut nonce_bytes);
+            let nonce = Nonce::from_slice(&nonce_bytes);
+
+            let ciphertext = cipher
+                .encrypt(nonce, group_to_save.serialized_mls_group.as_ref())
+                .map_err(|e| Fcep2Error::Persistence(format!("Encryption failed: {}", e)))?;
+
+            // Prepend nonce to ciphertext
+            let mut encrypted = Vec::with_capacity(12 + ciphertext.len());
+            encrypted.extend_from_slice(&nonce_bytes);
+            encrypted.extend_from_slice(&ciphertext);
+            group_to_save.serialized_mls_group = encrypted;
+            group_to_save.schema_version = 2; // Mark as encrypted
+        }
+
+        let json = serde_json::to_vec_pretty(&group_to_save)
             .map_err(|e| Fcep2Error::Persistence(format!("Serialization failed: {}", e)))?;
 
         // Use a unique temp file name to prevent race conditions
         let rand_suffix: u64 = rand::random();
         let temp_path = path.with_extension(format!("tmp.{}", rand_suffix));
 
-        // Write to temp file with write permissions, then fsync before rename
+        // Write to temp file with restricted permissions, then fsync before rename
         {
             use std::io::Write;
-            let mut file = fs::File::create(&temp_path)
-                .map_err(|e| Fcep2Error::Persistence(format!("Create temp failed: {}", e)))?;
-            file.write_all(&json)
+            let file = {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    fs::OpenOptions::new()
+                        .create(true)
+                        .write(true)
+                        .truncate(true)
+                        .mode(0o600)
+                        .open(&temp_path)
+                        .map_err(|e| Fcep2Error::Persistence(format!("Create temp failed: {}", e)))?
+                }
+                #[cfg(not(unix))]
+                {
+                    let f = fs::File::create(&temp_path)
+                        .map_err(|e| Fcep2Error::Persistence(format!("Create temp failed: {}", e)))?;
+                    f
+                }
+            };
+            let mut writer = std::io::BufWriter::new(file);
+            writer.write_all(&json)
                 .map_err(|e| Fcep2Error::Persistence(format!("Write failed: {}", e)))?;
+            writer.flush()
+                .map_err(|e| Fcep2Error::Persistence(format!("Flush failed: {}", e)))?;
             // fsync to force data to disk before rename (§19.3)
-            file.sync_all()
+            writer.get_ref().sync_all()
                 .map_err(|e| Fcep2Error::Persistence(format!("Sync temp failed: {}", e)))?;
         }
 
@@ -147,11 +193,37 @@ impl PersistedGroup {
 
     /// Load group state from disk.
     pub fn load(path: &Path) -> Result<Self> {
+        Self::load_encrypted(path, None)
+    }
+
+    pub fn load_encrypted(path: &Path, decryption_key: Option<&[u8; 32]>) -> Result<Self> {
         let json =
             fs::read(path).map_err(|e| Fcep2Error::Persistence(format!("Read failed: {}", e)))?;
 
-        serde_json::from_slice(&json)
-            .map_err(|e| Fcep2Error::Persistence(format!("Deserialization failed: {}", e)))
+        let mut loaded: PersistedGroup = serde_json::from_slice(&json)
+            .map_err(|e| Fcep2Error::Persistence(format!("Deserialization failed: {}", e)))?;
+
+        // Decrypt serialized_mls_group if schema_version >= 2 and key provided
+        if loaded.schema_version >= 2 {
+            if let Some(key) = decryption_key {
+                if loaded.serialized_mls_group.len() < 13 {
+                    return Err(Fcep2Error::Persistence("Encrypted group data too short".to_string()));
+                }
+                let cipher = ChaCha20Poly1305::new(Key::from_slice(key));
+                let (nonce_bytes, ciphertext) = loaded.serialized_mls_group.split_at(12);
+                let nonce = Nonce::from_slice(nonce_bytes);
+                let plaintext = cipher
+                    .decrypt(nonce, ciphertext)
+                    .map_err(|e| Fcep2Error::Persistence(format!("Decryption failed: {}", e)))?;
+                loaded.serialized_mls_group = plaintext;
+            } else {
+                return Err(Fcep2Error::Persistence(
+                    "Group is encrypted but no decryption key provided".to_string()
+                ));
+            }
+        }
+
+        Ok(loaded)
     }
 
     /// Clean up the outbox: discard entries older than OUTBOX_MAX_AGE_SECS.
