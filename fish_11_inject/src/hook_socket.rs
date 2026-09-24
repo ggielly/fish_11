@@ -7,9 +7,8 @@ use std::sync::{Arc, Mutex as StdMutex};
 use fish_11_core::globals::{
     CMD_JOIN, CMD_NOTICE, CMD_PRIVMSG, KEY_EXCHANGE_INIT, KEY_EXCHANGE_PUBKEY,
 };
-use log::{debug, error, info, trace, warn};
+use log::{debug, error, info, warn};
 use retour::{Function, GenericDetour};
-use sha2::{Digest, Sha256};
 use windows::Win32::Networking::WinSock::{
     SOCKADDR, SOCKET, SOCKET_ERROR, WSAEINTR, WSAEINVAL, WSAGetLastError, WSASetLastError,
 };
@@ -37,10 +36,6 @@ pub static RECV_HOOK: StdMutex<Option<GenericDetour<RecvFn>>> = StdMutex::new(No
 pub static SEND_HOOK: StdMutex<Option<GenericDetour<SendFn>>> = StdMutex::new(None);
 pub static CONNECT_HOOK: StdMutex<Option<GenericDetour<ConnectFn>>> = StdMutex::new(None);
 pub static CLOSESOCKET_HOOK: StdMutex<Option<GenericDetour<ClosesocketFn>>> = StdMutex::new(None);
-
-// Maximum number of bytes to preview in debug logs
-const MAXIMUM_PREVIEW_SIZE: usize = 64;
-//const TRACE_PREVIEW_SIZE: usize = 16;
 
 /// Copy the trampoline (original API) out of a detour. Callers must **drop the hook mutex**
 /// before invoking the returned pointer, or same-thread re-entry into the hook deadlocks on a
@@ -78,6 +73,10 @@ pub unsafe extern "system" fn hooked_recv(
     len: c_int,
     flags: c_int,
 ) -> c_int {
+    let _callback_guard = crate::HookCallbackGuard::enter();
+    if _callback_guard.is_stopping() {
+        return wsa_fail(WSAEINTR.0);
+    }
     #[cfg(debug_assertions)]
     info!("* hooked_recv() called for socket {}", s.0);
 
@@ -119,17 +118,7 @@ pub unsafe extern "system" fn hooked_recv(
             #[cfg(debug_assertions)]
             debug!("[RECV DEBUG] socket {}: received {} bytes from recv()", s.0, bytes_received);
 
-            // Log hex preview of first 64 bytes
-            let preview_len = std::cmp::min(MAXIMUM_PREVIEW_SIZE, data_slice.len());
-
-            debug!(
-                "[RECV DEBUG] socket {}: hex preview (first {} bytes): {:02X?}",
-                s.0,
-                preview_len,
-                &data_slice[..preview_len]
-            );
-
-            // Try to parse as UTF-8 and log sanitized version
+            // Try to parse as UTF-8 for protocol detection only
             if let Ok(text) = std::str::from_utf8(data_slice) {
                 // Check for network name in server greeting
                 if text.contains(" 005 ") {
@@ -143,15 +132,8 @@ pub unsafe extern "system" fn hooked_recv(
                     }
                 }
 
-                let sanitized: String = text
-                    .chars()
-                    .map(|c| {
-                        if c.is_control() && c != '\r' && c != '\n' && c != '\t' { '.' } else { c }
-                    })
-                    .collect();
-
                 #[cfg(debug_assertions)]
-                debug!("[RECV DEBUG] socket {}: UTF-8 content (sanitized): {:?}", s.0, sanitized);
+                debug!("[RECV DEBUG] socket {}: received UTF-8 data ({} bytes)", s.0, text.len());
 
                 // Check for IRC protocol markers
                 if text.contains(CMD_PRIVMSG)
@@ -225,15 +207,7 @@ pub unsafe extern "system" fn hooked_recv(
                     processed_buffer.len()
                 );
 
-                if let Ok(text) = std::str::from_utf8(&processed_buffer[..bytes_to_copy]) {
-                    info!("[RECV] {}: returning to mIRC: {}", s.0, text.trim_end());
-                } else {
-                    debug!(
-                        "[RECV DEBUG] socket {}: returning binary data (first 64 bytes): {:02X?}",
-                        s.0,
-                        &processed_buffer[..std::cmp::min(MAXIMUM_PREVIEW_SIZE, bytes_to_copy)]
-                    );
-                }
+                debug!("[RECV DEBUG] socket {}: returning {} processed bytes to mIRC", s.0, bytes_to_copy);
             }
         }
 
@@ -253,6 +227,10 @@ pub unsafe extern "system" fn hooked_send(
     len: c_int,
     flags: c_int,
 ) -> c_int {
+    let _callback_guard = crate::HookCallbackGuard::enter();
+    if _callback_guard.is_stopping() {
+        return wsa_fail(WSAEINTR.0);
+    }
     #[cfg(debug_assertions)]
     info!("* hooked_send() called for socket {}", s.0);
 
@@ -309,30 +287,6 @@ pub unsafe extern "system" fn hooked_send(
     {
         debug!("[SEND DEBUG] socket {}: sending {} bytes via send()", s.0, len);
 
-        let preview_len = std::cmp::min(MAXIMUM_PREVIEW_SIZE, data_slice.len());
-
-        debug!(
-            "[SEND DEBUG] socket {}: hex preview (first {} bytes): {:02X?}",
-            s.0,
-            preview_len,
-            &data_slice[..preview_len]
-        );
-
-        if let Ok(_text) = std::str::from_utf8(data_slice) {}
-    }
-
-    if data_slice.len() > 128 {
-        let mut hasher = Sha256::new();
-        hasher.update(data_slice);
-        let hash = hasher.finalize();
-
-        #[cfg(debug_assertions)]
-        trace!(
-            "Socket {}: [SEND HOOK] large buffer: len={} SHA256={:x}",
-            s.0,
-            data_slice.len(),
-            hash
-        );
     }
 
     // Check first packet for protocol detection
@@ -393,6 +347,10 @@ pub unsafe extern "system" fn hooked_connect(
     name: *const SOCKADDR,
     namelen: c_int,
 ) -> c_int {
+    let _callback_guard = crate::HookCallbackGuard::enter();
+    if _callback_guard.is_stopping() {
+        return wsa_fail(WSAEINTR.0);
+    }
     #[cfg(debug_assertions)]
     info!("* hooked_connect() called for socket {}", s.0);
 
@@ -446,6 +404,10 @@ pub unsafe extern "system" fn hooked_connect(
 
 /// Hook implementation for closesocket
 pub unsafe extern "system" fn hooked_closesocket(s: SOCKET) -> c_int {
+    let _callback_guard = crate::HookCallbackGuard::enter();
+    if _callback_guard.is_stopping() {
+        return wsa_fail(WSAEINTR.0);
+    }
     #[cfg(debug_assertions)]
     info!("* hooked_closesocket() called for socket {}", s.0);
     let socket_id = s.0 as u32;
@@ -549,7 +511,7 @@ unsafe fn uninstall_one_winsock_hook<T: Copy + Function>(
         }
     };
 
-    if let Some(hook) = guard.take() {
+    if let Some(hook) = guard.as_ref() {
         match hook.disable() {
             Ok(_) => info!("  - {}() hook disabled", hook_label),
             Err(e) => warn!("  - failed to disable {}() hook: {:?}", hook_label, e),
@@ -563,6 +525,21 @@ pub fn uninstall_socket_hooks() {
         uninstall_one_winsock_hook("connect", &CONNECT_HOOK);
         uninstall_one_winsock_hook("send", &SEND_HOOK);
         uninstall_one_winsock_hook("recv", &RECV_HOOK);
+    }
+}
+
+pub fn release_socket_hooks() {
+    release_one_socket_hook(&CLOSESOCKET_HOOK, "closesocket");
+    release_one_socket_hook(&CONNECT_HOOK, "connect");
+    release_one_socket_hook(&SEND_HOOK, "send");
+    release_one_socket_hook(&RECV_HOOK, "recv");
+}
+
+fn release_one_socket_hook<T: Function>(mutex: &StdMutex<Option<GenericDetour<T>>>, label: &'static str) {
+    match crate::lock_utils::try_lock_timeout(mutex, crate::lock_utils::UNINSTALL_HOOK_LOCK_TIMEOUT)
+    {
+        Ok(mut guard) => *guard = None,
+        Err(e) => error!("release_socket_hooks: failed to release {} hook: {}", label, e),
     }
 }
 

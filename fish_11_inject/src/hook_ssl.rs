@@ -228,6 +228,10 @@ pub unsafe fn store_ssl_mapping(ssl: *mut SSL, socket: SOCKET) {
 }
 
 pub unsafe extern "C" fn hooked_ssl_read(ssl: *mut SSL, buf: *mut u8, num: c_int) -> c_int {
+    let _callback_guard = crate::HookCallbackGuard::enter();
+    if _callback_guard.is_stopping() {
+        return -1;
+    }
     // Validate input pointers before any operation
     if ssl.is_null() {
         error!("hooked_ssl_read: ssl pointer is NULL");
@@ -275,37 +279,7 @@ pub unsafe extern "C" fn hooked_ssl_read(ssl: *mut SSL, buf: *mut u8, num: c_int
         let data_slice = std::slice::from_raw_parts(buf, bytes_read as usize);
 
         #[cfg(debug_assertions)]
-        {
-            if let Ok(text) = std::str::from_utf8(data_slice) {
-                // Simplified logging
-                trace!("SSL_read data: {}", text);
-            }
-        }
-
-        if let Ok(text) = std::str::from_utf8(data_slice) {
-            #[cfg(debug_assertions)]
-            info!(
-                "[TLS IN] {}: {} bytes: {}",
-                get_or_create_socket(socket_id, true).get_stats(),
-                bytes_read,
-                text.trim_end()
-            );
-        } else {
-            #[cfg(debug_assertions)]
-            info!(
-                "[TLS IN] {}: {} bytes (non-UTF8): {:02X?}",
-                get_or_create_socket(socket_id, true).get_stats(),
-                bytes_read,
-                &data_slice[..std::cmp::min(32, data_slice.len())]
-            );
-        }
-        #[cfg(debug_assertions)]
-        trace!(
-            "[h00k] hooked_ssl_read() decrypted data for socket {} ({} bytes): {:02X?}",
-            socket_id,
-            bytes_read,
-            &data_slice[..std::cmp::min(16, data_slice.len())]
-        );
+        info!("[TLS IN] socket {}: received {} plaintext bytes", socket_id, bytes_read);
     }
 
     let ssl_init_fn = match crate::lock_utils::try_lock_timeout(
@@ -395,9 +369,6 @@ pub unsafe extern "C" fn hooked_ssl_read(ssl: *mut SSL, buf: *mut u8, num: c_int
                 bytes_to_copy,
                 processed_buffer.len()
             );
-            if let Ok(text) = std::str::from_utf8(&processed_buffer[..bytes_to_copy]) {
-                trace!("[SSL_read] returning to app: {}", text.trim_end());
-            }
         }
     }
 
@@ -407,6 +378,10 @@ pub unsafe extern "C" fn hooked_ssl_read(ssl: *mut SSL, buf: *mut u8, num: c_int
 }
 
 unsafe extern "C" fn hooked_ssl_write(ssl: *mut SSL, buf: *const u8, num: c_int) -> c_int {
+    let _callback_guard = crate::HookCallbackGuard::enter();
+    if _callback_guard.is_stopping() {
+        return -1;
+    }
     // Validate input pointers before any operation
     if ssl.is_null() {
         error!("hooked_ssl_write: ssl pointer is NULL");
@@ -452,23 +427,8 @@ unsafe extern "C" fn hooked_ssl_write(ssl: *mut SSL, buf: *const u8, num: c_int)
     if num > 0 && !buf.is_null() {
         let data_slice = std::slice::from_raw_parts(buf, num as usize);
 
-        if let Ok(text) = std::str::from_utf8(data_slice) {
-            #[cfg(debug_assertions)]
-            info!(
-                "[TLS OUT] {}: {} bytes: {}",
-                get_or_create_socket(socket_id, true).get_stats(),
-                num,
-                text.trim_end()
-            );
-        } else {
-            #[cfg(debug_assertions)]
-            info!(
-                "[TLS OUT] {}: {} bytes (non-UTF8): {:02X?}",
-                get_or_create_socket(socket_id, true).get_stats(),
-                num,
-                &data_slice[..std::cmp::min(32, data_slice.len())]
-            );
-        }
+        #[cfg(debug_assertions)]
+        info!("[TLS OUT] socket {}: sending {} plaintext bytes", socket_id, num);
 
         let socket_info = get_or_create_socket(socket_id, true);
 
@@ -476,8 +436,6 @@ unsafe extern "C" fn hooked_ssl_write(ssl: *mut SSL, buf: *const u8, num: c_int)
             error!("Error processing outgoing SSL data: {:?}", e);
         }
 
-        #[cfg(debug_assertions)]
-        trace!("SSL_write() data: {:?}", data_slice);
     }
 
     let original_fn: SslWriteFn = {
@@ -655,7 +613,7 @@ unsafe fn uninstall_one_ssl_detour<T: Copy + Function>(
         }
     };
 
-    if let Some(hook) = guard.take() {
+    if let Some(hook) = guard.as_ref() {
         if let Err(e) = hook.disable() {
             error!("Failed to disable {} hook: {:?}", hook_label, e);
         }
@@ -682,14 +640,29 @@ pub fn uninstall_ssl_hooks() {
         uninstall_one_ssl_detour("SSL_free", &*SSL_FREE_HOOK);
     }
 
-    SslSocketMapping::clear();
+}
 
+pub fn release_ssl_hooks() {
+    release_ssl_hook("SSL_READ_HOOK", &*SSL_READ_HOOK);
+    release_ssl_hook("SSL_WRITE_HOOK", &*SSL_WRITE_HOOK);
+    release_ssl_hook("SSL_CONNECT_HOOK", &*SSL_CONNECT_HOOK);
+    release_ssl_hook("SSL_NEW_HOOK", &*SSL_NEW_HOOK);
+    release_ssl_hook("SSL_FREE_HOOK", &*SSL_FREE_HOOK);
+    SslSocketMapping::clear();
     clear_ssl_slot("ORIGINAL_SSL_READ", &*ORIGINAL_SSL_READ, None);
     clear_ssl_slot("ORIGINAL_SSL_WRITE", &*ORIGINAL_SSL_WRITE, None);
     clear_ssl_slot("ORIGINAL_SSL_CONNECT", &*ORIGINAL_SSL_CONNECT, None);
     clear_ssl_slot("ORIGINAL_SSL_NEW", &*ORIGINAL_SSL_NEW, None);
     clear_ssl_slot("ORIGINAL_SSL_FREE", &*ORIGINAL_SSL_FREE, None);
     clear_ssl_slot("SSL_HOOKS_INSTALLED", &*SSL_HOOKS_INSTALLED, false);
+}
+
+fn release_ssl_hook<T: Function>(label: &'static str, mutex: &StdMutex<Option<GenericDetour<T>>>) {
+    match crate::lock_utils::try_lock_timeout(mutex, crate::lock_utils::UNINSTALL_HOOK_LOCK_TIMEOUT)
+    {
+        Ok(mut guard) => *guard = None,
+        Err(e) => error!("release_ssl_hooks: failed to release {}: {}", label, e),
+    }
 }
 
 unsafe fn get_socket_from_ssl_context(ssl: *mut SSL) -> Option<u32> {

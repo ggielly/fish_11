@@ -4,8 +4,10 @@ use std::sync::PoisonError;
 use fish_11_core::logging;
 use log::{error, info, warn};
 use retour::GenericDetour;
-use windows::Win32::Foundation::FARPROC;
-use windows::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
+use windows::Win32::Foundation::{FARPROC, HMODULE};
+use windows::Win32::System::LibraryLoader::{
+    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GetModuleHandleA, GetModuleHandleExA, GetProcAddress,
+};
 use windows::core::PCSTR;
 
 use crate::hook_socket::{
@@ -55,6 +57,29 @@ pub fn init_logger() {
 
 /// Function to install all hooks
 pub fn install_hooks() -> Result<(), io::Error> {
+    {
+        let mut reference_held = crate::MODULE_REFERENCE_HELD
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !*reference_held {
+            let mut module = HMODULE::default();
+            let load_dll_address = crate::dll_interface::LoadDll as *const ();
+            unsafe {
+                GetModuleHandleExA(
+                    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                    PCSTR::from_raw(load_dll_address.cast()),
+                    &mut module,
+                )
+            }
+            .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?;
+            crate::RETAINED_MODULE_HANDLE.store(module.0, std::sync::atomic::Ordering::Release);
+            *reference_held = true;
+        }
+        let retained_handle = crate::RETAINED_MODULE_HANDLE.load(std::sync::atomic::Ordering::Acquire);
+        if !retained_handle.is_null() {
+            crate::DLL_HANDLE.store(retained_handle, std::sync::atomic::Ordering::Release);
+        }
+    }
     info!("Installing Winsock hooks :");
 
     #[cfg(debug_assertions)]
@@ -145,6 +170,8 @@ pub fn install_hooks() -> Result<(), io::Error> {
         )?;
         #[cfg(debug_assertions)]
         info!("install_hooks: closesocket hook installed");
+
+        crate::HOOKS_STOPPING.store(false, std::sync::atomic::Ordering::SeqCst);
 
         #[cfg(debug_assertions)]
         info!("install_hooks: resolving SSL functions...");
@@ -284,6 +311,7 @@ unsafe fn install_socket_hook<T: Copy + retour::Function>(
 /// Cleanup function for all hooks. This must be called at DLL unload
 pub fn cleanup_hooks() {
     info!("Cleaning up hooks :");
+    crate::HOOKS_STOPPING.store(true, std::sync::atomic::Ordering::SeqCst);
 
     // First uninstall SSL hooks
     uninstall_ssl_hooks();
@@ -292,6 +320,13 @@ pub fn cleanup_hooks() {
     // Then uninstall Winsock hooks
     uninstall_socket_hooks();
     info!("  * Socket hooks uninstalled");
+
+    while crate::ACTIVE_HOOK_CALLBACKS.load(std::sync::atomic::Ordering::SeqCst) != 0 {
+        std::thread::yield_now();
+    }
+
+    crate::hook_ssl::release_ssl_hooks();
+    crate::hook_socket::release_socket_hooks();
 
     info!("All h00kz cleaned up sucessfully !");
 }

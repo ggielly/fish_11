@@ -116,7 +116,11 @@ fn load_encrypted_config_from_file(config_path: &PathBuf) -> Result<FishConfig> 
     }
 
     let master_key = crate::dll_interface::fish11_masterkey::get_master_key_from_memory()
-        .ok_or_else(|| FishError::ConfigError("Keychain not available in memory - has it been unlocked?".to_string()))?;
+        .ok_or_else(|| {
+            FishError::ConfigError(
+                "Keychain not available in memory - has it been unlocked?".to_string(),
+            )
+        })?;
 
     let config_kek = derive_config_kek(&master_key);
 

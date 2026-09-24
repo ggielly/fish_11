@@ -264,8 +264,6 @@ impl InjectEngines {
         }
         ptrs.insert(engine_addr, safe_engine.engine_name.clone());
 
-        drop(ptrs); // Release lock
-
         // Add to the appropriate engine list based on postprocessor flag
         if safe_engine.is_postprocessor {
             let mut post = self.post_engines.write();
@@ -283,6 +281,8 @@ impl InjectEngines {
             pre.push(safe_engine);
         }
 
+        drop(ptrs);
+
         true // Success
     }
 
@@ -297,7 +297,7 @@ impl InjectEngines {
         // Lock pointers map to check existence and remove
         let mut ptrs = self.registered_ptrs.lock();
 
-        let engine_name = match ptrs.remove(&engine_addr) {
+        let engine_name = match ptrs.get(&engine_addr).cloned() {
             Some(name) => name,
             None => {
                 warn!(
@@ -307,19 +307,25 @@ impl InjectEngines {
                 return false; // Not found
             }
         };
-        drop(ptrs); // Release lock
-
         info!("Unregistering engine: {}", engine_name);
 
         let pre_len_before = self.pre_engines.read().len();
         let post_len_before = self.post_engines.read().len();
 
-        self.pre_engines.write().retain(|e| e.engine_addr != engine_addr);
-        self.post_engines.write().retain(|e| e.engine_addr != engine_addr);
-
-        let pre_len_after = self.pre_engines.read().len();
-        let post_len_after = self.post_engines.read().len();
+        let pre_len_after = {
+            let mut pre = self.pre_engines.write();
+            pre.retain(|e| e.engine_addr != engine_addr);
+            pre.len()
+        };
+        let post_len_after = {
+            let mut post = self.post_engines.write();
+            post.retain(|e| e.engine_addr != engine_addr);
+            post.len()
+        };
         let removed_count = (pre_len_before - pre_len_after) + (post_len_before - post_len_after);
+
+        ptrs.remove(&engine_addr);
+        drop(ptrs);
 
         if removed_count == 0 {
             warn!(

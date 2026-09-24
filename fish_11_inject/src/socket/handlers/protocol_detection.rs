@@ -111,10 +111,7 @@ impl SocketInfo {
                     let cmd = text.to_ascii_uppercase();
 
                     if cmd == "NICK" || cmd == "USER" || cmd == "PASS" || cmd == "CAP " {
-                        trace!(
-                            "Socket {}: protocol detection - text '{}' suggests IRC :)",
-                            self.socket, cmd
-                        );
+                        trace!("Socket {}: protocol detection identified IRC", self.socket);
 
                         let mut state = self.state.write();
                         *state = SocketState::Connected; // Regular IRC connection

@@ -944,6 +944,7 @@ fn attempt_decryption(line: &str, network: Option<&str>) -> Option<String> {
 }
 
 type RegisterEngineFn = extern "C" fn(*const FishInjectEngine) -> i32;
+type UnregisterEngineFn = extern "C" fn(*const FishInjectEngine) -> i32;
 
 pub fn register_engine() {
     #[cfg(debug_assertions)]
@@ -1007,6 +1008,30 @@ pub fn register_engine() {
         } else {
             #[cfg(debug_assertions)]
             log_error!("Failed to register FiSH_11 engine. Error code : {}", result);
+        }
+    }
+}
+
+pub fn unregister_engine() {
+    unsafe {
+        let inject_dll_name = CString::new("fish_11_inject.dll").unwrap();
+        let h_module = match GetModuleHandleA(PCSTR(inject_dll_name.as_ptr() as *const u8)) {
+            Ok(handle) if !handle.0.is_null() => handle,
+            _ => return,
+        };
+
+        let unregister_fn_name = CString::new("UnregisterEngine").unwrap();
+        let unregister_fn = GetProcAddress(h_module, PCSTR(unregister_fn_name.as_ptr() as *const u8));
+        let Some(unregister_fn) = unregister_fn else {
+            log_error!("UnregisterEngine function not found in fish_11_inject.dll.");
+            return;
+        };
+
+        let unregister_engine_fn: UnregisterEngineFn = std::mem::transmute(unregister_fn);
+        let result = unregister_engine_fn(&FISH_INJECT_ENGINE);
+        if result != 0 {
+            #[cfg(debug_assertions)]
+            log_warn!("FiSH_11 engine was not registered during unload (result {}).", result);
         }
     }
 }

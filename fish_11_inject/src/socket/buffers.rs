@@ -52,12 +52,7 @@ impl SocketInfo {
                 if extend_result.is_err() {
                     warn!("Socket {}: failed to extend buffer with new data", self.socket);
                 } else {
-                    debug!(
-                        "Socket {}: write_received_data called, {} bytes: {:02X?}",
-                        self.socket,
-                        data.len(),
-                        &data[..std::cmp::min(32, data.len())]
-                    );
+                    debug!("Socket {}: buffered {} received bytes", self.socket, data.len());
                 }
             }
             None => {

@@ -48,12 +48,7 @@ impl SocketInfo {
             }
         };
 
-        trace!(
-            "Socket {}: [IN RAW] full received buffer ({} bytes): {:02X?}",
-            self.socket,
-            data.len(),
-            data
-        );
+        trace!("Socket {}: received {} raw bytes", self.socket, data.len());
 
         #[cfg(debug_assertions)]
         {
@@ -62,38 +57,12 @@ impl SocketInfo {
                 self.socket,
                 data.len()
             );
-            let preview_len = std::cmp::min(128, data.len());
-            debug!(
-                "[PROCESS_LINES DEBUG] socket {}: hex preview (first {} bytes): {:02X?}",
-                self.socket,
-                preview_len,
-                &data[..preview_len]
-            );
         }
 
         // Single UTF-8 validation for the entire buffer
         match std::str::from_utf8(&data) {
             Ok(data_str) => {
-                trace!("Socket {}: [IN RAW] UTF-8: {}", self.socket, data_str.trim_end());
-
-                #[cfg(debug_assertions)]
-                {
-                    let sanitized: String = data_str
-                        .chars()
-                        .take(256)
-                        .map(|c| {
-                            if c.is_control() && c != '\r' && c != '\n' && c != '\t' {
-                                '.'
-                            } else {
-                                c
-                            }
-                        })
-                        .collect();
-                    debug!(
-                        "[PROCESS_LINES DEBUG] socket {}: UTF-8 content preview (sanitized, first 256 chars): {:?}",
-                        self.socket, sanitized
-                    );
-                }
+                trace!("Socket {}: received UTF-8 data ({} bytes)", self.socket, data_str.len());
 
                 let mut lines_processed = 0;
                 let mut bytes_processed = 0;
@@ -117,15 +86,13 @@ impl SocketInfo {
                         continue;
                     }
 
-                    debug!("Socket {}: [IRC IN] {}", self.socket, line);
+                    debug!("Socket {}: received IRC line ({} bytes)", self.socket, line.len());
 
                     #[cfg(debug_assertions)]
                     {
                         debug!(
-                            "[PROCESS_LINES DEBUG] socket {}: processing IRC line ({} bytes): {:?}",
-                            self.socket,
-                            line.len(),
-                            line
+                            "[PROCESS_LINES DEBUG] socket {}: processing IRC line ({} bytes)",
+                            self.socket, line.len()
                         );
 
                         if line.contains(CMD_PRIVMSG) || line.contains(CMD_NOTICE) {

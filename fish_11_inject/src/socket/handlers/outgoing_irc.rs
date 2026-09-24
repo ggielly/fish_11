@@ -27,17 +27,12 @@ impl SocketInfo {
         }
 
         // Process the outgoing data through engines
-        trace!(
-            "Socket {}: [OUT RAW] full outgoing buffer ({} bytes): {:02X?}",
-            self.socket,
-            data.len(),
-            data
-        );
+        trace!("Socket {}: processing {} outgoing bytes", self.socket, data.len());
 
         // Single UTF-8 validation for the entire buffer
         match std::str::from_utf8(data) {
             Ok(data_str) => {
-                trace!("Socket {}: [OUT RAW] UTF-8: {}", self.socket, data_str.trim_end());
+                trace!("Socket {}: outgoing data is UTF-8 ({} bytes)", self.socket, data_str.len());
                 // Use try_lock to handle potential mutex poisoning gracefully
 
                 // Controlled scope for lock to ensure release
@@ -72,7 +67,7 @@ impl SocketInfo {
 
                                 // Skip empty lines
                                 if !line.is_empty() {
-                                    debug!("Socket {}: [IRC OUT] {}", self.socket, line.trim());
+                                    debug!("Socket {}: sending IRC line ({} bytes)", self.socket, line.len());
 
                                     // Process complete line - use scoped block to minimize lock holding time
                                     {
@@ -96,11 +91,7 @@ impl SocketInfo {
                                             // Lock released here
                                         }
 
-                                        trace!(
-                                            "Socket {}: engine modified outgoing line: {}",
-                                            self.socket,
-                                            buffer.trim_end()
-                                        );
+                                        trace!("Socket {}: engine modified outgoing line ({} bytes)", self.socket, buffer.len());
                                     }
 
                                     lines_processed += 1;
@@ -131,26 +122,11 @@ impl SocketInfo {
                 // Non-UTF8 data, likely binary/encrypted
                 trace!("Socket {}: [OUT RAW] non-UTF8 data", self.socket);
 
-                warn!(
-                    "Socket {}: failed to interpret outgoing data as UTF-8: {}. First 16 bytes: {:02X?}",
-                    self.socket,
-                    e,
-                    &data.iter().take(16).cloned().collect::<Vec<u8>>()
-                );
+                warn!("Socket {}: failed to interpret {} outgoing bytes as UTF-8: {}", self.socket, data.len(), e);
                 if self.is_ssl() && self.get_state() == SocketState::TlsHandshake {
-                    trace!(
-                        "Socket {}: [SSL OUT] sending TLS handshake data ({} bytes): {:02X?}",
-                        self.socket,
-                        data.len(),
-                        &data.iter().take(16).cloned().collect::<Vec<u8>>()
-                    );
+                    trace!("Socket {}: sending {} TLS handshake bytes", self.socket, data.len());
                 } else {
-                    trace!(
-                        "Socket {}: [BIN OUT] sending binary data ({} bytes): {:02X?}",
-                        self.socket,
-                        data.len(),
-                        &data.iter().take(16).cloned().collect::<Vec<u8>>()
-                    );
+                    trace!("Socket {}: sending {} binary bytes", self.socket, data.len());
                 }
                 Err(SocketError::Utf8Error(e))
             }
@@ -167,41 +143,6 @@ impl SocketInfo {
     }
 
     pub fn on_outgoing_irc_line(&self, socket: u32, line: &mut String) -> bool {
-        let mut modified = false;
-
-        // Process through normal engines first
-        for engine in self.engines.get_engines() {
-            let before = line.clone();
-            if !engine.is_postprocessor {
-                if engine.on_outgoing_irc_line(socket, line) {
-                    modified = true;
-                }
-            }
-            if modified {
-                trace!(
-                    "Socket {}: engine '{}' modified outgoing line:\n  before: {}\n  After:  {}",
-                    socket,
-                    engine.engine_name,
-                    before.trim_end(),
-                    line.trim_end()
-                );
-            } else {
-                trace!(
-                    "Socket {}: engine '{}' did not modify outgoing line:",
-                    socket, engine.engine_name
-                );
-            }
-        }
-
-        // Then through postprocessors
-        for engine in self.engines.get_engines() {
-            if engine.is_postprocessor {
-                if engine.on_outgoing_irc_line(socket, line) {
-                    modified = true;
-                }
-            }
-        }
-
-        modified
+        self.engines.on_outgoing_irc_line(socket, line)
     }
 }

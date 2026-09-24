@@ -241,10 +241,7 @@ fn decode_z85(input: &str) -> Result<Vec<u8>, DllError> {
     if input.len() % 5 != 0 {
         return Err(DllError::InvalidInput {
             param: "z85".to_string(),
-            reason: format!(
-                "Z85 string length must be a multiple of 5, got {}",
-                input.len()
-            ),
+            reason: format!("Z85 string length must be a multiple of 5, got {}", input.len()),
         });
     }
 

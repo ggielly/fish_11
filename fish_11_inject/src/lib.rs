@@ -26,7 +26,7 @@ mod ssl_detection;
 pub mod ssl_mapping;
 use std::ffi::c_void;
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicBool, AtomicPtr};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use buffer_pool::BufferPool;
@@ -47,6 +47,32 @@ pub(crate) static DISCARDED_SOCKETS: Lazy<Mutex<Vec<u32>>> = Lazy::new(|| Mutex:
 pub(crate) static ENGINES: Lazy<Mutex<Option<Arc<InjectEngines>>>> = Lazy::new(|| Mutex::new(None));
 pub(crate) static DLL_HANDLE: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 pub(crate) static MAX_MIRC_RETURN_BYTES: Lazy<Mutex<usize>> = Lazy::new(|| Mutex::new(4096));
+pub(crate) static ACTIVE_HOOK_CALLBACKS: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static HOOKS_STOPPING: AtomicBool = AtomicBool::new(true);
+// Keep callback code mapped because a thread can be routed into a detour just before it is disabled.
+pub(crate) static MODULE_REFERENCE_HELD: Mutex<bool> = Mutex::new(false);
+pub(crate) static RETAINED_MODULE_HANDLE: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+
+pub(crate) struct HookCallbackGuard {
+    stopping: bool,
+}
+
+impl HookCallbackGuard {
+    pub(crate) fn enter() -> Self {
+        ACTIVE_HOOK_CALLBACKS.fetch_add(1, Ordering::SeqCst);
+        Self { stopping: HOOKS_STOPPING.load(Ordering::SeqCst) }
+    }
+
+    pub(crate) fn is_stopping(&self) -> bool {
+        self.stopping
+    }
+}
+
+impl Drop for HookCallbackGuard {
+    fn drop(&mut self) {
+        ACTIVE_HOOK_CALLBACKS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 /// Global flags
 pub(crate) static LOADED: AtomicBool = AtomicBool::new(false);

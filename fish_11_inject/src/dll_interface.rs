@@ -181,6 +181,8 @@ pub extern "stdcall" fn LoadDll(loadinfo: *mut LOADINFO) -> c_int {
     if let Err(e) = install_hooks() {
         error!("Failed to set up Winsock hooks: {}", e);
 
+        cleanup_hooks();
+
         #[cfg(debug_assertions)]
         error!("LoadDll() : install_hooks() failed with error: {}", e);
 

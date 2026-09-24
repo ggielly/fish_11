@@ -306,6 +306,8 @@ pub extern "stdcall" fn LoadDll(load: *mut LOADINFO) -> BOOL {
 #[no_mangle]
 #[cfg(windows)]
 pub extern "stdcall" fn UnloadDll(_timeout: c_int) -> c_int {
+    crate::engine_registration::unregister_engine();
+
     // Log function entry with parameters
     crate::logging::log_function_entry("UnloadDll", Some(_timeout));
 
