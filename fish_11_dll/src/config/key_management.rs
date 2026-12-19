@@ -1,5 +1,6 @@
 use chrono::{Local, NaiveDateTime};
 use secrecy::ExposeSecret;
+use zeroize::Zeroizing;
 
 use crate::config::config_access::{with_config, with_config_mut};
 use crate::config::models::{EntryData, FishConfig};
@@ -156,6 +157,8 @@ fn get_key_internal(config: &FishConfig, nickname: &str, network: Option<&str>) 
     }
 
     // Fallback: if not found with specific network, try with @default
+    // NOTE: "@default" is the network-agnostic legacy bucket, not a different named
+    // network. A key stored for an explicit network is never used for another one.
     if network_name != "default" {
         let default_entry_key = format!("{}@default", normalized_nick);
         if let Some(entry) = config.entries.get(&default_entry_key) {
@@ -167,29 +170,6 @@ fn get_key_internal(config: &FishConfig, nickname: &str, network: Option<&str>) 
                 log_debug!("Key found with fallback to @default for {}", normalized_nick);
 
                 return base64_decode(key_str).map_err(FishError::from);
-            }
-        }
-    }
-
-    // Additional targeted fallback: when looking for default network specifically,
-    // if the key isn't found in default, search for any network for this nickname
-    if network_name == "default" {
-        // Search for keys in any network for this specific nickname
-        for (entry_key_full, entry_data) in &config.entries {
-            // Check if this entry key has the correct nickname regardless of network
-            if entry_key_full.starts_with(&format!("{}@", normalized_nick)) {
-                if let Some(ref key_str) = entry_data.key {
-                    // Check for expiration
-                    check_expiration(entry_data, &normalized_nick)?;
-
-                    #[cfg(debug_assertions)]
-                    log_debug!(
-                        "Key found with network fallback for '{}' (found in '{}')",
-                        normalized_nick,
-                        entry_key_full
-                    );
-                    return base64_decode(key_str).map_err(FishError::from);
-                }
             }
         }
     }
@@ -242,16 +222,14 @@ pub fn set_key(
         if !overwrite {
             if config.keys.contains_key(&normalized_nick) {
                 return Err(FishError::DuplicateEntry(normalized_nick.clone()));
-            } // Check for existing entries in the proper network format if not overwriting
-            let net = match network {
-                Some(n) => n.to_string(),
-                None => match networks::get_network_for_nick_internal(config, &normalized_nick) {
-                    Some(n) => n,
-                    None => ".".to_string(),
-                },
-            };
+            }
 
-            let entry_key = format!("{}:{}", net, nickname);
+            // Check for existing entries using the SAME format and network
+            // resolution as the insertion below: "nickname@network"
+            // (not "network:nickname").
+            let net = resolve_network_name(config, network, &normalized_nick, true);
+
+            let entry_key = format!("{}@{}", normalized_nick, net);
 
             #[cfg(debug_assertions)]
             log_debug!("Checking for existing key with entry: {}", entry_key);
@@ -704,9 +682,10 @@ pub fn get_our_keypair() -> Result<([u8; 32], [u8; 32])> {
         // Get the private key
         let private_key = match &config.our_private_key {
             Some(encoded) => {
-                let bytes = base64_decode(encoded).map_err(|_| {
+                // Zeroizing: the decoded private key bytes are wiped on drop.
+                let bytes = Zeroizing::new(base64_decode(encoded).map_err(|_| {
                     FishError::ConfigError("Invalid private key format".to_string())
-                })?;
+                })?);
 
                 if bytes.len() != 32 {
                     return Err(FishError::ConfigError("Invalid private key length".to_string()));
@@ -802,7 +781,8 @@ pub(crate) fn get_keypair_internal(
     // If we have both keys, return them
     if let (Some(private_b64), Some(public_b64)) = (&config.our_private_key, &config.our_public_key)
     {
-        let private_data = base64_decode(private_b64)?;
+        // Zeroizing: decoded private key bytes are wiped on drop (including early errors).
+        let private_data = Zeroizing::new(base64_decode(private_b64)?);
         let public_data = base64_decode(public_b64)?;
 
         if private_data.len() != 32 || public_data.len() != 32 {
