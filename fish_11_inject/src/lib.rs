@@ -24,6 +24,7 @@ mod pointer_validation;
 pub mod socket;
 mod ssl_detection;
 pub mod ssl_mapping;
+mod zeroize_utils;
 use std::ffi::c_void;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, AtomicPtr};
@@ -51,6 +52,28 @@ pub(crate) static MAX_MIRC_RETURN_BYTES: Lazy<Mutex<usize>> = Lazy::new(|| Mutex
 /// Global flags
 pub(crate) static LOADED: AtomicBool = AtomicBool::new(false);
 static VERSION_SHOWN: AtomicBool = AtomicBool::new(false);
+
+/// Opt-in flag for logging plaintext / decrypted IRC content.
+///
+/// Off by default: message content is sensitive (it may contain decrypted
+/// private messages). Set the `FISH11_LOG_SENSITIVE` environment variable to
+/// enable it for local debugging.
+pub(crate) static LOG_SENSITIVE_CONTENT: AtomicBool = AtomicBool::new(false);
+
+#[inline]
+pub(crate) fn sensitive_logging_enabled() -> bool {
+    LOG_SENSITIVE_CONTENT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Log a message only when sensitive-content logging is explicitly enabled.
+macro_rules! log_sensitive {
+    ($level:ident, $($arg:tt)*) => {
+        if $crate::sensitive_logging_enabled() {
+            log::$level!($($arg)*);
+        }
+    };
+}
+pub(crate) use log_sensitive;
 
 /// Version constants
 pub const FISH_INJECT_VERSION: u32 = 11;

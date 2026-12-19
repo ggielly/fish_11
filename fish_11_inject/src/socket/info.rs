@@ -112,6 +112,19 @@ impl SocketInfo {
     }
 }
 
+impl Drop for SocketInfo {
+    fn drop(&mut self) {
+        use crate::zeroize_utils::{zeroize_string, zeroize_vec, zeroize_vecdeque};
+
+        // `get_mut` needs no locking: we have exclusive access during drop.
+        zeroize_vec(self.received_buffer.get_mut());
+        zeroize_vecdeque(self.processed_incoming_buffer.get_mut());
+        zeroize_string(self.incoming_line_buffer.get_mut());
+        zeroize_string(self.outgoing_line_buffer.get_mut());
+        zeroize_vec(self.tls_handshake_buffer.get_mut());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;

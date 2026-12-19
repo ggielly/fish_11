@@ -15,6 +15,18 @@ use crate::{
     MIRC_HALT, MIRC_IDENTIFIER, VERSION_SHOWN,
 };
 
+/// Read the mIRC output buffer size, recovering from a poisoned mutex
+/// instead of panicking across the FFI boundary.
+fn max_mirc_return_bytes() -> usize {
+    match MAX_MIRC_RETURN_BYTES.lock() {
+        Ok(guard) => *guard,
+        Err(e) => {
+            error!("MAX_MIRC_RETURN_BYTES mutex poisoned; using its inner value");
+            *e.into_inner()
+        }
+    }
+}
+
 fn write_mirc_output_buffer(
     context: &str,
     data: *mut c_char,
@@ -62,7 +74,7 @@ pub struct LOADINFO {
 /// This function is called by mIRC, under this name.
 ///
 /// So this is the second entry point after DllMain().
-pub extern "stdcall" fn LoadDll(loadinfo: *mut LOADINFO) -> c_int {
+pub extern "system" fn LoadDll(loadinfo: *mut LOADINFO) -> c_int {
     init_logger();
 
     #[cfg(debug_assertions)]
@@ -98,8 +110,11 @@ pub extern "stdcall" fn LoadDll(loadinfo: *mut LOADINFO) -> c_int {
             guard
         }
         Err(e) => {
-            error!("LoadDll() : failed to lock MAX_MIRC_RETURN_BYTES: {}", e);
-            return MIRC_HALT;
+            error!(
+                "LoadDll() : MAX_MIRC_RETURN_BYTES mutex poisoned, recovering inner value: {}",
+                e
+            );
+            e.into_inner()
         }
     };
 
@@ -282,7 +297,7 @@ pub extern "system" fn UnloadDll(action: c_int) -> c_int {
 
 // Debug info function
 #[no_mangle]
-pub extern "C" fn FiSH11_InjectDebugInfo(
+pub extern "system" fn FiSH11_InjectDebugInfo(
     _hwnd: HWND,
     _hinst: HMODULE,
     data: *mut i8,
@@ -290,13 +305,18 @@ pub extern "C" fn FiSH11_InjectDebugInfo(
     _show: i32,
     _nopause: i32,
 ) -> i32 {
-    let max_bytes = *MAX_MIRC_RETURN_BYTES.lock().unwrap();
+    let max_bytes = max_mirc_return_bytes();
 
     // Collect socket statistics (DashMap - thread-safe iteration)
     let num_sockets = ACTIVE_SOCKETS.len();
 
-    //let discarded = DISCARDED_SOCKETS.load(Ordering::Relaxed);
-    let discarded = DISCARDED_SOCKETS.lock().unwrap().len();
+    let discarded = match DISCARDED_SOCKETS.lock() {
+        Ok(guard) => guard.len(),
+        Err(e) => {
+            error!("FiSH11_InjectDebugInfo() : DISCARDED_SOCKETS mutex poisoned: {}", e);
+            e.into_inner().len()
+        }
+    };
 
     // Get statistics from all sockets (DashMap iter is thread-safe)
     let mut stats = String::new();
@@ -341,7 +361,13 @@ pub extern "C" fn FiSH11_InjectDebugInfo(
         engine_list
     );
 
-    let c_command = CString::new(command).expect("Failed to create command string");
+    let c_command = match CString::new(command) {
+        Ok(command) => command,
+        Err(e) => {
+            error!("FiSH11_InjectDebugInfo() : failed to create CString: {}", e);
+            return MIRC_HALT;
+        }
+    };
 
     #[cfg(debug_assertions)]
     {
@@ -420,7 +446,7 @@ pub extern "system" fn FiSH11_InjectVersion(
         );
     }
 
-    let max_bytes = *MAX_MIRC_RETURN_BYTES.lock().unwrap();
+    let max_bytes = max_mirc_return_bytes();
     let src_len = data_str.as_bytes_with_nul().len();
 
     #[cfg(debug_assertions)]

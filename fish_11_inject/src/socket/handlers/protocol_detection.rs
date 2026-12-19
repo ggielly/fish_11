@@ -128,6 +128,102 @@ impl SocketInfo {
     }
 }
 
+impl SocketInfo {
+    /// Decide whether this socket carries IRC traffic.
+    ///
+    /// Once a socket is classified as IRC the classification is remembered in
+    /// its state. Unclassified sockets (DCC transfers, HTTP, binary streams)
+    /// must not be fed to the IRC engines: doing so corrupts their payload.
+    pub fn classify_irc_traffic(&self, data: &[u8]) -> bool {
+        if self.get_state() == SocketState::IrcIdentified {
+            return true;
+        }
+        if self.get_state() == SocketState::Closed {
+            return false;
+        }
+        if looks_like_irc(data) {
+            self.set_state(SocketState::IrcIdentified);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// Best-effort check that a chunk looks like IRC protocol traffic.
+///
+/// Requires the first line to be valid UTF-8 and to start either with an IRC
+/// prefix (`:server 001 ...`, `:nick!user PRIVMSG ...`) followed by a known
+/// command / numeric, or with a known client command (`NICK`, `PRIVMSG`, ...).
+/// Binary payloads (DCC file transfers) and HTTP requests fail this test.
+pub fn looks_like_irc(data: &[u8]) -> bool {
+    let line_end =
+        data.iter().position(|&b| b == b'\r' || b == b'\n').unwrap_or(data.len());
+    let line = &data[..std::cmp::min(line_end, 512)];
+
+    let line = match std::str::from_utf8(line) {
+        Ok(text) => text.trim_start(),
+        Err(_) => return false,
+    };
+
+    if line.is_empty() {
+        return false;
+    }
+
+    if let Some(rest) = line.strip_prefix(':') {
+        let mut parts = rest.splitn(3, ' ');
+        let _prefix = parts.next().unwrap_or("");
+        let command = parts.next().unwrap_or("");
+        return is_irc_command_word(command);
+    }
+
+    let command = line.split(' ').next().unwrap_or("");
+    is_irc_command_word(command)
+}
+
+/// Recognise IRC commands and numerics.
+fn is_irc_command_word(word: &str) -> bool {
+    if word.len() == 3 && word.bytes().all(|b| b.is_ascii_digit()) {
+        return true; // numeric reply, e.g. 001 / 005 / 433
+    }
+
+    const COMMANDS: &[&str] = &[
+        "PING",
+        "PONG",
+        "NICK",
+        "USER",
+        "PASS",
+        "CAP",
+        "AUTHENTICATE",
+        "STARTTLS",
+        "PRIVMSG",
+        "NOTICE",
+        "JOIN",
+        "PART",
+        "QUIT",
+        "MODE",
+        "TOPIC",
+        "WHO",
+        "WHOIS",
+        "WHOWAS",
+        "NAMES",
+        "LIST",
+        "ERROR",
+        "KICK",
+        "INVITE",
+        "AWAY",
+        "ISON",
+        "PROTOCTL",
+        "WEBIRC",
+        "TAGMSG",
+        "BATCH",
+        "ACK",
+        "NAK",
+    ];
+
+    COMMANDS.iter().any(|candidate| word.eq_ignore_ascii_case(candidate))
+}
+
 /// Check if data is a TLS handshake packet
 pub fn is_tls_handshake_packet(data: &[u8]) -> bool {
     // TLS handshake starts with content type 22 (handshake)
