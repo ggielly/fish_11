@@ -48,6 +48,9 @@ dll_function_identifier!(INI_GetBool, data, {
         "encrypt_action" => config.encrypt_action,
         "no_fish10_legacy" => config.no_fish10_legacy,
         "fish_prefix" => config.fish_prefix,
+        "auto_rekey" => config.auto_rekey,
+        "auto_rekey_join" => config.auto_rekey_join,
+        "bnc_strip_timestamps" => config.bnc_strip_timestamps,
         _ => default,
     };
 
@@ -73,6 +76,7 @@ dll_function_identifier!(INI_GetString, data, {
         "plain_prefix" => config.plain_prefix,
         "mark_encrypted" => config.mark_encrypted,
         "encryption_prefix" => config.encryption_prefix,
+        "bnc_network" => config.bnc_network,
         _ => default,
     };
 
@@ -144,6 +148,9 @@ dll_function_identifier!(INI_SetString, data, {
         "encryption_prefix" => {
             config.encryption_prefix = value.to_string();
         }
+        "bnc_network" => {
+            config.bnc_network = value.to_string();
+        }
         _ => {
             // Do not claim success for a setting that was not applied.
             log_debug!("INI_SetString: unknown configuration key '{}'", key);
@@ -208,6 +215,15 @@ dll_function_identifier!(INI_SetInt, data, {
         "fish_prefix" => {
             config.fish_prefix = value != 0;
         }
+        "auto_rekey" => {
+            config.auto_rekey = value != 0;
+        }
+        "auto_rekey_join" => {
+            config.auto_rekey_join = value != 0;
+        }
+        "bnc_strip_timestamps" => {
+            config.bnc_strip_timestamps = value != 0;
+        }
         _ => {
             // Do not claim success for a setting that was not applied.
             log_debug!("INI_SetInt: unknown configuration key '{}'", key);
@@ -244,6 +260,10 @@ mod tests {
             key_ttl: Some(0),
             encryption_prefix: "+FiSH".to_string(),
             fish_prefix: false,
+            auto_rekey: true,
+            auto_rekey_join: false,
+            bnc_network: String::new(),
+            bnc_strip_timestamps: true,
         };
         update_fish11_config(config).unwrap();
     }
