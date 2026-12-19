@@ -1,0 +1,348 @@
+diff --git a/scripts/mirc/fish_11.mrc b/scripts/mirc/fish_11.mrc
+index 9834e58..2378a41 100644
+--- a/scripts/mirc/fish_11.mrc
++++ b/scripts/mirc/fish_11.mrc
+@@ -16,2 +16,8 @@ on *:START: {
+ 
++; Keep the DLL's notion of the current network in sync with mIRC.
++on *:CONNECT: {
++  if (%Fish11DllFile == $null) return
++  noop $dll(%Fish11DllFile, FiSH11_SetNetwork, $network)
++}
++
+ alias fish11_startup {
+@@ -73,2 +79,4 @@ alias fish11_startup {
+   }
++  ; mIRC's file identifiers do not understand the \\?\ extended-length prefix.
++  %fish_config_file = $remove(%fish_config_file, $+($chr(92),$chr(92),?, $chr(92)))
+ 
+@@ -150,3 +158,3 @@ on *:NICK:{
+     ; Store the key under the new nickname
+-    var %set_result = $dll(%Fish11DllFile, FiSH11_SetKey, $+($network," ",$newnick," ",%old_nick_key))
++    var %set_result = $dll(%Fish11DllFile, FiSH11_SetKey, $+($network,$chr(32),$newnick,$chr(32),%old_nick_key))
+     if (%set_result && $left(%set_result, 6) != Error:) {
+@@ -154,3 +162,3 @@ on *:NICK:{
+       ; Remove the key from the old nickname to prevent reuse by another user
+-      noop $dll(%Fish11DllFile, FiSH11_FileDelKey, $+($network," ",$nick))
++      noop $dll(%Fish11DllFile, FiSH11_FileDelKey, $+($network,$chr(32),$nick))
+     }
+@@ -179,4 +187,4 @@ alias fish11_writekey {
+   var %msg
+-  var %is_base64 = $false
+-  if ($len(%key) == 44 && $regex(%key, /^[A-Za-z0-9+\/=]+$/)) %is_base64 = $true
++  var %is_base64 = 0
++  if (($len(%key) == 44) && ($regex(%key, /^[A-Za-z0-9+\/=]+$/))) { var %is_base64 = 1 }
+ 
+@@ -326,6 +334,6 @@ alias fish11_usechankey {
+     if ($left($1, 1) == # || $left($1, 1) == &) {
+-      %result = $dll(%Fish11DllFile, FiSH11_SetManualChannelKey, $+($1," ",%theKey))
++      %result = $dll(%Fish11DllFile, FiSH11_SetManualChannelKey, $+($1,$chr(32),%theKey))
+     }
+     else {
+-      %result = $dll(%Fish11DllFile, FiSH11_SetKey, $+($network," ",$1," ",%theKey))
++      %result = $dll(%Fish11DllFile, FiSH11_SetKey, $+($network,$chr(32),$1,$chr(32),%theKey))
+     }
+@@ -382,3 +390,3 @@ alias fish11_removekey {
+   ; Get result message from DLL
+-  var %msg = $dll(%Fish11DllFile, FiSH11_FileDelKey, $+($network," ",%cur_contact))
++  var %msg = $dll(%Fish11DllFile, FiSH11_FileDelKey, $+($network,$chr(32),%cur_contact))
+   
+@@ -480,6 +488,6 @@ alias fish11_file_list_keys {
+ alias -l fish11_isvalidkey {
+-  if ($1 == $null) return $false
+-  if ($left($1, 6) == Error:) return $false
+-  if ($len($1) < 4) return $false
+-  return $true
++  if ($1 == $null) return 0
++  if ($left($1, 6) == Error:) return 0
++  if ($len($1) < 4) return 0
++  return 1
+ }
+@@ -489,6 +497,6 @@ alias -l fish11_isvalidkey {
+ alias -l fish11_check_keyexpired {
+-  if ($left($1, 12) != KEY_EXPIRED) return $false
++  if ($left($1, 12) != KEY_EXPIRED) return 0
+   var %nick = $gettok($1, 2, 32)
+   echo $color(Error) -at *** FiSH_11: key for %nick has EXPIRED - use /fish11_X25519_INIT %nick to renew it
+-  return $true
++  return 1
+ }
+@@ -532,3 +540,3 @@ alias -l fish11_display_multiline_result {
+ ; Returns the colored fingerprint or $null if not available
+-; Also caches the result in %fish11.lastfingerprint.<target>
++; Also caches the result in the fish11.fp hash table.
+ alias -l fish11_GetColoredFingerprint {
+@@ -537,6 +545,7 @@ alias -l fish11_GetColoredFingerprint {
+   ; Check if there's a cached fingerprint first
+-  if (%fish11.lastfingerprint. $+ [ %target ] != $null) {
+-    return $($+(%,fish11.lastfingerprint.,%target),2)
+-  }
++  if (!$hget(fish11.fp)) hmake fish11.fp 20
++  if ($hget(fish11.fp, %target) != $null) {
++    return $hget(fish11.fp, %target)
+   
++  }
+   ; Get the fingerprint from DLL
+@@ -569,3 +578,3 @@ alias -l fish11_GetColoredFingerprint {
+   while (%i <= $numtok(%fp_only, 32)) {
+-    var %color = $gettok(%colors, (($i - 1) % 4) + 1, 32)
++    var %color = $gettok(%colors, $calc((($i - 1) % 4) + 1), 32)
+     var %colored_fp = %colored_fp $+ %color $+ $gettok(%fp_only, %i, 32)
+@@ -575,3 +584,3 @@ alias -l fish11_GetColoredFingerprint {
+   ; Cache the result
+-  set %fish11.lastfingerprint. $+ [ %target ] %colored_fp
++  hadd fish11.fp %target %colored_fp
+   
+@@ -826,8 +835,8 @@ on *:INPUT:*: {
+   ; Use window type check as primary method (more robust than character check)
+-  var %is_channel = $false
++  var %is_channel = 0
+   if ($window(%target).type == channel) {
+-    %is_channel = $true
++    %is_channel = 1
+   }
+   elseif ($left(%target, 1) == # || $left(%target, 1) == &) {
+-    %is_channel = $true
++    %is_channel = 1
+   }
+@@ -927,3 +936,3 @@ on *:INPUT:*: {
+ alias fish11_encrypt {
+-  if (!$1 || !$2) return
++  if (($1 == $null) || ($2 == $null)) return
+   ; FiSH11_EncryptMsg expects one data string: "<target> <message>"
+@@ -1028,3 +1037,3 @@ on ^*:TEXT:*:?:{
+       var %mark_pos = $fish11_GetIniIntValue(mark_position 1)
+-      var %mark_enc = $eval($fish11_GetIniValue(mark_encrypted), 1)
++      var %mark_enc = $fish11_mark_encrypted
+       if (%mark_enc == $null) { %mark_enc = $chr(183) }
+@@ -1058,3 +1067,3 @@ on ^*:TEXT:*:#:{
+       var %mark_pos = $fish11_GetIniIntValue(mark_position 1)
+-      var %mark_enc = $eval($fish11_GetIniValue(mark_encrypted), 1)
++      var %mark_enc = $fish11_mark_encrypted
+       if (%mark_enc == $null) { %mark_enc = $chr(183) }
+@@ -1076,26 +1085,2 @@ on ^*:TEXT:*:#:{
+ 
+-; === INCOMING PRIVATE NOTICES ===
+-on ^*:NOTICE:*:?:{
+-  ; Try to decrypt the message
+-  var %decrypted = $fish11_try_decrypt_incoming($nick, $1-)
+-  
+-  ; If decryption changed the message, display it and halt
+-  if (%decrypted != $1-) {
+-    var %show_decrypted = $dll(%Fish11DllFile, INI_GetBool, show_decrypted_messages 1)
+-    if (%show_decrypted != 0) {
+-      var %mark_pos = $fish11_GetIniIntValue(mark_position 1)
+-      var %mark_enc = $eval($fish11_GetIniValue(mark_encrypted), 1)
+-      if (%mark_enc == $null) { %mark_enc = $chr(183) }
+-
+-      if (%mark_pos == 2) {
+-        echo $color(Mode text) -t $nick %mark_enc $+ - $+ $nick $+ - %decrypted
+-      }
+-      else {
+-        echo $color(Mode text) -t $nick - $+ $nick $+ - %decrypted $+ $chr(32) $+ %mark_enc
+-      }
+-    }
+-    haltdef
+-    halt
+-  }
+-}
+ 
+@@ -1112,3 +1097,3 @@ on ^*:ACTION:*:?:{
+       var %mark_pos = $fish11_GetIniIntValue(mark_position 1)
+-      var %mark_enc = $eval($fish11_GetIniValue(mark_encrypted), 1)
++      var %mark_enc = $fish11_mark_encrypted
+       if (%mark_enc == $null) { %mark_enc = $chr(183) }
+@@ -1138,3 +1123,3 @@ on ^*:ACTION:*:#:{
+       var %mark_pos = $fish11_GetIniIntValue(mark_position 1)
+-      var %mark_enc = $eval($fish11_GetIniValue(mark_encrypted), 1)
++      var %mark_enc = $fish11_mark_encrypted
+       if (%mark_enc == $null) { %mark_enc = $chr(183) }
+@@ -1164,3 +1149,3 @@ on ^*:NOTICE:*:#:{
+       var %mark_pos = $fish11_GetIniIntValue(mark_position 1)
+-      var %mark_enc = $eval($fish11_GetIniValue(mark_encrypted), 1)
++      var %mark_enc = $fish11_mark_encrypted
+       if (%mark_enc == $null) { %mark_enc = $chr(183) }
+@@ -1230,22 +1215,27 @@ on *:JOIN:#:{
+ ; === FCEP-1 CHANNEL ENCRYPTION PROTOCOL HANDLERS ===
+-on ^*:NOTICE:+FiSH-CEP-KEY*:?:{
+-  var %num_tokens = $numtok($1-, 32)
+-  
++; Handles +FiSH-CEP-KEY notices. Called from the generic private NOTICE
++; handler: mIRC only dispatches the first matching NOTICE event per script.
++; $1 = sender nick, $2- = notice text
++alias fish11_handle_cep_notice {
++  var %sender = $1
++  var %text = $2-
++  var %num_tokens = $numtok(%text, 32)
++
+   ; Validate message format
+   if (%num_tokens < 4) {
+-    echo -s $chr(9) $+ $chr(160) $+ $chr(9604) FISH_11 : FCEP-1 ERROR : Invalid +FiSH-CEP-KEY format from $nick (expected 4 tokens, got %num_tokens $+ )
+-    halt
++    echo -s $chr(9) $+ $chr(160) $+ $chr(9604) FISH_11 : FCEP-1 ERROR : Invalid +FiSH-CEP-KEY format from %sender (expected 4 tokens, got %num_tokens $+ )
++    return
+   }
+-  
+-  var %channel = $2
+-  var %coordinator = $3
+-  var %wrapped_key = $4
+-  
++
++  var %channel = $gettok(%text, 2, 32)
++  var %coordinator = $gettok(%text, 3, 32)
++  var %wrapped_key = $gettok(%text, 4, 32)
++
+   ; SECURITY: Verify sender authenticity
+-  if ($nick != %coordinator) {
+-    echo -s $chr(9) $+ $chr(160) $+ $chr(9604) FiSH_11 : FCEP-1 SECURITY WARNING : key distribution from $nick claims to be from %coordinator - REJECTED
++  if (%sender != %coordinator) {
++    echo -s $chr(9) $+ $chr(160) $+ $chr(9604) FiSH_11 : FCEP-1 SECURITY WARNING : key distribution from %sender claims to be from %coordinator - REJECTED
+     echo -s $chr(9) $+ $chr(160) $+ $chr(9604) FiSH_11 : FCEP-1 : this may indicate an impersonation attack attempt!
+-    halt
++    return
+   }
+-  
++
+   ; Validate channel name format
+@@ -1253,8 +1243,8 @@ on ^*:NOTICE:+FiSH-CEP-KEY*:?:{
+     echo -s $chr(9) $+ $chr(160) $+ $chr(9604) FiSH_11 : FCEP-1 ERROR : invalid channel name format: %channel (must start with # or &)
+-    halt
++    return
+   }
+-  
++
+   ; Verify we have a pre-shared key with the coordinator
+   var %existing_key = $dll(%Fish11DllFile, FiSH11_FileGetKey, %coordinator)
+-  
++
+   if ($left(%existing_key, 6) == Error: || $len(%existing_key) < 4) {
+@@ -1267,8 +1257,8 @@ on ^*:NOTICE:+FiSH-CEP-KEY*:?:{
+     }
+-    halt
++    return
+   }
+-  
++
+   ; Process the channel key via DLL
+-  var %result = $dll(%Fish11DllFile, FiSH11_ProcessChannelKey, %channel %coordinator $nick %wrapped_key)
+-  
++  var %result = $dll(%Fish11DllFile, FiSH11_ProcessChannelKey, %channel %coordinator %sender %wrapped_key)
++
+   if (%result && $left(%result, 6) != Error:) {
+@@ -1279,4 +1269,2 @@ on ^*:NOTICE:+FiSH-CEP-KEY*:?:{
+   }
+-  
+-  halt
+ }
+@@ -1304,3 +1292,7 @@ alias fish11_initchannel {
+   echo $color(Mode text) -at *** FiSH_11 FCEP-1: Members to receive key: %members
+-  
++
++  ; The DLL needs to know who the coordinator is (to bind the wrapped key
++  ; and to skip ourselves in the member list).
++  noop $dll(%Fish11DllFile, FiSH11_SetNickname, $me)
++
+   var %result = $dll(%Fish11DllFile, FiSH11_InitChannelKey, %channel %members)
+@@ -1314,3 +1306,3 @@ alias fish11_initchannel {
+   var %i = 1
+-  var %has_commands = $false
++  var %has_commands = 0
+   
+@@ -1322,5 +1314,10 @@ alias fish11_initchannel {
+     if ($left(%part, 1) == /) {
+-      if ($left(%part, 8) == /notice ) {
+-        %part
+-        %has_commands = $true
++      if ($gettok(%part, 1, 32) == /notice) {
++        ; Execute only the expected /notice command: the raw string from
++        ; the DLL is never run as a command.
++        var %dest = $gettok(%part, 2, 32)
++        var %payload = $gettok(%part, 3-, 32)
++        if ($left(%payload, 1) == :) { var %payload = $right(%payload, $calc($len(%payload) - 1)) }
++        .notice %dest %payload
++        var %has_commands = 1
+       }
+@@ -1718,2 +1715,33 @@ on ^*:NOTICE:DH1080_FINISH*:?:{
+ 
++; === INCOMING PRIVATE NOTICES ===
++on ^*:NOTICE:*:?:{
++  ; Channel-key distribution notices are dispatched here because mIRC
++  ; only runs the first matching NOTICE event per script.
++  if ($left($1-, 13) == +FiSH-CEP-KEY) {
++    fish11_handle_cep_notice $nick $1-
++    halt
++  }
++  ; Try to decrypt the message
++  var %decrypted = $fish11_try_decrypt_incoming($nick, $1-)
++  
++  ; If decryption changed the message, display it and halt
++  if (%decrypted != $1-) {
++    var %show_decrypted = $dll(%Fish11DllFile, INI_GetBool, show_decrypted_messages 1)
++    if (%show_decrypted != 0) {
++      var %mark_pos = $fish11_GetIniIntValue(mark_position 1)
++      var %mark_enc = $fish11_mark_encrypted
++      if (%mark_enc == $null) { %mark_enc = $chr(183) }
++
++      if (%mark_pos == 2) {
++        echo $color(Mode text) -t $nick %mark_enc $+ - $+ $nick $+ - %decrypted
++      }
++      else {
++        echo $color(Mode text) -t $nick - $+ $nick $+ - %decrypted $+ $chr(32) $+ %mark_enc
++      }
++    }
++    haltdef
++    halt
++  }
++}
++
+ 
+@@ -1820,3 +1848,3 @@ menu channel {
+     fish11_showfingerprint $chan
+-    var %fp = %fish11.lastfingerprint. $+ [ $chan ]
++    var %fp = $hget(fish11.fp, $chan)
+     if (%fp != $null) {
+@@ -1872,3 +1900,3 @@ menu query {
+     fish11_showfingerprint $1
+-    var %fp = %fish11.lastfingerprint. $+ [ $1 ]
++    var %fp = $hget(fish11.fp, $1)
+     if (%fp != $null) {
+@@ -2143,3 +2171,3 @@ alias fish11_UpdateStatusIndicator {
+   
+-  if (!$window(%active).type) || ($window(%active).type !isin query channel) return
++  if (($window(%active).type == $null) || ($window(%active).type !isin query channel)) return
+   
+@@ -2162,3 +2190,3 @@ alias fish11_UpdateStatusIndicator {
+     
+-    unset %fish11.lastfingerprint. $+ [ %active ]
++    hdel fish11.fp %active
+   }
+@@ -2202,2 +2230,14 @@ alias fish11_SetIniIntValue {
+ ; only know the global fish_11 keys (plain_prefix, mark_*, process_*, ...).
++; Returns the incoming encryption mark. The INI file stores it as
++; "12$chr(183)" so the "$chr(N)" form is converted to the real character.
++alias -l fish11_mark_encrypted {
++  var %v = $fish11_GetIniValue(mark_encrypted)
++  if (%v == $null) return $chr(183)
++  if ($regex(%v, /\$chr\((\d+)\)/i)) {
++    var %code = $regml(1)
++    var %pat = $+($chr(36),chr,$chr(40),%code,$chr(41))
++    var %v = $replace(%v, %pat, $chr(%code))
++  }
++  return %v
++}
+ alias fish11_GetChannelIniValue {
+@@ -2264,3 +2304,3 @@ alias fish11_version {
+   
+-  if (!%raw_version_info) {
++  if (%raw_version_info == $null) {
+     echo -ts *** FiSH_11: ERROR - could not get version info from DLL.
+@@ -2300,3 +2340,3 @@ alias fish11_debug {
+   ; No network prefix: FileGetKey/FileDelKey below use the default network.
+-  noop $iif($isfile(%Fish11DllFile),$dll(%Fish11DllFile,FiSH11_SetKeyFromPlaintext,$+(%ftarget," ",%test_key)))
++  noop $iif($isfile(%Fish11DllFile),$dll(%Fish11DllFile,FiSH11_SetKeyFromPlaintext,$+(%ftarget,$chr(32),%test_key)))
+ 
+@@ -2436,3 +2476,3 @@ alias etopic {
+ 
+-  /topic $1-
++  /topic $active $1-
+ 

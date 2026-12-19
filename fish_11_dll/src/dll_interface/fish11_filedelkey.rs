@@ -12,11 +12,16 @@ dll_function_identifier!(FiSH11_FileDelKey, data, {
     let input_trimmed = input.trim();
 
     let parts: Vec<&str> = input_trimmed.splitn(2, ' ').collect();
-    let (network, nickname_raw) = if parts.len() == 2 {
-        (parts[0], parts[1])
+    // No explicit network: resolve against the current network (set by
+    // FiSH11_SetNetwork), never against a hardcoded "default" that would
+    // miss keys stored under the real network name.
+    let network_owned: String = if parts.len() == 2 {
+        parts[0].to_string()
     } else {
-        ("default", parts[0])
+        crate::get_current_network().unwrap_or_else(|| "default".to_string())
     };
+    let network = network_owned.as_str();
+    let nickname_raw = if parts.len() == 2 { parts[1] } else { parts[0] };
 
     let normalized_target = crate::utils::normalize_target(nickname_raw);
     let nickname = normalize_nick(normalized_target);
