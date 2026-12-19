@@ -52,7 +52,11 @@ impl SocketInfo {
                 if extend_result.is_err() {
                     warn!("Socket {}: failed to extend buffer with new data", self.socket);
                 } else {
-                    debug!("Socket {}: buffered {} received bytes", self.socket, data.len());
+                    debug!(
+                        "Socket {}: write_received_data called, {} bytes",
+                        self.socket,
+                        data.len()
+                    );
                 }
             }
             None => {
@@ -141,7 +145,78 @@ impl SocketInfo {
         self.processed_incoming_buffer.lock().iter().cloned().collect()
     }
 
-    pub fn clear_processed_buffer(&self) {
-        self.processed_incoming_buffer.lock().clear();
+    /// Drain only complete lines (ending with `\r\n`) from the processed
+    /// buffer, leaving any incomplete trailing data untouched.
+    ///
+    /// Copying and draining happen under a single lock, so another thread's
+    /// appended data can never be wiped by this operation. At most
+    /// `max_bytes` are returned, cut at the last complete line boundary.
+    pub fn take_complete_processed_lines(&self, max_bytes: usize) -> Vec<u8> {
+        if max_bytes == 0 {
+            return Vec::new();
+        }
+
+        let mut processed = self.processed_incoming_buffer.lock();
+        if processed.is_empty() {
+            return Vec::new();
+        }
+
+        let limit = std::cmp::min(max_bytes, processed.len());
+        let (first, second) = processed.as_slices();
+        let boundary = match last_crlf_boundary(first, second, limit) {
+            Some(boundary) => boundary,
+            None => return Vec::new(),
+        };
+
+        let mut taken = Vec::with_capacity(boundary);
+        for _ in 0..boundary {
+            if let Some(byte) = processed.pop_front() {
+                taken.push(byte);
+            } else {
+                break;
+            }
+        }
+        taken
     }
+
+    pub fn clear_processed_buffer(&self) {
+        let mut buffer = self.processed_incoming_buffer.lock();
+        crate::zeroize_utils::zeroize_vecdeque(&mut buffer);
+    }
+
+    /// Wipe and clear the raw received buffer.
+    pub fn clear_received_buffer(&self) {
+        let mut buffer = self.received_buffer.lock();
+        crate::zeroize_utils::zeroize_vec(&mut buffer);
+    }
+}
+
+/// Position just after the last `\r\n` within the first `limit` bytes of the
+/// concatenation of `first` and `second`.
+fn last_crlf_boundary(first: &[u8], second: &[u8], limit: usize) -> Option<usize> {
+    if limit == 0 {
+        return None;
+    }
+
+    let first_len = std::cmp::min(limit, first.len());
+    if let Some(position) = first[..first_len].windows(2).rposition(|w| w == b"\r\n") {
+        return Some(position + 2);
+    }
+
+    // A CRLF may span the two slices of a VecDeque.
+    let remaining = limit.saturating_sub(first_len);
+    if remaining == 0 || first_len != first.len() {
+        return None;
+    }
+
+    if !first.is_empty() && first[first.len() - 1] == b'\r' && !second.is_empty() && second[0] == b'\n'
+    {
+        return Some(first.len() + 1);
+    }
+
+    let second_len = std::cmp::min(remaining, second.len());
+    second[..second_len]
+        .windows(2)
+        .rposition(|w| w == b"\r\n")
+        .map(|position| first.len() + position + 2)
 }

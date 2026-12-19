@@ -15,7 +15,7 @@ const HKDF_PREFIX: &str = "fish11:";
 ///
 /// # Arguments
 /// * `password` - The user's master password
-/// * `salt` - The salt (if None, generates a new random salt)
+/// * `salt` - The base64 Argon2 salt string (if None, generates a new random salt)
 ///
 /// # Returns
 /// * `Result<([u8; 32], String), String>` - The derived 32-byte master key and the salt string

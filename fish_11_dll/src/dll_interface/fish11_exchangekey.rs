@@ -2,19 +2,17 @@ use std::ffi::c_char;
 use std::os::raw::c_int;
 use std::time::Instant;
 
-use rand::RngCore;
-use rand::rngs::OsRng;
 use secrecy::ExposeSecret;
 use subtle::ConstantTimeEq;
 
-use crate::config::{CONFIG, get_key, get_keypair, save_config, set_key, store_keypair};
+use crate::config::{CONFIG, get_keypair, save_config, store_keypair};
 use crate::crypto::KeyExchange;
 use crate::crypto::x25519::{X25519KeyExchange, X25519KeyPair, format_public_key};
 use crate::dll_interface::KEY_EXCHANGE_TIMEOUT_SECONDS;
 use crate::platform_types::{BOOL, HWND};
 use crate::unified_error::{DllError, DllResult};
 use crate::utils::{is_socket_connected, normalize_nick};
-use crate::{buffer_utils, dll_function_identifier, log_debug, log_error, log_info, log_warn};
+use crate::{buffer_utils, dll_function_identifier, log_debug, log_info, log_warn};
 
 dll_function_identifier!(FiSH11_ExchangeKey, data, {
     let overall_start = Instant::now();
@@ -63,32 +61,6 @@ dll_function_identifier!(FiSH11_ExchangeKey, data, {
         return Err(crate::unified_error::DllError::NotConnected(
             "Cannot perform key exchange when not connected to IRC".to_string(),
         ));
-    }
-
-    // Step 1: ensure key exists (may generate new key)
-    let step1_start = Instant::now();
-
-    #[cfg(debug_assertions)]
-    log_debug!("Starting ensure_key_exists...");
-
-    let key_was_generated = ensure_key_exists(&nickname)?;
-
-    if key_was_generated {
-        config_modified = true;
-    }
-
-    let step1_duration = step1_start.elapsed();
-
-    #[cfg(debug_assertions)]
-    log_debug!(
-        "Step 1 (ensure_key_exists) took {:?} - key_generated : {}",
-        step1_duration,
-        key_was_generated
-    );
-
-    #[cfg(debug_assertions)]
-    if step1_duration.as_millis() > 500 {
-        log_warn!("Step 1 took more than 500ms : {:?}", step1_duration);
     }
 
     // Timeout check 2
@@ -192,7 +164,7 @@ dll_function_identifier!(FiSH11_ExchangeKey, data, {
     // Return the formatted public key token directly so callers
     let total_duration = overall_start.elapsed();
 
-    if key_was_generated {
+    if keypair_was_generated {
         #[cfg(debug_assertions)]
         log_debug!(
             "Key exchange setup completed for {} (generated new key) in {:?}",
@@ -225,64 +197,6 @@ dll_function_identifier!(FiSH11_ExchangeKey, data, {
 });
 
 // ========== HELPER FUNCTIONS ==========
-
-/// Ensure a key exists for the given nickname, generating one if needed
-/// Returns (key_was_generated: bool)
-fn ensure_key_exists(nickname: &str) -> DllResult<bool> {
-    let lookup_start = Instant::now();
-    let existing_key = get_key(nickname, None);
-
-    #[cfg(debug_assertions)]
-    log_debug!("get_key_default lookup took {:?}", lookup_start.elapsed());
-
-    match existing_key {
-        Ok(_) => {
-            #[cfg(debug_assertions)]
-            log_debug!("Found existing key for {}", nickname);
-            Ok(false) // Key already existed
-        }
-        Err(_) => {
-            #[cfg(debug_assertions)]
-            log_debug!("No existing key found for {}, generating new key", nickname);
-
-            let keygen_start = Instant::now();
-            #[cfg(debug_assertions)]
-            log_debug!("Starting RNG for key generation...");
-
-            // Use the secure random key generator with retry logic
-            let key_bytes = generate_secure_random_key()?;
-
-            let keygen_duration = keygen_start.elapsed();
-            #[cfg(debug_assertions)]
-            log_debug!("RNG key generation took {:?}", keygen_duration);
-
-            #[cfg(debug_assertions)]
-            if keygen_duration.as_millis() > 200 {
-                log_warn!(
-                    "RNG took more than 200ms: {:?} - this may indicate entropy pool issues",
-                    keygen_duration
-                );
-            }
-
-            let store_start = Instant::now();
-            #[cfg(debug_assertions)]
-            log_debug!("Storing key in config...");
-
-            // Store the key with overwrite enabled (in-memory only, no disk I/O yet)
-            set_key(nickname, &key_bytes, None, true, true)?;
-
-            #[cfg(debug_assertions)]
-            log_debug!("set_key_default took {:?}", store_start.elapsed());
-
-            #[cfg(debug_assertions)]
-            log_debug!(
-                "Successfully generated and stored new key for {} (not yet saved to disk)",
-                nickname
-            );
-            Ok(true) // Key was generated
-        }
-    }
-}
 
 /// Get or generate our Curve25519 keypair for Diffie-Hellman key exchange
 /// Returns (keypair, was_generated: bool)
@@ -386,37 +300,6 @@ fn check_timeout(start_time: Instant, timeout: std::time::Duration, stage: &str)
     }
 }
 
-/// Generate a secure random key.
-///
-/// This function attempts to generate a random key using the system's RNG.
-/// If the RNG fails, it returns a critical error immediately rather than retrying,
-/// as RNG failures usually indicate a systemic issue that retries won't fix.
-fn generate_secure_random_key() -> DllResult<[u8; 32]> {
-    let start = Instant::now();
-
-    let result = std::panic::catch_unwind(|| {
-        let mut key_bytes = [0u8; 32];
-        let mut rng = OsRng;
-        rng.fill_bytes(&mut key_bytes);
-        key_bytes
-    });
-
-    match result {
-        Ok(k) => {
-            #[cfg(debug_assertions)]
-            log_debug!("RNG generation took {:?}", start.elapsed());
-            Ok(k)
-        }
-        Err(_) => {
-            // This is a critical security failure
-            log_error!("CRITICAL : system RNG failed (panic caught).");
-            Err(DllError::RngFailed {
-                context: "System random number generator failed (OsRng panic)".to_string(),
-            })
-        }
-    }
-}
-
 /// Validate a keypair using comprehensive checks
 fn validate_keypair(keypair: &X25519KeyPair) -> DllResult<()> {
     // Check for all-zero keys
@@ -428,11 +311,17 @@ fn validate_keypair(keypair: &X25519KeyPair) -> DllResult<()> {
         return Err(DllError::KeyInvalid { reason: "Private key is all zeros".to_string() });
     }
 
-    // Check if public key is on the curve (basic validation)
-    // MSB should be 0 for a valid Montgomery curve point
-    if keypair.public_key[31] & 0x80 != 0 {
+    // Verify the stored public key really is the one derived from the private
+    // key. RFC 7748 masks the MSB of the u-coordinate, so the MSB being set is
+    // NOT an invalid point and must not be rejected; the derivation check is
+    // what actually catches corrupted/mismatched key material.
+    let derived_public = x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(
+        *keypair.private_key.expose_secret(),
+    ));
+
+    if !bool::from(derived_public.as_bytes().ct_eq(&keypair.public_key)) {
         return Err(DllError::KeyInvalid {
-            reason: "public key is not a valid curve point".to_string(),
+            reason: "public key does not match the configured private key".to_string(),
         });
     }
 
@@ -491,45 +380,6 @@ mod tests {
     // Helper to read buffer content
     unsafe fn _read_buffer_content(buffer: *mut c_char) -> String {
         std::ffi::CStr::from_ptr(buffer).to_string_lossy().into_owned()
-    }
-
-    #[test]
-    fn test_ensure_key_exists_creates_new_key() {
-        let nickname = "test_new_user";
-
-        // Clean up any existing key first
-        let _ = crate::config::delete_key_default(nickname);
-
-        // Call ensure_key_exists
-        let result = ensure_key_exists(nickname);
-
-        assert!(result.is_ok());
-        assert_eq!(result.unwrap(), true); // Should return true since key was generated
-
-        // Verify key was actually stored
-        let retrieved = crate::config::get_key_default(nickname);
-        assert!(retrieved.is_ok());
-
-        // Clean up
-        let _ = crate::config::delete_key_default(nickname);
-    }
-
-    #[test]
-    fn test_ensure_key_exists_returns_existing_key() {
-        let nickname = "test_existing_user";
-        let key = [42u8; 32];
-
-        // Store a key first
-        let _ = crate::config::set_key_default(nickname, &key, true);
-
-        // Call ensure_key_exists
-        let result = ensure_key_exists(nickname);
-
-        assert!(result.is_ok());
-        assert_eq!(result.unwrap(), false); // Should return false since key already existed
-
-        // Clean up
-        let _ = crate::config::delete_key_default(nickname);
     }
 
     #[test]
@@ -653,28 +503,36 @@ mod tests {
     }
 
     #[test]
-    fn test_generate_secure_random_key() {
-        let result = generate_secure_random_key();
-        assert!(result.is_ok());
-
-        let key = result.unwrap();
-        assert_eq!(key.len(), 32);
-        assert_ne!(key, [0u8; 32]);
-    }
-
-    #[test]
-    fn test_generate_secure_random_key_uniqueness() {
-        let key1 = generate_secure_random_key().unwrap();
-        let key2 = generate_secure_random_key().unwrap();
-
-        assert_ne!(key1, key2);
-    }
-
-    #[test]
     fn test_validate_keypair_valid() {
         let keypair = crate::crypto::generate_keypair();
         let result = validate_keypair(&keypair);
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_validate_keypair_generated_public_key_is_canonical() {
+        // A Montgomery u-coordinate is < 2^255, so a locally generated public
+        // key always has bit 255 clear. RFC 7748 masks that bit on input, but
+        // it can never be set in our own canonical encoding.
+        let keypair = crate::crypto::generate_keypair();
+        assert_eq!(keypair.public_key[31] & 0x80, 0, "generated u-coordinate must have MSB clear");
+        assert!(validate_keypair(&keypair).is_ok());
+    }
+
+    #[test]
+    fn test_validate_keypair_rejects_mismatched_public_key() {
+        let mut keypair = crate::crypto::generate_keypair();
+
+        // Flip a bit so the stored public key no longer matches the private key.
+        keypair.public_key[0] ^= 0x01;
+
+        let result = validate_keypair(&keypair);
+        assert!(result.is_err(), "mismatched public key must be rejected");
+        if let Err(DllError::KeyInvalid { reason }) = result {
+            assert!(reason.contains("does not match"));
+        } else {
+            panic!("Expected KeyInvalid error");
+        }
     }
 
     #[test]
@@ -717,24 +575,6 @@ mod tests {
 
         let result = validate_keypair(&keypair);
         assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_ensure_key_exists_creates_and_persists_entry() {
-        let nickname = "testuser_persist";
-
-        // Clean up any existing key first
-        let _ = crate::config::delete_key_default(nickname);
-
-        let result = ensure_key_exists(nickname);
-        assert!(result.is_ok());
-
-        // Verify key was stored
-        let retrieved = crate::config::get_key_default(nickname);
-        assert!(retrieved.is_ok());
-
-        // Clean up
-        let _ = crate::config::delete_key_default(nickname);
     }
 
     #[test]

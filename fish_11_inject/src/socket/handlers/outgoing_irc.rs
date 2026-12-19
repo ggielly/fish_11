@@ -1,10 +1,25 @@
-use log::{debug, trace, warn};
+use log::{trace, warn};
 
 use crate::socket::info::SocketInfo;
-use crate::socket::state::{SocketError, SocketState};
+use crate::socket::state::SocketError;
+use crate::zeroize_utils::zeroize_string;
+
+/// Safety cap for a pending partial outgoing line. IRC lines are at most 512
+/// bytes, but clients pipeline data; if no CRLF arrives within this window the
+/// bytes are forwarded unchanged instead of being buffered forever.
+const MAX_PENDING_OUTGOING_BYTES: usize = 64 * 1024;
 
 impl SocketInfo {
-    pub fn on_sending(&self, data: &[u8]) -> Result<(), SocketError> {
+    /// Feed outgoing bytes through the IRC engines.
+    ///
+    /// Returns the bytes that must actually be transmitted in place of
+    /// `data`. When no engine is registered, the socket is not IRC-classified
+    /// or the payload is not UTF-8, the input is returned unchanged.
+    /// Incomplete trailing lines are buffered until their `\r\n` arrives (or
+    /// [`MAX_PENDING_OUTGOING_BYTES`] is reached), so an engine never sees
+    /// half a line. An empty return value means everything was buffered and
+    /// nothing must be sent yet.
+    pub fn on_sending(&self, data: &[u8]) -> Vec<u8> {
         // Using a safer pattern with try_lock to handle potential mutex poisoning
         let first_data = match self.stats.try_lock() {
             Some(mut stats) => {
@@ -23,114 +38,90 @@ impl SocketInfo {
 
         // Check for protocol detection if this is the first data being sent
         if first_data {
-            self.handle_protocol_detection(data)?;
+            if let Err(e) = self.handle_protocol_detection(data) {
+                trace!("Socket {}: protocol detection failed: {:?}", self.socket, e);
+            }
         }
 
-        // Process the outgoing data through engines
-        trace!("Socket {}: processing {} outgoing bytes", self.socket, data.len());
+        if data.is_empty() {
+            return Vec::new();
+        }
 
-        // Single UTF-8 validation for the entire buffer
-        match std::str::from_utf8(data) {
-            Ok(data_str) => {
-                trace!("Socket {}: outgoing data is UTF-8 ({} bytes)", self.socket, data_str.len());
-                // Use try_lock to handle potential mutex poisoning gracefully
+        // Only IRC-classified sockets are handed to the engine. DCC, HTTP and
+        // other binary protocols must pass through untouched.
+        if !self.classify_irc_traffic(data) {
+            return data.to_vec();
+        }
 
-                // Controlled scope for lock to ensure release
-                {
-                    // Append to line buffer
-                    match self.outgoing_line_buffer.try_lock() {
-                        Some(mut line_buf) => {
-                            // Reserve capacity before extending to avoid reallocations
-                            line_buf.reserve(data_str.len());
-                            line_buf.push_str(data_str);
-
-                            // Early return if no complete lines to process
-                            if !line_buf.contains("\r\n") {
-                                return Ok(());
-                            }
-
-                            let mut lines_processed = 0;
-                            let mut remaining = String::new();
-                            let lines_to_process = line_buf.clone(); // Clone the full content for processing
-                            let crlf_count = lines_to_process.matches("\r\n").count();
-
-                            // Pre-allocate a buffer for lines with CRLF
-                            // This is more efficient than creating a new String for each line
-                            let mut buffer = String::with_capacity(lines_to_process.len());
-
-                            for (i, line) in lines_to_process.split("\r\n").enumerate() {
-                                if i == crlf_count {
-                                    // Last part doesn't end with CRLF, save for next time
-                                    remaining = line.to_string();
-                                    break;
-                                }
-
-                                // Skip empty lines
-                                if !line.is_empty() {
-                                    debug!("Socket {}: sending IRC line ({} bytes)", self.socket, line.len());
-
-                                    // Process complete line - use scoped block to minimize lock holding time
-                                    {
-                                        let mut stats = self.stats.lock();
-                                        stats.lines_sent += 1;
-                                        // Lock released here
-                                    }
-
-                                    // Process through engines
-                                    // Reuse the buffer to avoid allocation
-                                    buffer.clear();
-                                    buffer.push_str(line);
-                                    buffer.push_str("\r\n");
-
-                                    // Use the pre-allocated buffer for engine processing
-                                    if self.engines.on_outgoing_irc_line(self.socket, &mut buffer) {
-                                        // Another scope to minimize lock time
-                                        {
-                                            let mut stats = self.stats.lock();
-                                            stats.lines_encrypted += 1;
-                                            // Lock released here
-                                        }
-
-                                        trace!("Socket {}: engine modified outgoing line ({} bytes)", self.socket, buffer.len());
-                                    }
-
-                                    lines_processed += 1;
-                                }
-                            }
-                            // Store the remaining unprocessed part back to the buffer
-                            *line_buf = remaining;
-
-                            if lines_processed > 0 {
-                                trace!(
-                                    "Socket {}: processed {} outgoing lines",
-                                    self.socket, lines_processed
-                                );
-                            }
-                        }
-                        None => {
-                            // Handle mutex acquisition failure gracefully
-                            warn!(
-                                "Socket {}: could not acquire lock on outgoing_line_buffer, skipping processing",
-                                self.socket
-                            );
-                        }
-                    }
-                } // Lock is released here.
-                Ok(())
-            }
+        let text = match std::str::from_utf8(data) {
+            Ok(text) => text,
             Err(e) => {
-                // Non-UTF8 data, likely binary/encrypted
-                trace!("Socket {}: [OUT RAW] non-UTF8 data", self.socket);
-
-                warn!("Socket {}: failed to interpret {} outgoing bytes as UTF-8: {}", self.socket, data.len(), e);
-                if self.is_ssl() && self.get_state() == SocketState::TlsHandshake {
-                    trace!("Socket {}: sending {} TLS handshake bytes", self.socket, data.len());
-                } else {
-                    trace!("Socket {}: sending {} binary bytes", self.socket, data.len());
-                }
-                Err(SocketError::Utf8Error(e))
+                // Non-UTF8 data, likely binary/TLS. Never log its content.
+                trace!(
+                    "Socket {}: outgoing non-UTF8 data ({} bytes): {}",
+                    self.socket,
+                    data.len(),
+                    e
+                );
+                return data.to_vec();
             }
+        };
+
+        // Fast path: nothing to transform when no engine is registered.
+        if self.engines.get_engines().is_empty() {
+            return data.to_vec();
         }
+
+        let mut line_buffer = self.outgoing_line_buffer.lock();
+        line_buffer.reserve(text.len());
+        line_buffer.push_str(text);
+
+        let mut output: Vec<u8> = Vec::with_capacity(text.len());
+
+        // Accept CRLF and bare LF as line terminators: an engine must never be
+        // handed half a line, and a client sending LF-only must not stall.
+        while let Some(newline) = line_buffer.find('\n') {
+            let line_end = newline + 1;
+            let mut line: String = line_buffer[..line_end].to_string();
+            line_buffer.drain(..line_end);
+
+            let modified = self.engines.on_outgoing_irc_line(self.socket, &mut line);
+
+            {
+                let mut stats = self.stats.lock();
+                stats.lines_sent += 1;
+                if modified {
+                    stats.lines_encrypted += 1;
+                }
+            }
+
+            if modified {
+                trace!(
+                    "Socket {}: engine modified an outgoing line ({} -> {} bytes)",
+                    self.socket,
+                    line_end,
+                    line.len()
+                );
+            }
+
+            output.extend_from_slice(line.as_bytes());
+            zeroize_string(&mut line);
+        }
+
+        // Never buffer an unbounded partial line: forward it unchanged.
+        if line_buffer.len() > MAX_PENDING_OUTGOING_BYTES {
+            warn!(
+                "Socket {}: pending outgoing line exceeded {} bytes, forwarding unchanged",
+                self.socket, MAX_PENDING_OUTGOING_BYTES
+            );
+            output.extend_from_slice(line_buffer.as_bytes());
+            zeroize_string(&mut line_buffer);
+        } else if line_buffer.is_empty() {
+            // Wipe the drained line bytes that remain in the allocation.
+            zeroize_string(&mut line_buffer);
+        }
+
+        output
     }
 
     pub fn prepare_outgoing_data(&self, data: &[u8]) -> Result<Vec<u8>, SocketError> {
@@ -143,6 +134,41 @@ impl SocketInfo {
     }
 
     pub fn on_outgoing_irc_line(&self, socket: u32, line: &mut String) -> bool {
-        self.engines.on_outgoing_irc_line(socket, line)
+        let mut modified = false;
+
+        // Process through normal engines first
+        for engine in self.engines.get_engines() {
+            let before = line.clone();
+            if !engine.is_postprocessor {
+                if engine.on_outgoing_irc_line(socket, line) {
+                    modified = true;
+                }
+            }
+            if modified {
+                trace!(
+                    "Socket {}: engine '{}' modified outgoing line:\n  before: {}\n  After:  {}",
+                    socket,
+                    engine.engine_name,
+                    before.trim_end(),
+                    line.trim_end()
+                );
+            } else {
+                trace!(
+                    "Socket {}: engine '{}' did not modify outgoing line:",
+                    socket, engine.engine_name
+                );
+            }
+        }
+
+        // Then through postprocessors
+        for engine in self.engines.get_engines() {
+            if engine.is_postprocessor {
+                if engine.on_outgoing_irc_line(socket, line) {
+                    modified = true;
+                }
+            }
+        }
+
+        modified
     }
 }

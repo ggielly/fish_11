@@ -81,3 +81,9 @@ name = "fuzz_set_mirc_dir"
 path = "fuzz_targets/fuzz_set_mirc_dir.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "fuzz_mirc_buffer_api"
+path = "fuzz_targets/fuzz_mirc_buffer_api.rs"
+test = false
+doc = false

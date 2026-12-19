@@ -37,7 +37,7 @@ mod tests {
     use std::ptr;
 
     use super::*;
-    use crate::dll_interface::MIRC_COMMAND;
+    use crate::dll_interface::MIRC_IDENTIFIER;
 
     fn call_remove_ratchet_channel_key(input: &str, buffer_size: usize) -> (c_int, String) {
         let mut buffer = vec![0i8; buffer_size];
@@ -63,8 +63,8 @@ mod tests {
             ptr::null_mut(),
             buffer.as_mut_ptr(),
             ptr::null_mut(),
-            ptr::null_mut(),
-            ptr::null_mut(),
+            0,
+            0,
         );
 
         // Restore previous buffer size
@@ -77,7 +77,7 @@ mod tests {
     #[test]
     fn test_remove_ratchet_channel_key_invalid_channel() {
         let (code, msg) = call_remove_ratchet_channel_key("invalid", 256);
-        assert_eq!(code, MIRC_COMMAND);
+        assert_eq!(code, MIRC_IDENTIFIER);
         assert!(msg.to_lowercase().contains("channel name must start with"));
     }
 

@@ -12,8 +12,16 @@ dll_function_identifier!(FiSH11_FileDelKey, data, {
     let input_trimmed = input.trim();
 
     let parts: Vec<&str> = input_trimmed.splitn(2, ' ').collect();
-    let (network, nickname_raw) =
-        if parts.len() == 2 { (parts[0], parts[1]) } else { ("default", parts[0]) };
+    // No explicit network: resolve against the current network (set by
+    // FiSH11_SetNetwork), never against a hardcoded "default" that would
+    // miss keys stored under the real network name.
+    let network_owned: String = if parts.len() == 2 {
+        parts[0].to_string()
+    } else {
+        crate::get_current_network().unwrap_or_else(|| "default".to_string())
+    };
+    let network = network_owned.as_str();
+    let nickname_raw = if parts.len() == 2 { parts[1] } else { parts[0] };
 
     let normalized_target = crate::utils::normalize_target(nickname_raw);
     let nickname = normalize_nick(normalized_target);
@@ -71,8 +79,8 @@ mod tests {
             ptr::null_mut(),
             buffer.as_mut_ptr(),
             ptr::null_mut(),
-            ptr::null_mut(),
-            ptr::null_mut(),
+            0,
+            0,
         );
 
         // Restore previous buffer size
@@ -97,7 +105,7 @@ mod tests {
     #[test]
     fn test_delkey_nickname_empty() {
         let (code, msg) = call_delkey("   ", 256);
-        assert_eq!(code, crate::dll_interface::MIRC_COMMAND);
+        assert_eq!(code, crate::dll_interface::MIRC_IDENTIFIER);
         // Structured check: message should mention empty input or missing parameter
         assert!(msg.to_lowercase().contains("empty") || msg.to_lowercase().contains("missing"));
     }
@@ -105,7 +113,7 @@ mod tests {
     #[test]
     fn test_delkey_key_not_found() {
         let (code, msg) = call_delkey("unknown_nick", 256);
-        assert_eq!(code, crate::dll_interface::MIRC_COMMAND);
+        assert_eq!(code, crate::dll_interface::MIRC_IDENTIFIER);
         // Structured check: message should mention no encryption key
         assert!(msg.to_lowercase().contains("no encryption key"));
     }
@@ -139,15 +147,15 @@ mod tests {
             ptr::null_mut(),
             buffer.as_mut_ptr(),
             ptr::null_mut(),
-            ptr::null_mut(),
-            ptr::null_mut(),
+            0,
+            0,
         );
 
         // Restore previous buffer size
         crate::dll_interface::restore_buffer_size_for_test(prev_size);
 
         let c_str = unsafe { CStr::from_ptr(buffer.as_ptr()) };
-        assert_eq!(result, crate::dll_interface::MIRC_COMMAND);
+        assert_eq!(result, crate::dll_interface::MIRC_IDENTIFIER);
         // The function will read "a" and try to delete key for "a"
         // It should return an error message (key not found or similar)
         assert!(c_str.to_string_lossy().len() > 0);

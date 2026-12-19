@@ -4,8 +4,9 @@
 //! acquiring locks, especially important for hook functions that may be
 //! called during DLL unload or from multiple threads.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use log::error;
 
@@ -21,6 +22,52 @@ pub const EXTENDED_LOCK_TIMEOUT: Duration = Duration::from_millis(500);
 /// Timeout when uninstalling hooks during DLL unload (`uninstall_*_hooks`).
 /// Longer than [`EXTENDED_LOCK_TIMEOUT`] so a handler can finish, but bounded to avoid hanging forever.
 pub const UNINSTALL_HOOK_LOCK_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Maximum time spent waiting for in-flight hook calls to drain before a
+/// detour is dropped during unload.
+pub const IN_FLIGHT_DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// RAII guard that counts a thread currently executing inside a hook.
+///
+/// The counter is incremented on entry and decremented on exit (including
+/// early returns and panics). Unload code waits for the counter to reach zero
+/// before dropping a detour, so no thread can still be executing code that
+/// the detour owns.
+pub struct InFlightGuard {
+    counter: &'static AtomicUsize,
+}
+
+impl InFlightGuard {
+    /// Mark the current thread as executing inside a hook.
+    pub fn enter(counter: &'static AtomicUsize) -> Self {
+        counter.fetch_add(1, Ordering::AcqRel);
+        Self { counter }
+    }
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        self.counter.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Wait (bounded) for all in-flight hook calls to leave.
+///
+/// Returns `true` when the counter reached zero before the timeout, `false`
+/// otherwise. Callers must not drop the detour when this returns `false`:
+/// leak it instead so the trampoline/hook memory stays valid forever.
+pub fn wait_for_in_flight(counter: &AtomicUsize, timeout: Duration) -> bool {
+    let start = Instant::now();
+    loop {
+        if counter.load(Ordering::Acquire) == 0 {
+            return true;
+        }
+        if start.elapsed() >= timeout {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
 
 /// Result type for try_lock operations
 pub type TryLockResult<'a, T> = Result<MutexGuard<'a, T>, TryLockError>;

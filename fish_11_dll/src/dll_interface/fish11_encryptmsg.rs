@@ -23,59 +23,86 @@ dll_function_identifier!(FiSH11_EncryptMsg, data, {
     let target = parsed.target;
     let message = parsed.message;
 
+    // Use the configured protocol prefix instead of a hardcoded "+FiSH".
+    let encryption_prefix = config::get_fish11_config()
+        .map(|c| c.encryption_prefix)
+        .unwrap_or_else(|_| "+FiSH".to_string());
+
     // Channel encryption logic here
     if target.starts_with('#') || target.starts_with('&') {
         #[cfg(debug_assertions)]
         log_debug!("Encrypting for channel: {}", target);
 
-        // Attempt to get a channel key. This will succeed for both manual keys and ratchet keys.
-        if let Ok(key) = config::get_channel_key_with_fallback(target) {
-            // SECURITY: Key must be zeroized on drop
-            use zeroize::Zeroizing;
-            let key = Zeroizing::new(key);
+        use zeroize::Zeroizing;
 
-            // A key was found, proceed with encryption.
+        // Precedence: explicit manual key (fixed key) > ratchet state (FCEP-1,
+        // advances per message) > raw channel key.
+        let encrypted_b64: Option<String> = if config::has_manual_channel_key(target) {
+            let key = Zeroizing::new(config::get_manual_channel_key(target)?);
+            Some(
+                crypto::chacha20::encrypt_message(
+                    &*key,
+                    message,
+                    Some(target),
+                    Some(target.as_bytes()),
+                )
+                .map_err(|e| DllError::EncryptionFailed {
+                    context: format!("encrypting for channel {} (manual key)", target),
+                    cause: e.to_string(),
+                })?,
+            )
+        } else if config::has_ratchet_channel_key(target) {
+            // The helper advances the ratchet exactly once, under the CONFIG
+            // lock, and performs no config re-entry from the crypto layer.
+            Some(config::state_management::ratchet_encrypt(target, message)?)
+        } else {
+            match config::get_channel_key(target) {
+                Ok(key) => {
+                    let key = Zeroizing::new(key);
+                    Some(
+                        crypto::chacha20::encrypt_message(
+                            &*key,
+                            message,
+                            Some(target),
+                            Some(target.as_bytes()),
+                        )
+                        .map_err(|e| DllError::EncryptionFailed {
+                            context: format!("encrypting for channel {}", target),
+                            cause: e.to_string(),
+                        })?,
+                    )
+                }
+                Err(_) => None,
+            }
+        };
+
+        if let Some(encrypted_b64) = encrypted_b64 {
             #[cfg(debug_assertions)]
             log_debug!(
-                "DLL_Interface: channel message encryption input for channel '{}': '{}'",
+                "Successfully encrypted {} byte channel message for {} ({} byte payload)",
+                message.len(),
                 target,
-                message
+                encrypted_b64.len()
             );
 
-            // Encrypt with the key, using the channel name as Associated Data.
-            let encrypted_b64 = crypto::chacha20::encrypt_message(
-                &*key,
-                message,
-                Some(target),
-                Some(target.as_bytes()),
-            )
-            .map_err(|e| DllError::EncryptionFailed {
-                context: format!("encrypting for channel {}", target),
-                cause: e.to_string(),
-            })?;
-
-            // Log encrypted result if DEBUG flag is enabled for sensitive content
-            if fish_11_core::globals::LOG_DECRYPTED_CONTENT {
-                #[cfg(debug_assertions)]
-                log_debug!(
-                    "DLL_Interface: channel message encrypted output for channel '{}': '{}'",
-                    target,
-                    &encrypted_b64
-                );
-            }
-
-            let result = format!("+FiSH {}", encrypted_b64);
-            #[cfg(debug_assertions)]
-            log_debug!("Successfully encrypted message for channel {}", target);
-
+            // Metrics are updated outside the ratchet critical section.
             config::increment_encryption_counter();
+
+            let result = format!("{} {}", encryption_prefix, encrypted_b64);
 
             // SECURITY: Clear the source buffer from memory
             crate::utils::secure_clear_string(&mut input_str);
 
             return Ok(result);
         }
-        // If no key is found (manual or ratchet), fall through and send as plaintext.
+
+        // No key found: pass the message through unchanged (same behaviour as
+        // the engine path, which does not encrypt without a key).
+        #[cfg(debug_assertions)]
+        log_debug!("No channel key for {}, sending message unencrypted", target);
+        let passthrough = message.to_string();
+        crate::utils::secure_clear_string(&mut input_str);
+        return Ok(passthrough);
     }
 
     // Private message encryption logic
@@ -91,14 +118,6 @@ dll_function_identifier!(FiSH11_EncryptMsg, data, {
     #[cfg(debug_assertions)]
     log_debug!("Successfully retrieved encryption key");
 
-    // Log message content if DEBUG flag is enabled for sensitive content
-    #[cfg(debug_assertions)]
-    log_debug!(
-        "DLL_Interface: private message encryption input for target '{}': '{}'",
-        &nickname,
-        message
-    );
-
     // Encrypt the message using the retrieved key (no AD for private messages).
     let encrypted_base64 = crypto::chacha20::encrypt_message(&*key, message, Some(&nickname), None)
         .map_err(|e| DllError::EncryptionFailed {
@@ -108,13 +127,13 @@ dll_function_identifier!(FiSH11_EncryptMsg, data, {
 
     #[cfg(debug_assertions)]
     log_debug!(
-        "DLL_Interface: private message encrypted output for target '{}': '{}'",
+        "DLL_Interface: private message encrypted for target '{}' ({} byte payload)",
         &nickname,
-        &encrypted_base64
+        encrypted_base64.len()
     );
 
     // Format the result with the FiSH protocol prefix and return.
-    let result = format!("+FiSH {}", encrypted_base64);
+    let result = format!("{} {}", encryption_prefix, encrypted_base64);
 
     log_info!("Successfully encrypted message for {}", nickname);
 

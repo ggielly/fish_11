@@ -31,14 +31,12 @@ dll_function_identifier!(FiSH11_InitChannelKey, data, {
     // 1. Generate a fresh random 32-byte channel key
     let channel_key = crypto::generate_symmetric_key()?;
 
-    // 2. Store the channel key locally and initialize the ratchet state
-    config::set_channel_key(channel_name, &channel_key)?;
-    config::init_ratchet_state(channel_name, channel_key)?;
-
+    // 2. Wrap the key for each member and build the NOTICE commands.
+    //    Nothing is stored yet: a single missing pre-shared key aborts the
+    //    whole command without leaving partial channel state behind.
     let mut commands = Vec::new();
     let mut failed_members = Vec::new();
 
-    // 3. Wrap the key for each member and create NOTICE commands
     for member_nick in members {
         // Skip self (coordinator doesn't need to send to themselves)
         if *member_nick == self_nick {
@@ -46,32 +44,32 @@ dll_function_identifier!(FiSH11_InitChannelKey, data, {
         }
 
         // Retrieve the pre-shared key with this member
-        let shared_key_vec = match config::get_key(member_nick, None) {
-            Ok(key) => key,
+        let shared_key: [u8; 32] = match config::get_key(member_nick, None) {
+            Ok(shared_key_vec) => match shared_key_vec.as_slice().try_into() {
+                Ok(key) => key,
+                Err(_) => {
+                    failed_members.push(*member_nick);
+                    continue;
+                }
+            },
             Err(_) => {
-                // Collect failed members instead of failing immediately
                 failed_members.push(*member_nick);
                 continue;
             }
         };
 
-        let shared_key: [u8; 32] = shared_key_vec.as_slice().try_into().map_err(|_| {
-            DllError::ConfigError(format!("Invalid key length for member {}", member_nick))
-        })?;
+        // Wrap with channel/coordinator binding (v2 format).
+        let wrapped_key =
+            crypto::wrap_key_with_context(&channel_key, &shared_key, channel_name, &self_nick)?;
 
-        // Encrypt (wrap) the channel key using the member's pre-shared key
-        let wrapped_key = crypto::wrap_key(&channel_key, &shared_key)?;
-
-        // Create the NOTICE command for this member
         // Format: /notice <nick> :+FiSH-CEP-KEY <channel> <coordinator> <wrapped_key_b64>
-        let command = format!(
+        commands.push(format!(
             "/notice {} :+FiSH-CEP-KEY {} {} {}",
             member_nick, channel_name, self_nick, wrapped_key
-        );
-        commands.push(command);
+        ));
     }
 
-    // Check if any members failed
+    // Abort before touching channel state if any member is missing a key.
     if !failed_members.is_empty() {
         let failed_list = failed_members.join(", ");
         return Err(DllError::ConfigError(format!(
@@ -80,7 +78,7 @@ dll_function_identifier!(FiSH11_InitChannelKey, data, {
         )));
     }
 
-    // Check if we have any valid recipients
+    // Abort if there is no valid recipient (all members were self).
     if commands.is_empty() {
         return Err(DllError::InvalidInput {
             param: "members".to_string(),
@@ -89,12 +87,16 @@ dll_function_identifier!(FiSH11_InitChannelKey, data, {
         });
     }
 
-    // 4. Return all commands concatenated for mIRC to execute
-    // Add a confirmation echo at the end
+    // 3. All recipients are ready: store the channel key and ratchet state
+    //    atomically (single CONFIG write lock).
+    config::channel_keys::set_channel_key_and_ratchet(channel_name, &channel_key)?;
+
+    // 4. Return all commands for mIRC to execute, plus a confirmation line.
+    //    The count is captured before pushing the confirmation itself.
+    let distributed_count = commands.len();
     commands.push(format!(
         "[KEY] Channel key for {} generated and distributed to {} member(s)",
-        channel_name,
-        commands.len()
+        channel_name, distributed_count
     ));
 
     Ok(commands.join(" | "))

@@ -26,11 +26,21 @@ const MAX_PREVIOUS_KEYS: usize = 5;
 const MAX_NONCE_CACHE_SIZE: usize = 100;
 
 /// Data for an entry (user or channel)
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 pub struct EntryData {
     pub key: Option<String>,
     pub date: Option<String>,
     pub is_exchange: Option<bool>,
+}
+
+impl std::fmt::Debug for EntryData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EntryData")
+            .field("key", &self.key.as_ref().map(|_| "<redacted>"))
+            .field("date", &self.date)
+            .field("is_exchange", &self.is_exchange)
+            .finish()
+    }
 }
 
 /// Configuration for FiSH11 settings
@@ -82,12 +92,22 @@ impl Default for StartupSection {
 }
 
 /// Holds the state for a channel's symmetric key ratchet.
-#[derive(PartialEq, Debug, Clone)]
+#[derive(PartialEq, Clone)]
 pub struct RatchetState {
     pub current_key: [u8; 32],
     pub epoch: u64,
     // A small window of previous keys to handle out-of-order messages
     pub previous_keys: VecDeque<[u8; 32]>,
+}
+
+impl std::fmt::Debug for RatchetState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RatchetState")
+            .field("current_key", &"<redacted>")
+            .field("epoch", &self.epoch)
+            .field("previous_keys", &format_args!("<{} redacted keys>", self.previous_keys.len()))
+            .finish()
+    }
 }
 
 impl RatchetState {
@@ -169,9 +189,9 @@ pub struct FishConfig {
 impl std::fmt::Debug for FishConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FishConfig")
-            .field("keys", &self.keys)
+            .field("keys", &format_args!("<{} keys redacted>", self.keys.len()))
             .field("nick_networks", &self.nick_networks)
-            .field("our_private_key", &self.our_private_key)
+            .field("our_private_key", &self.our_private_key.as_ref().map(|_| "<redacted>"))
             .field("our_public_key", &self.our_public_key)
             .field("fish11", &self.fish11)
             .field("startup_data", &self.startup_data)

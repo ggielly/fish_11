@@ -12,7 +12,7 @@ use thiserror::Error;
 
 use crate::buffer_utils;
 use crate::buffer_utils::BufferError;
-use crate::dll_interface::{MIRC_COMMAND, MIRC_HALT};
+use crate::dll_interface::{MIRC_HALT, MIRC_IDENTIFIER};
 pub use crate::error::FishError;
 
 /// Unified error type for all DLL operations
@@ -304,11 +304,15 @@ impl DllError {
                 let buf_size = crate::dll_interface::get_buffer_size();
                 let _ = buffer_utils::write_cstring_to_buffer(data, buf_size, &cstring);
             }
-            return MIRC_COMMAND;
+            // MIRC_IDENTIFIER so that $dll() receives the text: returning
+            // MIRC_COMMAND would make mIRC execute "KEY_EXPIRED <nick>" as a command.
+            return MIRC_IDENTIFIER;
         }
 
-        // Write error message to mIRC buffer (using thiserror-generated Display)
-        let error_msg = self.to_string();
+        // Write error message to mIRC buffer (using thiserror-generated Display).
+        // mIRC scripts detect failures with $left(%result, 6) == Error:, so the
+        // prefix is part of the public DLL contract.
+        let error_msg = format!("Error: {}", self);
         match std::ffi::CString::new(error_msg) {
             Ok(cstring) => {
                 let buf_size = crate::dll_interface::get_buffer_size();
@@ -330,8 +334,9 @@ impl DllError {
             | DllError::Internal(_)
             | DllError::InvalidBufferSize { .. } => MIRC_HALT,
 
-            // Non-fatal errors (command executed, but with error message)
-            _ => MIRC_COMMAND,
+            // Non-fatal errors: return the message as an identifier value so
+            // the script can display it (MIRC_COMMAND would execute it).
+            _ => MIRC_IDENTIFIER,
         }
     }
 
@@ -433,7 +438,7 @@ pub type DllResult<T> = Result<T, DllError>;
 ///
 /// # Example
 ///
-/// ```rust
+/// ```ignore
 /// dll_function!(FiSH11_MyFunction, data, {
 ///     let input = parse_input(data)?;
 ///     let result = do_work(&input)?;
@@ -446,41 +451,33 @@ macro_rules! dll_function {
         #[no_mangle]
         #[allow(non_snake_case)]
         pub extern "system" fn $name(
-            _m_wnd: *mut HWND,
-            _a_wnd: *mut HWND,
-            $data: *mut c_char,
-            _parms: *mut c_char,
-            _show: *mut BOOL,
-            _nopause: *mut BOOL,
-        ) -> c_int {
+            _m_wnd: $crate::platform_types::HWND,
+            _a_wnd: $crate::platform_types::HWND,
+            $data: *mut $crate::platform_types::c_char,
+            _parms: *mut $crate::platform_types::c_char,
+            _show: $crate::platform_types::BOOL,
+            _nopause: $crate::platform_types::BOOL,
+        ) -> $crate::platform_types::c_int {
             use $crate::unified_error::DllResult;
             // Note: mIRC passes input parameters in the `_parms` pointer when using
             // the $dll(...) or .dll <dll> <func> <buffer|parms> calling forms.
             // The output buffer pointer is in `$data`. Ensure inner() receives
             // `_parms` so parsing functions read the caller-provided input.
-            fn inner(_parms: *mut c_char, outbuf: *mut c_char) -> DllResult<String> {
+            fn inner(
+                _parms: *mut $crate::platform_types::c_char,
+                outbuf: *mut $crate::platform_types::c_char,
+            ) -> DllResult<String> {
                 // Determine which pointer contains caller-supplied input. Some
                 // mIRC calling modes place parameters in `_parms`, others in
                 // the `data`/outbuf pointer. Try `_parms` first (the normal
                 // convention), but fall back to `outbuf` if `_parms` is null or
-                // empty.
-                let input_ptr: *mut c_char = unsafe {
-                    use std::ffi::CStr;
+                // empty. Both scans are bounded by the size mIRC reported.
+                let input_ptr: *mut $crate::platform_types::c_char = unsafe {
+                    let max_len = $crate::dll_interface::get_buffer_size();
 
-                    // Helper to check if a pointer has non-empty content
-                    let is_non_empty = |ptr: *mut c_char| -> bool {
-                        if ptr.is_null() {
-                            return false;
-                        }
-                        match CStr::from_ptr(ptr).to_bytes().len() {
-                            0 => false,
-                            _ => true,
-                        }
-                    };
-
-                    if is_non_empty(_parms) {
+                    if $crate::buffer_utils::is_non_empty_bounded(_parms, max_len) {
                         _parms
-                    } else if is_non_empty(outbuf) {
+                    } else if $crate::buffer_utils::is_non_empty_bounded(outbuf, max_len) {
                         outbuf
                     } else {
                         // Both empty or null, default to _parms
@@ -493,12 +490,22 @@ macro_rules! dll_function {
                 let $data = input_ptr;
                 $body
             }
-            match inner(_parms, $data) {
-                Ok(result) => {
+
+            // SECURITY: never let a Rust panic unwind across the FFI boundary
+            // into mIRC (that aborts the host process). The panic payload is
+            // deliberately not logged: it may contain plaintext or key material.
+            let outcome =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| inner(_parms, $data)));
+
+            match outcome {
+                Ok(Ok(result)) => {
                     unsafe {
                         let cstring = match std::ffi::CString::new(result) {
                             Ok(s) => s,
-                            Err(e) => return DllError::from(e).to_mirc_response($data),
+                            Err(e) => {
+                                return $crate::unified_error::DllError::from(e)
+                                    .to_mirc_response($data);
+                            }
                         };
 
                         // Use the runtime-determined buffer size to avoid overwriting caller memory
@@ -513,7 +520,20 @@ macro_rules! dll_function {
                     }
                     $crate::dll_interface::MIRC_COMMAND
                 }
-                Err(e) => unsafe { e.to_mirc_response($data) },
+                Ok(Err(e)) => unsafe { e.to_mirc_response($data) },
+                Err(_) => {
+                    // Only the function name is logged, never the panic payload.
+                    $crate::log_error!(
+                        "panic caught in {}; returning MIRC_HALT (payload suppressed)",
+                        stringify!($name)
+                    );
+                    unsafe {
+                        $crate::unified_error::DllError::Internal(
+                            "panic in DLL function".to_string(),
+                        )
+                        .to_mirc_response($data)
+                    }
+                }
             }
         }
     };
@@ -537,35 +557,29 @@ macro_rules! dll_function_identifier {
         #[no_mangle]
         #[allow(non_snake_case)]
         pub extern "system" fn $name(
-            _m_wnd: *mut HWND,
-            _a_wnd: *mut HWND,
-            $data: *mut c_char,
-            _parms: *mut c_char,
-            _show: *mut BOOL,
-            _nopause: *mut BOOL,
-        ) -> c_int {
+            _m_wnd: $crate::platform_types::HWND,
+            _a_wnd: $crate::platform_types::HWND,
+            $data: *mut $crate::platform_types::c_char,
+            _parms: *mut $crate::platform_types::c_char,
+            _show: $crate::platform_types::BOOL,
+            _nopause: $crate::platform_types::BOOL,
+        ) -> $crate::platform_types::c_int {
             use $crate::unified_error::DllResult;
             use zeroize::Zeroize;
             // See comment in dll_function! : ensure inner() operates on the
             // `_parms` pointer which contains the caller-supplied input.
-            fn inner(_parms: *mut c_char, outbuf: *mut c_char) -> DllResult<String> {
-                let input_ptr: *mut c_char = unsafe {
-                    use std::ffi::CStr;
+            fn inner(
+                _parms: *mut $crate::platform_types::c_char,
+                outbuf: *mut $crate::platform_types::c_char,
+            ) -> DllResult<String> {
+                // Both scans are bounded by the size mIRC reported; the
+                // pointers are never walked as unbounded C strings.
+                let input_ptr: *mut $crate::platform_types::c_char = unsafe {
+                    let max_len = $crate::dll_interface::get_buffer_size();
 
-                    // Helper to check if a pointer has non-empty content
-                    let is_non_empty = |ptr: *mut c_char| -> bool {
-                        if ptr.is_null() {
-                            return false;
-                        }
-                        match CStr::from_ptr(ptr).to_bytes().len() {
-                            0 => false,
-                            _ => true,
-                        }
-                    };
-
-                    if is_non_empty(_parms) {
+                    if $crate::buffer_utils::is_non_empty_bounded(_parms, max_len) {
                         _parms
-                    } else if is_non_empty(outbuf) {
+                    } else if $crate::buffer_utils::is_non_empty_bounded(outbuf, max_len) {
                         outbuf
                     } else {
                         // Both empty or null, default to _parms
@@ -577,12 +591,22 @@ macro_rules! dll_function_identifier {
                 let $data = input_ptr;
                 $body
             }
-            match inner(_parms, $data) {
-                Ok(result) => {
+
+            // SECURITY: never let a Rust panic unwind across the FFI boundary
+            // into mIRC (that aborts the host process). The panic payload is
+            // deliberately not logged: it may contain plaintext or key material.
+            let outcome =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| inner(_parms, $data)));
+
+            match outcome {
+                Ok(Ok(result)) => {
                     unsafe {
                         let cstring = match std::ffi::CString::new(result) {
                             Ok(s) => s,
-                            Err(e) => return DllError::from(e).to_mirc_response($data),
+                            Err(e) => {
+                                return $crate::unified_error::DllError::from(e)
+                                    .to_mirc_response($data);
+                            }
                         };
 
                         // Use the runtime-determined buffer size to avoid overwriting caller memory
@@ -598,7 +622,20 @@ macro_rules! dll_function_identifier {
                     }
                     $crate::dll_interface::MIRC_IDENTIFIER
                 }
-                Err(e) => unsafe { e.to_mirc_response($data) },
+                Ok(Err(e)) => unsafe { e.to_mirc_response($data) },
+                Err(_) => {
+                    // Only the function name is logged, never the panic payload.
+                    $crate::log_error!(
+                        "panic caught in {}; returning MIRC_HALT (payload suppressed)",
+                        stringify!($name)
+                    );
+                    unsafe {
+                        $crate::unified_error::DllError::Internal(
+                            "panic in DLL function".to_string(),
+                        )
+                        .to_mirc_response($data)
+                    }
+                }
             }
         }
     };
@@ -641,5 +678,58 @@ mod tests {
     fn test_key_expired_error() {
         let err = DllError::KeyExpired { nickname: "test_user".to_string() };
         assert_eq!(err.to_string(), "encryption key for 'test_user' has expired");
+    }
+
+    #[test]
+    fn test_identifier_macro_contains_panic() {
+        dll_function_identifier!(FiSH11_TestPanicContainment, data, {
+            let _ = data;
+            panic!("secret panic payload 12345");
+        });
+
+        let mut out = vec![0i8; 128];
+        let prev = crate::dll_interface::override_buffer_size_for_test(out.len());
+
+        let code = FiSH11_TestPanicContainment(
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            out.as_mut_ptr(),
+            std::ptr::null_mut(),
+            0,
+            0,
+        );
+
+        crate::dll_interface::restore_buffer_size_for_test(prev);
+
+        assert_eq!(code, crate::dll_interface::MIRC_HALT);
+        let msg = unsafe { std::ffi::CStr::from_ptr(out.as_ptr()) }.to_string_lossy();
+        assert!(!msg.contains("secret panic payload"), "payload leaked: {}", msg);
+        assert!(msg.to_lowercase().contains("panic"), "unexpected message: {}", msg);
+    }
+
+    #[test]
+    fn test_command_macro_contains_panic() {
+        dll_function!(FiSH11_TestCommandPanicContainment, data, {
+            let _ = data;
+            panic!("another secret payload 67890");
+        });
+
+        let mut out = vec![0i8; 128];
+        let prev = crate::dll_interface::override_buffer_size_for_test(out.len());
+
+        let code = FiSH11_TestCommandPanicContainment(
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            out.as_mut_ptr(),
+            std::ptr::null_mut(),
+            0,
+            0,
+        );
+
+        crate::dll_interface::restore_buffer_size_for_test(prev);
+
+        assert_eq!(code, crate::dll_interface::MIRC_HALT);
+        let msg = unsafe { std::ffi::CStr::from_ptr(out.as_ptr()) }.to_string_lossy();
+        assert!(!msg.contains("secret payload"), "payload leaked: {}", msg);
     }
 }

@@ -9,22 +9,61 @@ use fish_11_core::master_key::core::{
 };
 use fish_11_core::master_key::derivation::{derive_master_key, derive_master_key_with_salt};
 use fish_11_core::master_key::keystore::Keystore;
-use fish_11_core::master_key::password_change::change_master_password;
+use fish_11_core::master_key::password_change::{
+    change_master_password, password_verifier_for_key, verify_password,
+};
 use fish_11_core::master_key::password_validation::PasswordValidator;
 use once_cell::sync::Lazy;
-use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
 
 use crate::platform_types::{BOOL, HWND};
 use crate::unified_error::DllError;
 use crate::{buffer_utils, dll_function_identifier};
 
-static MASTER_KEY: Lazy<Mutex<Option<[u8; 32]>>> = Lazy::new(|| Mutex::new(None));
+// Why two key holders: the core `KEY_SYSTEM` (fish_11_core::master_key::core) owns the
+// MasterKey/ConfigKey used by core crypto, while this DLL static retains the raw 32-byte
+// master key needed to derive the config KEK (`derive_config_kek`). The core does not
+// expose master key material, so both holders are kept in sync: every init/unlock/
+// change-password updates both, and FiSH11_MasterKeyLock clears both.
+//
+// The key is wrapped in `Zeroizing` so it is wiped on overwrite, on lock and on drop.
+static MASTER_KEY: Lazy<Mutex<Option<Zeroizing<[u8; 32]>>>> = Lazy::new(|| Mutex::new(None));
+
+/// Store a master key in memory, zeroizing any previous value.
+fn store_master_key(key: [u8; 32]) -> Result<(), DllError> {
+    let mut guard = MASTER_KEY
+        .lock()
+        .map_err(|_| DllError::Internal("Failed to acquire master key lock".to_string()))?;
+    // Dropping the previous `Zeroizing` value wipes it.
+    *guard = Some(Zeroizing::new(key));
+    Ok(())
+}
+
+/// Clear the in-memory master key (the value is zeroized when dropped).
+fn clear_master_key() {
+    if let Ok(mut guard) = MASTER_KEY.lock() {
+        *guard = None;
+    }
+}
+
+/// Persist the keystore, encrypting it with the master password.
+///
+/// Keystore writes are always attempted: a failure must reach the caller instead of
+/// being silently ignored.
+fn save_keystore(keystore: &Keystore, password: &str) -> Result<(), DllError> {
+    keystore.save_with_password(password).map_err(|e| {
+        DllError::Internal(format!(
+            "Failed to save keystore: {}. Master key state may be inconsistent.",
+            e
+        ))
+    })
+}
 
 dll_function_identifier!(FiSH11_MasterKeyInit, data, {
     // Initialize master key with password
     // Expected input format : <password>
     // Returns : "1" on success, error message on failure
-    let input = unsafe { buffer_utils::parse_buffer_input(data)? };
+    let input = Zeroizing::new(unsafe { buffer_utils::parse_buffer_input(data)? });
 
     if input.is_empty() {
         return Err(DllError::MissingParameter("password".to_string()));
@@ -39,153 +78,87 @@ dll_function_identifier!(FiSH11_MasterKeyInit, data, {
     }
 
     // Derive the master key from the password
-    match derive_master_key(&input) {
-        Ok((key, salt)) => {
-            // Initialize the new key system
-            initialize_key_system(&input, salt.as_bytes());
+    let (key, salt) = derive_master_key(&input).map_err(|e| DllError::InvalidInput {
+        param: "password".to_string(),
+        reason: format!("Failed to derive master key: {}", e),
+    })?;
+    let key = Zeroizing::new(key);
 
-            // Save the salt and password verifier to keystore for future use
-            let mut keystore = Keystore::new();
-            keystore.set_master_salt(&salt);
+    // Initialize the core key system (Argon2id derivation from password + salt)
+    initialize_key_system(&input, &salt).map_err(|e| DllError::Internal(e))?;
 
-            // Create password verifier : SHA-256 hash of the derived key
-            use sha2::{Digest, Sha256};
+    // Save the salt and password verifier to keystore for future use
+    let mut keystore = Keystore::new();
+    keystore.set_master_salt(&salt);
+    keystore.set_password_verifier(&password_verifier_for_key(&key));
 
-            let mut hasher = Sha256::new();
-            hasher.update(&key);
+    save_keystore(&keystore, &input)?;
+    store_master_key(*key)?;
 
-            let verifier = format!("{:x}", hasher.finalize());
-            keystore.set_password_verifier(&verifier);
-
-            if let Err(e) = keystore.save() {
-                log::warn!("Failed to save keystore: {}", e);
-            }
-
-            Ok("1".to_string())
-        }
-        Err(e) => Err(DllError::InvalidInput {
-            param: "password".to_string(),
-            reason: format!("Failed to derive master key: {}", e),
-        }),
-    }
+    Ok("1".to_string())
 });
 
 dll_function_identifier!(FiSH11_MasterKeyUnlock, data, {
     // Unlock master key with password
     // Expected input format: <password>
     // Returns: "1" on success, error message on failure
-    let input = unsafe { buffer_utils::parse_buffer_input(data)? };
+    let input = Zeroizing::new(unsafe { buffer_utils::parse_buffer_input(data)? });
 
     if input.is_empty() {
         return Err(DllError::MissingParameter("password".to_string()));
     }
 
-    // Load keystore to get the salt
-    let keystore = match Keystore::load() {
-        Ok(ks) => ks,
-        Err(_) => {
-            // If keystore doesn't exist, treat as first-time init
-            // Replicate the initialization logic here instead of calling the other function
-            // Validate password strength before deriving key
-            if let Err(e) = PasswordValidator::validate_password_strength(&input) {
-                return Err(DllError::InvalidInput {
-                    param: "password".to_string(),
-                    reason: format!("Password validation failed: {}", e),
-                });
-            }
+    // Never re-initialize here: an unreadable keystore means the user must decide to
+    // run the explicit init command (which would replace the stored salt/verifier).
+    let keystore = Keystore::load_with_password(&input).map_err(|e| {
+        DllError::Internal(format!(
+            "Failed to load keystore ({}). Run FiSH11_MasterKeyInit first if the master key \
+             has not been initialized.",
+            e
+        ))
+    })?;
 
-            // Derive the master key from the password
-            match derive_master_key(&input) {
-                Ok((key, salt)) => {
-                    // Store the key in memory
-                    {
-                        let mut key_guard = match MASTER_KEY.lock() {
-                            Ok(g) => g,
-                            Err(_) => {
-                                return Err(DllError::InvalidInput {
-                                    param: "master_key_lock".to_string(),
-                                    reason: "Failed to acquire master key lock".to_string(),
-                                });
-                            }
-                        };
-                        *key_guard = Some(key);
-                    }
-
-                    // Save the salt to keystore for future use
-                    let mut keystore = Keystore::new();
-                    keystore.set_master_salt(&salt);
-
-                    #[cfg(debug_assertions)]
-                    if let Err(e) = keystore.save() {
-                        log::warn!("Failed to save keystore: {}", e);
-                    }
-
-                    return Ok("1".to_string());
-                }
-                Err(e) => {
-                    return Err(DllError::InvalidInput {
-                        param: "password".to_string(),
-                        reason: format!("Failed to derive master key: {}", e),
-                    });
-                }
-            }
-        }
-    };
-
-    let salt = match keystore.get_master_salt() {
+    let salt = match keystore.get_master_salt().filter(|s| !s.is_empty()) {
         Some(s) => s,
         None => {
             return Err(DllError::InvalidInput {
                 param: "keystore".to_string(),
-                reason: "No master salt found in keystore".to_string(),
+                reason: "No master salt found in keystore. Run FiSH11_MasterKeyInit.".to_string(),
             });
         }
     };
 
-    // Derive the master key using the stored salt
-    match derive_master_key_with_salt(&input, Some(salt)) {
-        Ok((key, _)) => {
-            // If there's a password verifier, check if the derived key matches
-            if let Some(verifier) = keystore.get_password_verifier() {
-                let mut hasher = Sha256::new();
-                hasher.update(&key);
-                let key_hash = format!("{:x}", hasher.finalize());
-
-                if key_hash != verifier {
-                    return Err(DllError::InvalidInput {
-                        param: "password".to_string(),
-                        reason: "Incorrect password".to_string(),
-                    });
-                }
-            }
-
-            // Store the key in memory
-            {
-                let mut key_guard = match MASTER_KEY.lock() {
-                    Ok(g) => g,
-                    Err(_) => {
-                        return Err(DllError::Internal(
-                            "Failed to acquire master key lock".to_string(),
-                        ));
-                    }
-                };
-                *key_guard = Some(key);
-            }
-
-            Ok("1".to_string())
+    // Verify the password against the stored verifier in constant time.
+    if let Some(verifier) = keystore.get_password_verifier() {
+        if !verify_password(&input, salt, verifier) {
+            return Err(DllError::InvalidInput {
+                param: "password".to_string(),
+                reason: "Incorrect password".to_string(),
+            });
         }
-        Err(e) => Err(DllError::InvalidInput {
+    }
+
+    // Derive the master key using the stored salt
+    let (key, _) =
+        derive_master_key_with_salt(&input, Some(salt)).map_err(|e| DllError::InvalidInput {
             param: "password".to_string(),
             reason: format!("Failed to derive master key: {}", e),
-        }),
-    }
+        })?;
+    let key = Zeroizing::new(key);
+
+    // Keep the core key system in sync with the DLL-level key.
+    initialize_key_system(&input, salt).map_err(|e| DllError::Internal(e))?;
+    store_master_key(*key)?;
+
+    Ok("1".to_string())
 });
 
 dll_function_identifier!(FiSH11_MasterKeyLock, data, {
     // Lock master key (clear from memory)
     // Returns: "1" on success, error message on failure
 
-    // Lock the new key system
+    // Clear both holders: the DLL-level raw key and the core key system.
+    clear_master_key();
     lock_key_system();
 
     Ok("1".to_string())
@@ -195,7 +168,7 @@ dll_function_identifier!(FiSH11_MasterKeyChangePassword, data, {
     // Change master password
     // Expected input format: <old_password> <new_password>
     // Returns: "1" on success, error message on failure
-    let input = unsafe { buffer_utils::parse_buffer_input(data)? };
+    let input = Zeroizing::new(unsafe { buffer_utils::parse_buffer_input(data)? });
     let parts: Vec<&str> = input.splitn(2, ' ').collect();
 
     if parts.len() < 2 {
@@ -223,76 +196,53 @@ dll_function_identifier!(FiSH11_MasterKeyChangePassword, data, {
         });
     }
 
-    // Load keystore to get the current salt
-    let keystore = match Keystore::load() {
-        Ok(ks) => ks,
-        Err(_) => {
+    // Load keystore with the current password: this also proves the old password is
+    // correct (the keystore is encrypted with it).
+    let keystore =
+        Keystore::load_with_password(old_password).map_err(|e| DllError::InvalidInput {
+            param: "old_password".to_string(),
+            reason: format!("Failed to load keystore (wrong old password?): {}", e),
+        })?;
+
+    let current_salt = match keystore.get_master_salt().filter(|s| !s.is_empty()) {
+        Some(s) => s,
+        None => {
             return Err(DllError::Internal(
-                "Failed to load keystore - master key may not be initialized".to_string(),
+                "No master salt found in keystore. Run FiSH11_MasterKeyInit.".to_string(),
             ));
         }
     };
 
-    let current_salt = match keystore.get_master_salt() {
-        Some(s) => s,
-        None => {
-            return Err(DllError::Internal("No master salt found in keystore".to_string()));
-        }
-    };
-
-    // Get the password verifier from the keystore
     let password_verifier = keystore.get_password_verifier();
 
     // Use the password change function to properly validate and change password
-    match change_master_password(old_password, current_salt, new_password, password_verifier) {
-        Ok(new_salt) => {
-            // Derive the new key for storage in memory
-            match derive_master_key_with_salt(new_password, Some(&new_salt)) {
-                Ok((new_key, _)) => {
-                    // Store the new key in memory
-                    {
-                        let mut key_guard = match MASTER_KEY.lock() {
-                            Ok(g) => g,
-                            Err(_) => {
-                                return Err(DllError::Internal(
-                                    "Failed to acquire master key lock".to_string(),
-                                ));
-                            }
-                        };
-                        *key_guard = Some(new_key);
-                    }
+    let new_salt =
+        change_master_password(old_password, current_salt, new_password, password_verifier)
+            .map_err(|e| DllError::InvalidInput {
+                param: "old_password".to_string(),
+                reason: format!("Password change failed: {}", e),
+            })?;
 
-                    // Save the new salt and password verifier to keystore
-                    let mut new_keystore = Keystore::new();
-                    new_keystore.set_master_salt(&new_salt);
-
-                    // Create new password verifier for the new key
-                    use sha2::{Digest, Sha256};
-
-                    let mut hasher = Sha256::new();
-                    hasher.update(&new_key);
-
-                    let new_verifier = format!("{:x}", hasher.finalize());
-                    new_keystore.set_password_verifier(&new_verifier);
-
-                    #[cfg(debug_assertions)]
-                    if let Err(e) = new_keystore.save() {
-                        log::warn!("Failed to save updated keystore: {}", e);
-                    }
-
-                    Ok("1".to_string())
-                }
-                Err(e) => Err(DllError::InvalidInput {
-                    param: "new_password".to_string(),
-                    reason: format!("Failed to derive new master key: {}", e),
-                }),
-            }
+    // Derive the new key and keep both key holders in sync.
+    let (new_key, _) = derive_master_key_with_salt(new_password, Some(&new_salt)).map_err(|e| {
+        DllError::InvalidInput {
+            param: "new_password".to_string(),
+            reason: format!("Failed to derive new master key: {}", e),
         }
-        Err(e) => Err(DllError::InvalidInput {
-            param: "old_password".to_string(),
-            reason: format!("Password change failed: {}", e),
-        }),
-    }
+    })?;
+    let new_key = Zeroizing::new(new_key);
+
+    initialize_key_system(new_password, &new_salt).map_err(|e| DllError::Internal(e))?;
+
+    // Always persist the new salt and verifier with the new password.
+    let mut new_keystore = Keystore::new();
+    new_keystore.set_master_salt(&new_salt);
+    new_keystore.set_password_verifier(&password_verifier_for_key(&new_key));
+    save_keystore(&new_keystore, new_password)?;
+
+    store_master_key(*new_key)?;
+
+    Ok("1".to_string())
 });
 
 dll_function_identifier!(FiSH11_MasterKeyStatus, data, {
@@ -325,10 +275,13 @@ pub fn is_master_key_unlocked() -> bool {
     }
 }
 
-/// Get the master key from memory if available
-pub fn get_master_key_from_memory() -> Option<[u8; 32]> {
+/// Get a copy of the master key from memory if available.
+///
+/// The returned value is `Zeroizing`, so the caller's copy is wiped when dropped.
+/// Callers must not keep it alive longer than necessary.
+pub fn get_master_key_from_memory() -> Option<Zeroizing<[u8; 32]>> {
     if let Ok(key_guard) = MASTER_KEY.lock() {
-        key_guard.as_ref().copied()
+        key_guard.as_ref().map(|key| Zeroizing::new(**key))
     } else {
         // If we can't acquire the lock, return None
         None
@@ -370,11 +323,11 @@ mod tests {
         let test_key = [42u8; 32];
         {
             let mut key_guard = MASTER_KEY.lock().unwrap();
-            *key_guard = Some(test_key);
+            *key_guard = Some(Zeroizing::new(test_key));
         }
 
         assert!(is_master_key_unlocked());
-        assert_eq!(get_master_key_from_memory(), Some(test_key));
+        assert_eq!(get_master_key_from_memory().map(|key| *key), Some(test_key));
 
         {
             let mut key_guard = MASTER_KEY.lock().unwrap();

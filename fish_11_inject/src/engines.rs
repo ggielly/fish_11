@@ -7,7 +7,11 @@ use fish_11_core::globals::FISH_INJECT_ENGINE_VERSION;
 use log::{error, info, trace, warn};
 use parking_lot::{Mutex, RwLock};
 
-// C structure definition provided by engines
+// C structure definition provided by engines.
+//
+// Callback fields are `Option<fn>` so a NULL supplied by a C engine can be
+// detected safely: `Option<extern "C" fn>` has the same layout as the bare
+// function pointer (NULL niche), so the C side keeps using plain pointers.
 #[repr(C)]
 pub struct FishInjectEngine {
     pub version: u32,
@@ -17,25 +21,25 @@ pub struct FishInjectEngine {
 
     // Args: socket_id (u32), line (*const i8 UTF-8), line_len (usize)
     // Returns: *mut i8 (new UTF-8 line, must be freed by Inject DLL via free_string) or NULL if unchanged
-    pub on_outgoing_irc_line: unsafe extern "C" fn(u32, *const i8, usize) -> *mut i8,
+    pub on_outgoing_irc_line: Option<unsafe extern "C" fn(u32, *const i8, usize) -> *mut i8>,
 
     // Callback for incoming IRC lines (after receiving/decryption)
     // Args: socket_id (u32), line (*const i8 UTF-8), line_len (usize)
     // Returns: *mut i8 (new UTF-8 line, must be freed via free_string) or NULL if unchanged
-    pub on_incoming_irc_line: unsafe extern "C" fn(u32, *const i8, usize) -> *mut i8,
+    pub on_incoming_irc_line: Option<unsafe extern "C" fn(u32, *const i8, usize) -> *mut i8>,
 
     // Callback when a socket connection is closed
     // Args: socket_id (u32)
-    pub on_socket_closed: unsafe extern "C" fn(u32),
+    pub on_socket_closed: Option<unsafe extern "C" fn(u32)>,
 
     // Callback for the Inject DLL to free strings returned by the engine
     // Args: string_ptr (*mut i8)
-    pub free_string: unsafe extern "C" fn(*mut i8),
+    pub free_string: Option<unsafe extern "C" fn(*mut i8)>,
 
     // Callback for the Inject DLL to get the network name for a socket
     // Args: socket_id (u32)
     // Returns: *mut i8 (new UTF-8 string, must be freed via free_string) or NULL if not found
-    pub get_network_name: unsafe extern "C" fn(u32) -> *mut i8,
+    pub get_network_name: Option<unsafe extern "C" fn(u32) -> *mut i8>,
 }
 
 // Rust wrapper for safe handling of engine callbacks and data
@@ -89,22 +93,36 @@ impl SafeEngine {
             CStr::from_ptr(engine_ref.engine_name).to_string_lossy().into_owned()
         };
 
-        // Basic check for required function pointers
-        // Note: we can't easily check *if* they point to valid functions, just that they aren't null
-        //
-        // TODO optional: add null checks here if engines might provide null callbacks
-        // if engine_ref.on_outgoing_irc_line.is_null() || ...
+        // Every callback is mandatory: invoking a NULL pointer would crash
+        // mIRC. Reject the engine instead of registering a broken one.
+        let (
+            Some(on_outgoing_irc_line),
+            Some(on_incoming_irc_line),
+            Some(on_socket_closed),
+            Some(free_string),
+            Some(get_network_name),
+        ) = (
+            engine_ref.on_outgoing_irc_line,
+            engine_ref.on_incoming_irc_line,
+            engine_ref.on_socket_closed,
+            engine_ref.free_string,
+            engine_ref.get_network_name,
+        )
+        else {
+            error!("Engine '{}' registered with NULL callback(s); rejecting.", name);
+            return None;
+        };
 
         Some(SafeEngine {
             engine_addr: engine as usize,
             version: engine_ref.version,
             engine_name: name,
             is_postprocessor: engine_ref.is_postprocessor,
-            on_outgoing_irc_line_ptr: engine_ref.on_outgoing_irc_line,
-            on_incoming_irc_line_ptr: engine_ref.on_incoming_irc_line,
-            on_socket_closed_ptr: engine_ref.on_socket_closed,
-            free_string_ptr: engine_ref.free_string,
-            get_network_name_ptr: engine_ref.get_network_name,
+            on_outgoing_irc_line_ptr: on_outgoing_irc_line,
+            on_incoming_irc_line_ptr: on_incoming_irc_line,
+            on_socket_closed_ptr: on_socket_closed,
+            free_string_ptr: free_string,
+            get_network_name_ptr: get_network_name,
         })
     }
 
@@ -127,6 +145,10 @@ impl SafeEngine {
             // Pass original length
         };
 
+        // Wipe the plaintext copy handed to the engine.
+        let mut c_line_bytes = c_line.into_bytes_with_nul();
+        crate::zeroize_utils::zeroize_vec(&mut c_line_bytes);
+
         if !returned_ptr.is_null() {
             // Engine returned a modified string
             let modified_c_str = unsafe { CStr::from_ptr(returned_ptr) };
@@ -136,7 +158,8 @@ impl SafeEngine {
                 (self.free_string_ptr)(returned_ptr); // Free the string returned by the engine
             }
 
-            // Replace original line content
+            // Replace original line content, wiping the old plaintext first.
+            crate::zeroize_utils::zeroize_string(line);
             *line = modified_string;
 
             true // Indicate modification
@@ -161,6 +184,10 @@ impl SafeEngine {
         let returned_ptr =
             unsafe { (self.on_incoming_irc_line_ptr)(socket, c_line.as_ptr(), line.len()) };
 
+        // Wipe the plaintext/ciphertext copy handed to the engine.
+        let mut c_line_bytes = c_line.into_bytes_with_nul();
+        crate::zeroize_utils::zeroize_vec(&mut c_line_bytes);
+
         if !returned_ptr.is_null() {
             let modified_c_str = unsafe { CStr::from_ptr(returned_ptr) };
             let modified_string = modified_c_str.to_string_lossy().into_owned();
@@ -168,6 +195,7 @@ impl SafeEngine {
             unsafe {
                 (self.free_string_ptr)(returned_ptr);
             }
+            crate::zeroize_utils::zeroize_string(line);
             *line = modified_string;
             true
         } else {
@@ -565,11 +593,11 @@ mod tests {
             version: FISH_INJECT_ENGINE_VERSION,
             engine_name: engine_name_cstr.as_ptr(),
             is_postprocessor: false,
-            on_outgoing_irc_line: mock_on_outgoing_irc_line,
-            on_incoming_irc_line: mock_on_incoming_irc_line,
-            on_socket_closed: mock_on_socket_closed,
-            free_string: mock_free_string,
-            get_network_name: mock_get_network_name,
+            on_outgoing_irc_line: Some(mock_on_outgoing_irc_line),
+            on_incoming_irc_line: Some(mock_on_incoming_irc_line),
+            on_socket_closed: Some(mock_on_socket_closed),
+            free_string: Some(mock_free_string),
+            get_network_name: Some(mock_get_network_name),
         };
 
         // Create a SafeEngine from the FishInjectEngine
@@ -589,14 +617,32 @@ mod tests {
             version: FISH_INJECT_ENGINE_VERSION + 1, // Wrong version
             engine_name: engine_name_cstr.as_ptr(),
             is_postprocessor: false,
-            on_outgoing_irc_line: mock_on_outgoing_irc_line,
-            on_incoming_irc_line: mock_on_incoming_irc_line,
-            on_socket_closed: mock_on_socket_closed,
-            free_string: mock_free_string,
-            get_network_name: mock_get_network_name,
+            on_outgoing_irc_line: Some(mock_on_outgoing_irc_line),
+            on_incoming_irc_line: Some(mock_on_incoming_irc_line),
+            on_socket_closed: Some(mock_on_socket_closed),
+            free_string: Some(mock_free_string),
+            get_network_name: Some(mock_get_network_name),
         };
 
         // Create a SafeEngine from the FishInjectEngine with wrong version
+        let safe_engine = unsafe { SafeEngine::new(&engine) };
+        assert!(safe_engine.is_none());
+    }
+
+    #[test]
+    fn test_safe_engine_rejects_null_callbacks() {
+        let engine_name_cstr = CString::new("NullEngine").unwrap();
+        let engine = FishInjectEngine {
+            version: FISH_INJECT_ENGINE_VERSION,
+            engine_name: engine_name_cstr.as_ptr(),
+            is_postprocessor: false,
+            on_outgoing_irc_line: Some(mock_on_outgoing_irc_line),
+            on_incoming_irc_line: Some(mock_on_incoming_irc_line),
+            on_socket_closed: Some(mock_on_socket_closed),
+            free_string: Some(mock_free_string),
+            get_network_name: None, // NULL callback must be rejected
+        };
+
         let safe_engine = unsafe { SafeEngine::new(&engine) };
         assert!(safe_engine.is_none());
     }
@@ -611,11 +657,11 @@ mod tests {
             version: FISH_INJECT_ENGINE_VERSION,
             engine_name: engine_name_cstr.as_ptr(),
             is_postprocessor: false,
-            on_outgoing_irc_line: mock_on_outgoing_irc_line,
-            on_incoming_irc_line: mock_on_incoming_irc_line,
-            on_socket_closed: mock_on_socket_closed,
-            free_string: mock_free_string,
-            get_network_name: mock_get_network_name,
+            on_outgoing_irc_line: Some(mock_on_outgoing_irc_line),
+            on_incoming_irc_line: Some(mock_on_incoming_irc_line),
+            on_socket_closed: Some(mock_on_socket_closed),
+            free_string: Some(mock_free_string),
+            get_network_name: Some(mock_get_network_name),
         };
 
         // Register the engine
@@ -637,11 +683,11 @@ mod tests {
             version: FISH_INJECT_ENGINE_VERSION,
             engine_name: engine_name_cstr.as_ptr(),
             is_postprocessor: false, // This means it will be in pre_engines list
-            on_outgoing_irc_line: mock_on_outgoing_irc_line,
-            on_incoming_irc_line: mock_on_incoming_irc_line,
-            on_socket_closed: mock_on_socket_closed,
-            free_string: mock_free_string,
-            get_network_name: mock_get_network_name,
+            on_outgoing_irc_line: Some(mock_on_outgoing_irc_line),
+            on_incoming_irc_line: Some(mock_on_incoming_irc_line),
+            on_socket_closed: Some(mock_on_socket_closed),
+            free_string: Some(mock_free_string),
+            get_network_name: Some(mock_get_network_name),
         };
 
         // Register and then unregister the engine using the same variable

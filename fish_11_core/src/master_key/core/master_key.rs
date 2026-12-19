@@ -1,42 +1,52 @@
 // Master Key Core - Primary key that protects all other keys
 
+use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key};
+use rand::RngCore;
+use rand::rngs::OsRng;
 use zeroize::Zeroize;
 
 /// Primary Master Key - protects all other keys in the system
-#[derive(Debug, Clone)]
+///
+/// Key material is zeroized on drop and when [`MasterKey::lock`] is called.
+/// Clones are independent copies that each zeroize themselves on drop.
+#[derive(Clone)]
 pub struct MasterKey {
     key_material: [u8; 32],
     salt: Vec<u8>,
     is_unlocked: bool,
 }
 
+impl fmt::Debug for MasterKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MasterKey")
+            .field("key_material", &"<redacted>")
+            .field("salt", &"<redacted>")
+            .field("is_unlocked", &self.is_unlocked)
+            .finish()
+    }
+}
+
 impl MasterKey {
-    /// Create a new MasterKey from password and salt using Argon2id
-    pub fn new(password: &str, salt: &[u8]) -> Self {
-        // Convert salt bytes to base64 string for Argon2id
-        use base64::Engine as _;
-        let salt_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(salt);
-        let (key_material, _) =
-            crate::master_key::derivation::derive_master_key_with_salt(password, Some(&salt_b64))
-                .expect("Argon2id derivation should not fail with valid inputs");
+    /// Create a MasterKey from already derived 32-byte key material.
+    ///
+    /// Callers are responsible for deriving the material with a slow KDF
+    /// (Argon2id) when it comes from a password.
+    pub fn from_key_material(key_material: [u8; 32]) -> Self {
+        Self { key_material, salt: Vec::new(), is_unlocked: true }
+    }
+
+    /// Create a MasterKey from key material and the salt it was derived with.
+    pub fn from_key_material_with_salt(key_material: [u8; 32], salt: &[u8]) -> Self {
         Self { key_material, salt: salt.to_vec(), is_unlocked: true }
     }
 
-    /// Derive a subkey for specific purpose (config, logs, etc.) using HKDF
+    /// Derive a subkey for specific purpose (config, logs, etc.)
     pub fn derive_subkey(&self, purpose: &str) -> [u8; 32] {
-        use hkdf::Hkdf;
-        use sha2::Sha256;
-
-        let full_context = format!("fish11:master:{}", purpose);
-        let hk = Hkdf::<Sha256>::new(None, &self.key_material);
-        let mut subkey = [0u8; 32];
-        hk.expand(full_context.as_bytes(), &mut subkey)
-            .expect("HKDF expansion to 32 bytes should never fail");
-        subkey
+        crate::master_key::derivation::derive_subkey(&self.key_material, purpose)
     }
 
     /// Encrypt data using this master key
@@ -49,7 +59,7 @@ impl MasterKey {
         cipher.encrypt(nonce, data).map_err(|e| format!("Encryption failed: {}", e)).map(
             |ciphertext| {
                 let mut result = Vec::with_capacity(nonce.len() + ciphertext.len());
-                result.extend_from_slice(&nonce);
+                result.extend_from_slice(nonce);
                 result.extend_from_slice(&ciphertext);
                 result
             },
@@ -71,15 +81,14 @@ impl MasterKey {
         cipher.decrypt(nonce, ciphertext).map_err(|e| format!("Decryption failed: {}", e))
     }
 
-    /// Generate a random nonce for encryption
+    /// Generate a random nonce for encryption using the OS CSPRNG
     fn generate_nonce(&self) -> [u8; 12] {
-        use rand::RngCore;
         let mut nonce = [0u8; 12];
-        rand::thread_rng().fill_bytes(&mut nonce);
+        OsRng.fill_bytes(&mut nonce);
         nonce
     }
 
-    /// Lock the master key (zeroize from memory)
+    /// Lock the master key (clear from memory)
     pub fn lock(&mut self) {
         self.key_material.zeroize();
         self.salt.zeroize();
@@ -111,8 +120,8 @@ pub struct MasterKeyGuard {
 }
 
 impl MasterKeyGuard {
-    pub fn new(password: &str, salt: &[u8]) -> Self {
-        Self { inner: Arc::new(Mutex::new(MasterKey::new(password, salt))) }
+    pub fn from_key_material(key_material: [u8; 32]) -> Self {
+        Self { inner: Arc::new(Mutex::new(MasterKey::from_key_material(key_material))) }
     }
 
     pub fn lock(&self) {
@@ -131,5 +140,29 @@ impl MasterKeyGuard {
         } else {
             Err("Failed to access master key".to_string())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_debug_redacts_key_material() {
+        let key = MasterKey::from_key_material([0xAB; 32]);
+        let debug = format!("{:?}", key);
+
+        assert!(debug.contains("<redacted>"));
+        assert!(!debug.contains("171"), "Debug must not print key bytes: {}", debug);
+    }
+
+    #[test]
+    fn test_lock_zeroizes_key_material() {
+        let mut key = MasterKey::from_key_material([0xAB; 32]);
+        key.lock();
+
+        assert!(!key.is_unlocked());
+        assert_eq!(key.key_material, [0u8; 32]);
+        assert!(key.salt.is_empty());
     }
 }

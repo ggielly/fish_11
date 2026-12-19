@@ -16,12 +16,12 @@ use tracing::{info, warn};
 /// mIRC DLL function signature matching `dll_function_identifier!` macro output.
 #[cfg(windows)]
 type MircDllFn = unsafe extern "C" fn(
-    m_wnd: *mut *mut std::ffi::c_void,
-    a_wnd: *mut *mut std::ffi::c_void,
+    m_wnd: *mut std::ffi::c_void,
+    a_wnd: *mut std::ffi::c_void,
     data: *mut c_char,
     parms: *mut c_char,
-    show: *mut c_int,
-    nopause: *mut c_int,
+    show: c_int,
+    nopause: c_int,
 ) -> c_int;
 
 /// Buffer size matching fish_11_core::globals::DLL_BUFFER_SIZE
@@ -79,10 +79,10 @@ impl DllBridge {
                     .get(c_fn_name.as_bytes_with_nul())
                     .map_err(|e| anyhow!("DLL symbol '{}' not found: {}", fn_name, e))?;
 
-                let null_hwnd: *mut *mut std::ffi::c_void = std::ptr::null_mut();
+                let null_hwnd: *mut std::ffi::c_void = std::ptr::null_mut();
                 let null_parms: *mut c_char = std::ptr::null_mut();
-                let null_show: *mut c_int = std::ptr::null_mut();
-                let null_nopause: *mut c_int = std::ptr::null_mut();
+                let null_show: c_int = 0;
+                let null_nopause: c_int = 0;
 
                 let ret_code = func(
                     null_hwnd,
@@ -130,10 +130,10 @@ impl DllBridge {
 fn call_internal_dll_fn(fn_name: &str, data: *mut c_char) -> Result<String> {
     use fish_11::dll_interface::*;
 
-    let null_hwnd: *mut *mut std::ffi::c_void = std::ptr::null_mut();
+    let null_hwnd: *mut std::ffi::c_void = std::ptr::null_mut();
     let null_parms: *mut c_char = std::ptr::null_mut();
-    let null_show: *mut c_int = std::ptr::null_mut();
-    let null_nopause: *mut c_int = std::ptr::null_mut();
+    let null_show: c_int = 0;
+    let null_nopause: c_int = 0;
 
     let ret_code = match fn_name {
         "FiSH11_FCEP2_InitDevice" => {

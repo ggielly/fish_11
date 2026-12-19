@@ -1,4 +1,5 @@
 use std::ffi::{CString, c_int, c_void};
+use std::sync::atomic::AtomicUsize;
 use std::sync::Mutex as StdMutex;
 
 use log::{debug, error, info, trace, warn};
@@ -6,14 +7,20 @@ use once_cell::sync::Lazy;
 use retour::{Function, GenericDetour};
 use windows::Win32::Foundation::FARPROC;
 use windows::Win32::Networking::WinSock::SOCKET;
-use windows::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress, LoadLibraryA};
+use windows::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
 use windows::core::PCSTR;
 
 use crate::helpers_inject::handle_poison;
 use crate::hook_socket::get_or_create_socket;
+use crate::lock_utils::{InFlightGuard, wait_for_in_flight};
 use crate::pointer_validation::validate_function_pointer;
 use crate::socket::state::SocketState;
 use crate::ssl_mapping::SslSocketMapping;
+use crate::zeroize_utils::zeroize_vec;
+
+/// Number of threads currently executing inside an SSL detour.
+/// Unload waits (bounded) for this to drain before dropping a detour.
+static SSL_HOOKS_IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
 
 // SSL structure (opaque)
 #[repr(C)]
@@ -87,6 +94,8 @@ static SSL_SET_FD_HOOK: Lazy<StdMutex<Option<GenericDetour<SslSetFdFn>>>> =
     Lazy::new(|| StdMutex::new(None));
 
 unsafe extern "C" fn hooked_ssl_set_fd(ssl: *mut SSL, fd: c_int) -> c_int {
+    let _in_flight = InFlightGuard::enter(&SSL_HOOKS_IN_FLIGHT);
+
     static ORIGINAL_SSL_SET_FD: Lazy<StdMutex<Option<SslSetFdFn>>> =
         Lazy::new(|| StdMutex::new(None));
     trace!("SSL_set_fd() called with ssl: {:p}, fd: {}", ssl, fd);
@@ -168,7 +177,7 @@ pub fn find_ssl_function(function_name: &str) -> FARPROC {
                                 function_name,
                                 variant,
                                 String::from_utf8_lossy(
-                                    lib_name.strip_suffix("\0").unwrap().as_bytes()
+                                    lib_name.trim_end_matches('\0').as_bytes()
                                 )
                             );
                             return func_ptr;
@@ -179,40 +188,11 @@ pub fn find_ssl_function(function_name: &str) -> FARPROC {
         }
     }
 
-    for lib_name in &ssl_lib_names {
-        unsafe {
-            if let Ok(handle) = LoadLibraryA(PCSTR::from_raw(lib_name.as_ptr())) {
-                if !handle.is_invalid() {
-                    for variant in &function_variants {
-                        let name_c = func_name_cstr(variant);
-                        let func_ptr =
-                            GetProcAddress(handle, PCSTR::from_raw(name_c.as_ptr() as *const u8));
-                        if func_ptr.is_some() {
-                            if let Err(e) = validate_function_pointer(func_ptr, Some(handle)) {
-                                warn!("validation failed for loaded ssl function: {}", e);
-                                continue;
-                            }
-                            #[cfg(debug_assertions)]
-                            info!(
-                                "Loaded {} and found {} ({}) in {}",
-                                String::from_utf8_lossy(
-                                    lib_name.strip_suffix("\0").unwrap().as_bytes()
-                                ),
-                                function_name,
-                                variant,
-                                String::from_utf8_lossy(
-                                    lib_name.strip_suffix("\0").unwrap().as_bytes()
-                                )
-                            );
-                            return func_ptr;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    warn!("Could not find function {} in any SSL library", function_name);
+    // Deliberately no LoadLibraryA(): loading a bare DLL name from the default
+    // search path is a DLL-hijacking vector. Only modules already loaded in the
+    // process are hooked. If OpenSSL is not loaded yet, the SSL hooks are
+    // simply not installed (TLS traffic then passes through unprocessed).
+    warn!("Could not find function {} in any loaded SSL library", function_name);
     None
 }
 
@@ -228,10 +208,9 @@ pub unsafe fn store_ssl_mapping(ssl: *mut SSL, socket: SOCKET) {
 }
 
 pub unsafe extern "C" fn hooked_ssl_read(ssl: *mut SSL, buf: *mut u8, num: c_int) -> c_int {
-    let _callback_guard = crate::HookCallbackGuard::enter();
-    if _callback_guard.is_stopping() {
-        return -1;
-    }
+    // Must be the first thing in the hook: unload waits on this counter.
+    let _in_flight = InFlightGuard::enter(&SSL_HOOKS_IN_FLIGHT);
+
     // Validate input pointers before any operation
     if ssl.is_null() {
         error!("hooked_ssl_read: ssl pointer is NULL");
@@ -275,11 +254,14 @@ pub unsafe extern "C" fn hooked_ssl_read(ssl: *mut SSL, buf: *mut u8, num: c_int
     // Call the original SSL_read function
     let bytes_read = original_fn(ssl, buf, num);
 
-    if bytes_read > 0 && !buf.is_null() {
-        let data_slice = std::slice::from_raw_parts(buf, bytes_read as usize);
-
+    if bytes_read > 0 {
+        // Metadata only: decrypted content is sensitive and never logged here.
         #[cfg(debug_assertions)]
-        info!("[TLS IN] socket {}: received {} plaintext bytes", socket_id, bytes_read);
+        trace!(
+            "[h00k] hooked_ssl_read(): socket {} decrypted {} bytes",
+            socket_id,
+            bytes_read
+        );
     }
 
     let ssl_init_fn = match crate::lock_utils::try_lock_timeout(
@@ -319,69 +301,45 @@ pub unsafe extern "C" fn hooked_ssl_read(ssl: *mut SSL, buf: *mut u8, num: c_int
     let socket_info = get_or_create_socket(socket_id, true);
     let data_slice = std::slice::from_raw_parts(buf, bytes_read as usize);
 
+    // Only IRC-classified sockets are processed; DCC/HTTP/binary payloads
+    // must be returned untouched.
+    if !socket_info.classify_irc_traffic(data_slice) {
+        return bytes_read;
+    }
+
     socket_info.write_received_data(data_slice);
 
     if let Err(e) = socket_info.process_received_lines() {
         error!("Error processing received SSL lines: {:?}", e);
     }
 
-    // Match hooked_recv: engines write decrypted/processed lines into processed_incoming_buffer;
-    // mIRC must see that data, not only the raw TLS plaintext in buf.
-    let processed_buffer = socket_info.get_processed_buffer();
-
+    // Drain only complete lines. Incomplete data stays in the processed
+    // buffer for the next call (it is never cleared wholesale).
     let safe_len = if num > 0 { num as usize } else { 0 };
+    let processed = socket_info.take_complete_processed_lines(safe_len);
 
-    // Only copy complete lines (ending with \r\n) to avoid returning truncated
-    // IRC messages to the application, which would corrupt the protocol.
-    let boundary = processed_buffer[..std::cmp::min(safe_len, processed_buffer.len())]
-        .windows(2)
-        .rposition(|w| w == b"\r\n")
-        .map(|pos| pos + 2)
-        .unwrap_or(0);
-
-    let bytes_to_copy = boundary;
-
-    if bytes_to_copy > 0 {
-        let target_buf = std::slice::from_raw_parts_mut(buf, bytes_to_copy);
-        target_buf.copy_from_slice(&processed_buffer[..bytes_to_copy]);
-
-        // Return remaining bytes (incomplete trailing data) to the processed buffer
-        // so they survive for the next SSL_read call.
-        if bytes_to_copy < processed_buffer.len() {
-            let mut remaining = socket_info.processed_incoming_buffer.lock();
-            let leftover = &processed_buffer[bytes_to_copy..];
-            remaining.clear();
-            remaining.extend(leftover);
-
-            #[cfg(debug_assertions)]
-            debug!(
-                "[SSL_read] socket {}: preserved {} bytes of incomplete trailing data",
-                socket_id,
-                leftover.len()
-            );
-        }
-
-        #[cfg(debug_assertions)]
-        {
-            debug!(
-                "[SSL_read] socket {}: returning {} bytes to app (processed had {} bytes)",
-                socket_id,
-                bytes_to_copy,
-                processed_buffer.len()
-            );
-        }
+    if processed.is_empty() {
+        // No complete line yet: the decrypted bytes are already in the
+        // caller's buffer, so return them rather than a misleading 0.
+        return bytes_read;
     }
 
-    socket_info.clear_processed_buffer();
+    let bytes_to_copy = std::cmp::min(processed.len(), safe_len);
+    std::ptr::copy_nonoverlapping(processed.as_ptr(), buf, bytes_to_copy);
+
+    #[cfg(debug_assertions)]
+    debug!(
+        "[SSL_read] socket {}: returning {} processed bytes to app (raw had {} bytes)",
+        socket_id, bytes_to_copy, bytes_read
+    );
 
     bytes_to_copy as c_int
 }
 
 unsafe extern "C" fn hooked_ssl_write(ssl: *mut SSL, buf: *const u8, num: c_int) -> c_int {
-    let _callback_guard = crate::HookCallbackGuard::enter();
-    if _callback_guard.is_stopping() {
-        return -1;
-    }
+    // Must be the first thing in the hook: unload waits on this counter.
+    let _in_flight = InFlightGuard::enter(&SSL_HOOKS_IN_FLIGHT);
+
     // Validate input pointers before any operation
     if ssl.is_null() {
         error!("hooked_ssl_write: ssl pointer is NULL");
@@ -424,19 +382,27 @@ unsafe extern "C" fn hooked_ssl_write(ssl: *mut SSL, buf: *const u8, num: c_int)
     #[cfg(debug_assertions)]
     trace!("SSL_write: socket {}, {} bytes", socket_id, num);
 
-    if num > 0 && !buf.is_null() {
+    let had_data = num > 0 && !buf.is_null();
+
+    // Run the IRC engines and keep the transformed bytes: never send the
+    // original plaintext when an engine rewrote the line.
+    let mut outgoing: Vec<u8> = if had_data {
         let data_slice = std::slice::from_raw_parts(buf, num as usize);
+        get_or_create_socket(socket_id, true).on_sending(data_slice)
+    } else {
+        Vec::new()
+    };
 
-        #[cfg(debug_assertions)]
-        info!("[TLS OUT] socket {}: sending {} plaintext bytes", socket_id, num);
-
-        let socket_info = get_or_create_socket(socket_id, true);
-
-        if let Err(e) = socket_info.on_sending(data_slice) {
-            error!("Error processing outgoing SSL data: {:?}", e);
-        }
-
+    if had_data && outgoing.is_empty() {
+        // The whole chunk was an incomplete line and is buffered internally.
+        // Report it as consumed instead of writing plaintext.
+        return num;
     }
+
+    let transformed = had_data && {
+        let data_slice = std::slice::from_raw_parts(buf, num as usize);
+        outgoing.as_slice() != data_slice
+    };
 
     let original_fn: SslWriteFn = {
         let lock = match ORIGINAL_SSL_WRITE.lock() {
@@ -455,7 +421,18 @@ unsafe extern "C" fn hooked_ssl_write(ssl: *mut SSL, buf: *const u8, num: c_int)
         }
     };
 
-    let result = original_fn(ssl, buf, num);
+    let result = if transformed && outgoing.len() <= num as usize {
+        // Fits in the caller's buffer: write the transformed bytes back.
+        std::ptr::copy_nonoverlapping(outgoing.as_ptr(), buf as *mut u8, outgoing.len());
+        original_fn(ssl, buf, outgoing.len() as c_int)
+    } else if transformed {
+        // Too large for the caller's buffer: send from our own allocation.
+        original_fn(ssl, outgoing.as_ptr(), outgoing.len() as c_int)
+    } else {
+        original_fn(ssl, buf, num)
+    };
+
+    zeroize_vec(&mut outgoing);
 
     {
         let ssl_is_init_finished_fn = match crate::lock_utils::try_lock_timeout(
@@ -487,12 +464,19 @@ unsafe extern "C" fn hooked_ssl_write(ssl: *mut SSL, buf: *const u8, num: c_int)
         }
     }
 
-    result
+    if transformed && result > 0 {
+        // All of the caller's plaintext bytes were consumed.
+        num
+    } else {
+        result
+    }
 }
 
 // TODO : retaining hooked_ssl_connect and others. Maybea potential future features
 // The current installation only actively uses read/write/get_fd
 unsafe extern "C" fn hooked_ssl_connect(ssl: *mut SSL) -> c_int {
+    let _in_flight = InFlightGuard::enter(&SSL_HOOKS_IN_FLIGHT);
+
     #[cfg(debug_assertions)]
     debug!("SSL_connect() called for SSL {:p}", ssl);
 
@@ -553,12 +537,13 @@ pub unsafe fn install_ssl_hooks(
         }
     };
 
-    if let Err(e) = ssl_read_hook
-        .as_mut()
-        .unwrap()
-        .enable()
-        .map_err(|e| format!("Failed to enable SSL_read hook: {}", e))
-    {
+    let enable_read = match ssl_read_hook.as_mut() {
+        Some(hook) => {
+            hook.enable().map_err(|e| format!("Failed to enable SSL_read hook: {}", e))
+        }
+        None => Err("SSL_read hook vanished before enable".to_string()),
+    };
+    if let Err(e) = enable_read {
         *ssl_read_hook = None;
         *ssl_write_hook = None;
         *original_ssl_read = None;
@@ -568,12 +553,13 @@ pub unsafe fn install_ssl_hooks(
         return Err(e);
     }
 
-    if let Err(e) = ssl_write_hook
-        .as_mut()
-        .unwrap()
-        .enable()
-        .map_err(|e| format!("Failed to enable SSL_write hook: {}", e))
-    {
+    let enable_write = match ssl_write_hook.as_mut() {
+        Some(hook) => {
+            hook.enable().map_err(|e| format!("Failed to enable SSL_write hook: {}", e))
+        }
+        None => Err("SSL_write hook vanished before enable".to_string()),
+    };
+    if let Err(e) = enable_write {
         if let Some(hook) = ssl_read_hook.as_mut() {
             if let Err(disable_err) = hook.disable() {
                 error!(
@@ -598,7 +584,7 @@ pub unsafe fn install_ssl_hooks(
 }
 
 /// Same rationale as [`crate::hook_socket::uninstall_socket_hooks`]: avoid blocking forever on unload.
-unsafe fn uninstall_one_ssl_detour<T: Copy + Function>(
+unsafe fn disable_one_ssl_detour<T: Copy + Function>(
     hook_label: &'static str,
     mutex: &StdMutex<Option<GenericDetour<T>>>,
 ) {
@@ -613,9 +599,41 @@ unsafe fn uninstall_one_ssl_detour<T: Copy + Function>(
         }
     };
 
-    if let Some(hook) = guard.as_ref() {
+    if let Some(hook) = guard.as_mut() {
         if let Err(e) = hook.disable() {
             error!("Failed to disable {} hook: {:?}", hook_label, e);
+        }
+    }
+}
+
+/// Retire a disabled detour.
+///
+/// Always leaked intentionally: a thread may have entered the hook without
+/// having incremented the in-flight counter yet, so even a drained counter
+/// cannot make dropping safe. Only the trampoline allocation is retained.
+unsafe fn drop_one_ssl_detour<T: Copy + Function>(
+    hook_label: &'static str,
+    mutex: &StdMutex<Option<GenericDetour<T>>>,
+    drained: bool,
+) {
+    let mut guard = match crate::lock_utils::try_lock_timeout(
+        mutex,
+        crate::lock_utils::UNINSTALL_HOOK_LOCK_TIMEOUT,
+    ) {
+        Ok(g) => g,
+        Err(e) => {
+            error!("uninstall_ssl_hooks: timed out acquiring {} mutex: {}", hook_label, e);
+            return;
+        }
+    };
+
+    if let Some(hook) = guard.take() {
+        std::mem::forget(hook);
+        if !drained {
+            warn!(
+                "uninstall_ssl_hooks: {} hook retained after in-flight calls failed to drain",
+                hook_label
+            );
         }
     }
 }
@@ -633,36 +651,41 @@ pub fn uninstall_ssl_hooks() {
     info!("Uninstalling SSL hooks...");
 
     unsafe {
-        uninstall_one_ssl_detour("SSL_read", &*SSL_READ_HOOK);
-        uninstall_one_ssl_detour("SSL_write", &*SSL_WRITE_HOOK);
-        uninstall_one_ssl_detour("SSL_connect", &*SSL_CONNECT_HOOK);
-        uninstall_one_ssl_detour("SSL_new", &*SSL_NEW_HOOK);
-        uninstall_one_ssl_detour("SSL_free", &*SSL_FREE_HOOK);
+        // Phase 1: disable every detour so no new call can enter.
+        disable_one_ssl_detour("SSL_read", &*SSL_READ_HOOK);
+        disable_one_ssl_detour("SSL_write", &*SSL_WRITE_HOOK);
+        disable_one_ssl_detour("SSL_connect", &*SSL_CONNECT_HOOK);
+        disable_one_ssl_detour("SSL_new", &*SSL_NEW_HOOK);
+        disable_one_ssl_detour("SSL_free", &*SSL_FREE_HOOK);
+
+        // Phase 2: bounded wait for threads already inside a hook.
+        let drained = wait_for_in_flight(
+            &SSL_HOOKS_IN_FLIGHT,
+            crate::lock_utils::IN_FLIGHT_DRAIN_TIMEOUT,
+        );
+        if !drained {
+            warn!(
+                "uninstall_ssl_hooks: {} hook call(s) still in flight after timeout",
+                SSL_HOOKS_IN_FLIGHT.load(std::sync::atomic::Ordering::Acquire)
+            );
+        }
+
+        // Phase 3: drop only when safe, otherwise leak.
+        drop_one_ssl_detour("SSL_read", &*SSL_READ_HOOK, drained);
+        drop_one_ssl_detour("SSL_write", &*SSL_WRITE_HOOK, drained);
+        drop_one_ssl_detour("SSL_connect", &*SSL_CONNECT_HOOK, drained);
+        drop_one_ssl_detour("SSL_new", &*SSL_NEW_HOOK, drained);
+        drop_one_ssl_detour("SSL_free", &*SSL_FREE_HOOK, drained);
     }
 
-}
-
-pub fn release_ssl_hooks() {
-    release_ssl_hook("SSL_READ_HOOK", &*SSL_READ_HOOK);
-    release_ssl_hook("SSL_WRITE_HOOK", &*SSL_WRITE_HOOK);
-    release_ssl_hook("SSL_CONNECT_HOOK", &*SSL_CONNECT_HOOK);
-    release_ssl_hook("SSL_NEW_HOOK", &*SSL_NEW_HOOK);
-    release_ssl_hook("SSL_FREE_HOOK", &*SSL_FREE_HOOK);
     SslSocketMapping::clear();
+
     clear_ssl_slot("ORIGINAL_SSL_READ", &*ORIGINAL_SSL_READ, None);
     clear_ssl_slot("ORIGINAL_SSL_WRITE", &*ORIGINAL_SSL_WRITE, None);
     clear_ssl_slot("ORIGINAL_SSL_CONNECT", &*ORIGINAL_SSL_CONNECT, None);
     clear_ssl_slot("ORIGINAL_SSL_NEW", &*ORIGINAL_SSL_NEW, None);
     clear_ssl_slot("ORIGINAL_SSL_FREE", &*ORIGINAL_SSL_FREE, None);
     clear_ssl_slot("SSL_HOOKS_INSTALLED", &*SSL_HOOKS_INSTALLED, false);
-}
-
-fn release_ssl_hook<T: Function>(label: &'static str, mutex: &StdMutex<Option<GenericDetour<T>>>) {
-    match crate::lock_utils::try_lock_timeout(mutex, crate::lock_utils::UNINSTALL_HOOK_LOCK_TIMEOUT)
-    {
-        Ok(mut guard) => *guard = None,
-        Err(e) => error!("release_ssl_hooks: failed to release {}: {}", label, e),
-    }
 }
 
 unsafe fn get_socket_from_ssl_context(ssl: *mut SSL) -> Option<u32> {

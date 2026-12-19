@@ -34,12 +34,16 @@ dll_function_identifier!(FiSH11_DecryptMsg, data, {
     let target = parsed.target;
     let mut encrypted_message = parsed.message.trim();
 
-    // Strip the "+FiSH " prefix if present.
-    if let Some(stripped) = encrypted_message.strip_prefix("+FiSH ") {
+    // Strip the configured protocol prefix (default "+FiSH ") if present.
+    let encryption_prefix = config::get_fish11_config()
+        .map(|c| c.encryption_prefix)
+        .unwrap_or_else(|_| "+FiSH".to_string());
+    let prefix_with_space = format!("{} ", encryption_prefix);
+    if let Some(stripped) = encrypted_message.strip_prefix(prefix_with_space.as_str()) {
         encrypted_message = stripped;
 
         #[cfg(debug_assertions)]
-        log_debug!("Stripped +FiSH prefix from encrypted message");
+        log_debug!("Stripped encryption prefix from encrypted message");
     }
 
     // Channel decryption logic
@@ -47,20 +51,13 @@ dll_function_identifier!(FiSH11_DecryptMsg, data, {
         #[cfg(debug_assertions)]
         log_debug!("Decrypting for channel: {}", target);
 
-        // Check if we have a manual channel key set. If so, try it with simple decryption (no ratchet).
-        if config::has_channel_key(target) {
-            use zeroize::Zeroizing;
-            let key = Zeroizing::new(config::get_channel_key_with_fallback(target)?);
+        use zeroize::Zeroizing;
 
-            // Log encrypted content if DEBUG flag is enabled for sensitive content
-            #[cfg(debug_assertions)]
-            log_debug!(
-                "DLL_Interface: decrypting channel message for '{}' (manual key): '{}'",
-                target,
-                encrypted_message
-            );
+        // Precedence mirrors encryption: manual key (fixed) > ratchet state
+        // (FCEP-1, advances per decrypted message) > raw channel key.
+        if config::has_manual_channel_key(target) {
+            let key = Zeroizing::new(config::get_manual_channel_key(target)?);
 
-            // Decrypt with the fixed key, using the channel name as Associated Data.
             let decrypted = crypto::chacha20::decrypt_message(
                 &*key,
                 encrypted_message,
@@ -73,121 +70,72 @@ dll_function_identifier!(FiSH11_DecryptMsg, data, {
 
             #[cfg(debug_assertions)]
             log_debug!(
-                "DLL_Interface: decrypted channel message for '{}' (manual key): '{}'",
-                target,
-                &decrypted
+                "Decrypted {} byte channel message for {} (manual key)",
+                decrypted.len(),
+                target
             );
 
-            //#[cfg(debug_assertions)]
-            //log_debug!("Successfully decrypted message for channel {} using manual key", target);
+            // Metrics are updated outside any CONFIG lock.
+            config::increment_decryption_counter();
 
             // SECURITY: Clear the source buffer from memory
             crate::utils::secure_clear_string(&mut input_str);
 
             return Ok(decrypted);
-        } else {
-            // Use the ratchet-based decryption (FCEP-1 with forward secrecy)
-            let encrypted_bytes = crate::utils::base64_decode(encrypted_message)?;
-            if encrypted_bytes.len() < 24 {
-                return Err(DllError::DecryptionFailed {
-                    context: "payload validation".to_string(),
-                    cause: "Encrypted payload too short to contain a nonce".to_string(),
-                });
-            }
-            let nonce: [u8; 24] =
-                encrypted_bytes[..24].try_into().map_err(|_| DllError::DecryptionFailed {
-                    context: "nonce extraction".to_string(),
-                    cause: "Could not convert slice to 24-byte nonce array".to_string(),
-                })?;
+        }
 
-            // Anti-replay check using per-channel nonce cache (RFC FCEP-1 §6.3)
-            // The global NONCE_CACHE is NOT used here : we use the channel-partitioned
-            // cache to prevent cross-channel nonce collision blocking legitimate messages.
-            if config::state_management::check_nonce(target, &nonce)? {
-                return Err(DllError::ReplayAttackDetected { channel: target.to_string() });
-            }
+        if config::has_ratchet_channel_key(target) {
+            // Atomic: replay check + key trial + ratchet advance + nonce insert
+            // happen in one CONFIG critical section inside the helper.
+            let decrypted = config::state_management::ratchet_decrypt(target, encrypted_message)?;
 
-            // Attempt decryption with ratchet state
-            let decrypted = config::with_ratchet_state_mut(target, |state| {
-                // Log encrypted content if DEBUG flag is enabled for sensitive content
+            #[cfg(debug_assertions)]
+            log_debug!(
+                "Decrypted {} byte channel message for {} (ratchet)",
+                decrypted.len(),
+                target
+            );
 
-                #[cfg(debug_assertions)]
-                log_debug!(
-                    "DLL_Interface: decrypting ratchet channel message for '{}': '{}'",
-                    target,
-                    encrypted_message
-                );
+            config::increment_decryption_counter();
 
-                // Try current key first
-                if let Ok(plaintext) = crypto::chacha20::decrypt_message(
-                    &state.current_key,
-                    encrypted_message,
-                    Some(target.as_bytes()),
-                ) {
-                    // Success with current key. Advance the ratchet.
-                    let next_key =
-                        crypto::chacha20::advance_ratchet_key(&state.current_key, &nonce, target)?;
-                    state.advance(next_key);
+            // SECURITY: Clear the source buffer from memory
+            crate::utils::secure_clear_string(&mut input_str);
 
-                    #[cfg(debug_assertions)]
-                    log_debug!(
-                        "DLL_Interface: decrypted ratchet channel message for '{}' with current key: '{}'",
-                        target,
-                        &plaintext
-                    );
+            return Ok(decrypted);
+        }
 
-                    return Ok(Some(plaintext)); // Return plaintext to outer scope
-                }
+        if let Ok(key) = config::get_channel_key(target) {
+            let key = Zeroizing::new(key);
 
-                // If current key fails, try previous keys for out-of-order messages
-                for old_key in state.previous_keys.iter().rev() {
-                    // Check newest first
-                    if let Ok(plaintext) = crypto::chacha20::decrypt_message(
-                        old_key,
-                        encrypted_message,
-                        Some(target.as_bytes()),
-                    ) {
-                        // Success with a previous key. DO NOT advance the ratchet.
-                        log::warn!(
-                            "Decrypted message for {} with a previous ratchet key (out-of-order message)",
-                            target
-                        );
-
-                        // Log decrypted content if DEBUG flag is enabled for sensitive content
-                        #[cfg(debug_assertions)]
-                        log_debug!(
-                            "DLL_Interface: decrypted ratchet channel message for '{}' with old key: '{}'",
-                            target,
-                            &plaintext
-                        );
-
-                        return Ok(Some(plaintext)); // Return plaintext to outer scope
-                    }
-                }
-
-                Ok(None) // Indicate that decryption failed
+            let decrypted = crypto::chacha20::decrypt_message(
+                &*key,
+                encrypted_message,
+                Some(target.as_bytes()),
+            )
+            .map_err(|e| DllError::DecryptionFailed {
+                context: format!("decrypting for channel {}", target),
+                cause: e.to_string(),
             })?;
 
-            if let Some(plaintext) = decrypted {
-                // Add nonce to per-channel cache ONLY after successful decryption
-                // Using channel-partitioned cache per RFC FCEP-1 §6.3
-                config::state_management::add_nonce(target, nonce)?;
-                #[cfg(debug_assertions)]
-                log_debug!("Successfully decrypted ratchet message for {}", target);
+            #[cfg(debug_assertions)]
+            log_debug!(
+                "Decrypted {} byte channel message for {} (channel key)",
+                decrypted.len(),
+                target
+            );
 
-                config::increment_decryption_counter();
+            config::increment_decryption_counter();
 
-                // SECURITY: Clear the source buffer from memory
-                crate::utils::secure_clear_string(&mut input_str);
+            // SECURITY: Clear the source buffer from memory
+            crate::utils::secure_clear_string(&mut input_str);
 
-                return Ok(plaintext);
-            } else {
-                return Err(DllError::DecryptionFailed {
-                    context: format!("decrypting for channel {}", target),
-                    cause: "Invalid key or corrupted data (ratchet exhausted)".to_string(),
-                });
-            }
+            return Ok(decrypted);
         }
+
+        return Err(DllError::DecryptionFailed {
+            context: format!("decrypting for channel {}", target),
+            cause: "No channel key or ratchet state available".to_string(),
+        });
     }
 
     // Private message decryption logic
@@ -199,17 +147,9 @@ dll_function_identifier!(FiSH11_DecryptMsg, data, {
     // 2. Retrieve the encryption key for the target.
     use zeroize::Zeroizing;
     let key = Zeroizing::new(utility::get_private_key(&nickname)?);
-    let _key_ref = &key;
 
     #[cfg(debug_assertions)]
     log_debug!("Successfully retrieved decryption key");
-
-    #[cfg(debug_assertions)]
-    log_debug!(
-        "DLL_Interface: decrypting private message for '{}': '{}'",
-        nickname,
-        encrypted_message
-    );
 
     // Decrypt the message (no AD for private messages).
     let decrypted =
@@ -220,9 +160,12 @@ dll_function_identifier!(FiSH11_DecryptMsg, data, {
             }
         })?;
 
-    // Log decrypted content if DEBUG flag is enabled for sensitive content
     #[cfg(debug_assertions)]
-    log_debug!("DLL_Interface: decrypted private message for '{}': '{}'", nickname, &decrypted);
+    log_debug!(
+        "DLL_Interface: decrypted {} byte private message for '{}'",
+        decrypted.len(),
+        nickname
+    );
 
     config::increment_decryption_counter();
 

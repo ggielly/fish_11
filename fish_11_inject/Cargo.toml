@@ -27,6 +27,7 @@ windows = { version = "0.62.2", features = [
 
 # For hooking
 # Forked from : https://github.com/Hpmason/retour-rs.git to be sure it is maintained and working
+# Pinned to an exact commit: an unpinned git dependency can silently change (supply-chain risk).
 retour = { git = "https://github.com/ggielly/retour-rs.git", rev = "94be4740ec0c624f61a074f439e6351fefc0e697" }
 
 # Utility

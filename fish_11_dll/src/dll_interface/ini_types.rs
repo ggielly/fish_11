@@ -145,9 +145,12 @@ dll_function_identifier!(INI_SetString, data, {
             config.encryption_prefix = value.to_string();
         }
         _ => {
-            // For unknown keys, we'll still try to save the config
-            // but return a warning message
+            // Do not claim success for a setting that was not applied.
             log_debug!("INI_SetString: unknown configuration key '{}'", key);
+            return Err(DllError::InvalidInput {
+                param: "key".to_string(),
+                reason: format!("unknown configuration key '{}'", key),
+            });
         }
     }
 
@@ -206,9 +209,12 @@ dll_function_identifier!(INI_SetInt, data, {
             config.fish_prefix = value != 0;
         }
         _ => {
-            // For unknown keys, we'll still try to save the config
-            // but return a warning message
+            // Do not claim success for a setting that was not applied.
             log_debug!("INI_SetInt: unknown configuration key '{}'", key);
+            return Err(DllError::InvalidInput {
+                param: "key".to_string(),
+                reason: format!("unknown configuration key '{}'", key),
+            });
         }
     }
 

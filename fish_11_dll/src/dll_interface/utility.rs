@@ -25,8 +25,14 @@ dll_function_identifier!(FiSH11_GetKeyFingerprint, data, {
     #[cfg(debug_assertions)]
     log_debug!("Generating key fingerprint for: {}", nickname);
 
-    // Get the key for the nickname
-    let key = config::get_key_default(&nickname)?;
+    // Get the key for the nickname. `None` resolves through the nick -> network
+    // mapping, so keys stored for a specific network are found too.
+    // Channels use the channel key store (manual and FCEP-1 keys).
+    let key = if nickname.starts_with('#') || nickname.starts_with('&') {
+        config::get_channel_key_with_fallback(&nickname)?.to_vec()
+    } else {
+        config::get_key(&nickname, None)?
+    };
 
     #[cfg(debug_assertions)]
     log_debug!("Retrieved key, generating SHA-256 hash");

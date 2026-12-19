@@ -4,8 +4,10 @@ use fish_11_core::globals::{
 };
 use log::{debug, info, trace, warn};
 
+use crate::log_sensitive;
 use crate::socket::info::SocketInfo;
 use crate::socket::state::SocketError;
+use crate::zeroize_utils::zeroize_string;
 
 impl SocketInfo {
     /// Process received data as UTF-8 lines.
@@ -48,7 +50,13 @@ impl SocketInfo {
             }
         };
 
-        trace!("Socket {}: received {} raw bytes", self.socket, data.len());
+        log_sensitive!(
+            trace,
+            "Socket {}: [IN RAW] full received buffer ({} bytes): {:02X?}",
+            self.socket,
+            data.len(),
+            data
+        );
 
         #[cfg(debug_assertions)]
         {
@@ -59,10 +67,38 @@ impl SocketInfo {
             );
         }
 
+        let mut data = data;
+
         // Single UTF-8 validation for the entire buffer
         match std::str::from_utf8(&data) {
             Ok(data_str) => {
-                trace!("Socket {}: received UTF-8 data ({} bytes)", self.socket, data_str.len());
+                log_sensitive!(
+                    trace,
+                    "Socket {}: [IN RAW] UTF-8: {}",
+                    self.socket,
+                    data_str.trim_end()
+                );
+
+                #[cfg(debug_assertions)]
+                {
+                    let sanitized: String = data_str
+                        .chars()
+                        .take(256)
+                        .map(|c| {
+                            if c.is_control() && c != '\r' && c != '\n' && c != '\t' {
+                                '.'
+                            } else {
+                                c
+                            }
+                        })
+                        .collect();
+                    log_sensitive!(
+                        debug,
+                        "[PROCESS_LINES DEBUG] socket {}: UTF-8 content preview (sanitized, first 256 chars): {:?}",
+                        self.socket,
+                        sanitized
+                    );
+                }
 
                 let mut lines_processed = 0;
                 let mut bytes_processed = 0;
@@ -86,13 +122,16 @@ impl SocketInfo {
                         continue;
                     }
 
-                    debug!("Socket {}: received IRC line ({} bytes)", self.socket, line.len());
+                    log_sensitive!(debug, "Socket {}: [IRC IN] {}", self.socket, line);
 
                     #[cfg(debug_assertions)]
                     {
-                        debug!(
-                            "[PROCESS_LINES DEBUG] socket {}: processing IRC line ({} bytes)",
-                            self.socket, line.len()
+                        log_sensitive!(
+                            debug,
+                            "[PROCESS_LINES DEBUG] socket {}: processing IRC line ({} bytes): {:?}",
+                            self.socket,
+                            line.len(),
+                            line
                         );
 
                         if line.contains(CMD_PRIVMSG) || line.contains(CMD_NOTICE) {
@@ -141,10 +180,9 @@ impl SocketInfo {
                         }
                     }
 
-                    // Use blocking lock to prevent silent data loss.
-                    // This is safe because processed_incoming_buffer is only locked here
-                    // and in get_processed_buffer/clear_processed_buffer which run on the
-                    // same thread (recv call stack), so no cross-thread deadlock can occur.
+                    // Use a blocking lock to prevent silent data loss. The lock is
+                    // released immediately after appending; consumers drain it with
+                    // take_complete_processed_lines under a single lock.
                     {
                         let mut buffer = self.processed_incoming_buffer.lock();
                         buffer.extend(line_buffer.as_bytes());
@@ -158,6 +196,8 @@ impl SocketInfo {
                                 buffer.len()
                             );
                         }
+                        drop(buffer);
+                        zeroize_string(&mut line_buffer);
                     }
 
                     lines_processed += 1;
@@ -197,6 +237,8 @@ impl SocketInfo {
                     );
                 }
 
+                zeroize_string(&mut line_buffer);
+                crate::zeroize_utils::zeroize_vec(&mut data);
                 Ok(())
             }
             Err(e) => {
@@ -236,6 +278,7 @@ impl SocketInfo {
                     if let Some(mut buffer) = self.processed_incoming_buffer.try_lock() {
                         buffer.extend(line_buffer.as_bytes());
                     }
+                    zeroize_string(&mut line_buffer);
 
                     lines_processed += 1;
                 }
@@ -252,6 +295,8 @@ impl SocketInfo {
                     self.socket, lines_processed
                 );
 
+                zeroize_string(&mut line_buffer);
+                crate::zeroize_utils::zeroize_vec(&mut data);
                 Ok(())
             }
         }

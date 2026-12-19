@@ -309,45 +309,73 @@ fn attempt_encryption(line: &str, network_name: Option<&str>) -> Option<String> 
         #[cfg(debug_assertions)]
         log_debug!("Engine: attempting channel message encryption for '{}'", target);
 
-        // For channels, first check if we have a manual key. If so, use it for simple encryption (no ratchet)
-        // If not, use the ratchet state (handles FCEP-1 encryption with forward secrecy)
-        if crate::config::has_channel_key(target) {
-            // Use the channel key (manual or ratchet-based) but without ratchet advancement
-            // This is for when we want to use a fixed key for a channel without forward secrecy
-            match crate::config::get_channel_key_with_fallback(target) {
-                Ok(key) => {
-                    // Log message content if DEBUG flag is enabled for sensitive content
+        // Precedence: explicit manual key (fixed key, no ratchet) > ratchet
+        // state (FCEP-1, advances exactly once per sent message) > raw channel
+        // key > legacy FiSH 10 key.
+        if crate::config::has_manual_channel_key(target) {
+            let key = match crate::config::get_manual_channel_key(target) {
+                Ok(key) => zeroize::Zeroizing::new(key),
+                Err(e) => {
+                    log_error!("Engine: failed to get manual channel key for '{}': {}", target, e);
+                    return None;
+                }
+            };
+
+            match encrypt_message(&*key, &message, Some(target), Some(target.as_bytes())) {
+                Ok(encrypted_b64) => {
                     #[cfg(debug_assertions)]
                     log_debug!(
-                        "Engine: channel message encryption input for channel '{}': '{}'",
+                        "Engine: encrypted {} byte channel message for '{}' (manual key, {} byte payload)",
+                        message.len(),
                         target,
-                        &message
+                        encrypted_b64.len()
                     );
-
-                    // Encrypt with the fixed key, using the channel name as Associated Data.
-                    match encrypt_message(&key, &message, Some(target), Some(target.as_bytes())) {
-                        Ok(encrypted_b64) => {
-                            #[cfg(debug_assertions)]
-                            log_debug!(
-                                "Engine: channel message encrypted output for channel '{}': '{}'",
-                                target,
-                                &encrypted_b64
-                            );
-
-                            (encrypted_b64, false)
-                        }
-                        Err(e) => {
-                            log_error!(
-                                "Engine: channel encryption failed for '{}' (manual key): {}",
-                                target,
-                                e
-                            );
-                            return None;
-                        }
-                    }
+                    (encrypted_b64, false)
                 }
                 Err(e) => {
-                    log_error!("Engine: failed to get channel key for '{}': {}", target, e);
+                    log_error!(
+                        "Engine: channel encryption failed for '{}' (manual key): {}",
+                        target,
+                        e
+                    );
+                    return None;
+                }
+            }
+        } else if crate::config::has_ratchet_channel_key(target) {
+            // Shared helper: encrypt under the CONFIG lock and advance the
+            // ratchet exactly once. No config re-entry from the crypto layer.
+            match crate::config::state_management::ratchet_encrypt(target, &message) {
+                Ok(encrypted_b64) => {
+                    #[cfg(debug_assertions)]
+                    log_debug!(
+                        "Engine: ratchet-encrypted {} byte channel message for '{}' ({} byte payload)",
+                        message.len(),
+                        target,
+                        encrypted_b64.len()
+                    );
+                    (encrypted_b64, false)
+                }
+                Err(e) => {
+                    log_error!("Engine: channel encryption failed for '{}': {}", target, e);
+                    return None;
+                }
+            }
+        } else if let Ok(key) = crate::config::get_channel_key(target) {
+            let key = zeroize::Zeroizing::new(key);
+
+            match encrypt_message(&*key, &message, Some(target), Some(target.as_bytes())) {
+                Ok(encrypted_b64) => {
+                    #[cfg(debug_assertions)]
+                    log_debug!(
+                        "Engine: encrypted {} byte channel message for '{}' (channel key, {} byte payload)",
+                        message.len(),
+                        target,
+                        encrypted_b64.len()
+                    );
+                    (encrypted_b64, false)
+                }
+                Err(e) => {
+                    log_error!("Engine: channel encryption failed for '{}': {}", target, e);
                     return None;
                 }
             }
@@ -372,57 +400,8 @@ fn attempt_encryption(line: &str, network_name: Option<&str>) -> Option<String> 
             };
             (encrypted, true)
         } else {
-            // Use ratchet-based encryption (FCEP-1 with forward secrecy)
-            match crate::config::with_ratchet_state_mut(target, |state| {
-                let current_key = state.current_key;
-
-                #[cfg(debug_assertions)]
-                log_debug!(
-                    "Engine: ratchet channel encryption input for channel '{}': '{}'",
-                    target,
-                    &message
-                );
-
-                // Encrypt with the current key, using the channel name as Associated Data.
-                let encrypted_b64 =
-                    encrypt_message(&current_key, &message, Some(target), Some(target.as_bytes()))
-                        .map_err(crate::unified_error::DllError::from)?;
-
-                #[cfg(debug_assertions)]
-                log_debug!(
-                    "Engine: ratchet channel encrypted output for channel '{}': '{}'",
-                    target,
-                    &encrypted_b64
-                );
-
-                // Extract the nonce from the encrypted payload to derive the next key.
-                let encrypted_bytes = crate::utils::base64_decode(&encrypted_b64)
-                    .map_err(crate::unified_error::DllError::from)?;
-                if encrypted_bytes.len() < 24 {
-                    return Err(crate::unified_error::DllError::EncryptionFailed {
-                        context: "payload validation".to_string(),
-                        cause: "Encrypted payload too short to contain a nonce".to_string(),
-                    });
-                }
-                let nonce: [u8; 24] = encrypted_bytes[..24].try_into().map_err(|_| {
-                    crate::unified_error::DllError::EncryptionFailed {
-                        context: "nonce extraction".to_string(),
-                        cause: "Could not convert slice to 24-byte nonce array".to_string(),
-                    }
-                })?;
-
-                // Advance the ratchet to the next key.
-                let next_key = crate::crypto::advance_ratchet_key(&current_key, &nonce, target)?;
-                state.advance(next_key);
-
-                Ok(encrypted_b64)
-            }) {
-                Ok(encrypted_b64) => (encrypted_b64, false),
-                Err(e) => {
-                    log_error!("Engine: channel encryption failed for '{}': {}", target, e);
-                    return None;
-                }
-            }
+            // No key = no encryption, pass through
+            return None;
         }
     } else {
         // For private messages, use standard key lookup
@@ -439,21 +418,15 @@ fn attempt_encryption(line: &str, network_name: Option<&str>) -> Option<String> 
                 }
             };
 
-            #[cfg(debug_assertions)]
-            log_debug!(
-                "Engine: private message encryption input for target '{}': '{}'",
-                target,
-                &message
-            );
-
             // Encrypt the message (no AD for private messages).
             let encrypted = match encrypt_message(key_array, &message, Some(target), None) {
                 Ok(enc) => {
                     #[cfg(debug_assertions)]
                     log_debug!(
-                        "Engine: private message encrypted output for target '{}': '{}'",
+                        "Engine: encrypted {} byte private message for target '{}' ({} byte payload)",
+                        message.len(),
                         target,
-                        &enc
+                        enc.len()
                     );
 
                     enc
@@ -504,6 +477,11 @@ fn attempt_encryption(line: &str, network_name: Option<&str>) -> Option<String> 
     #[cfg(debug_assertions)]
     log_info!("Engine: successfully encrypted {} to '{}'", msg_type, target);
 
+    // Metrics are updated here, outside any CONFIG critical section.
+    if !used_legacy {
+        crate::config::increment_encryption_counter();
+    }
+
     // Reconstruct line with encrypted data
     // For FiSH 11 topics, use space after prefix. For FiSH 10 legacy, no space.
     let encrypted_line = if is_topic {
@@ -518,7 +496,7 @@ fn attempt_encryption(line: &str, network_name: Option<&str>) -> Option<String> 
     };
 
     #[cfg(debug_assertions)]
-    log_info!("Engine: outgoing line reconstructed: '{}'", encrypted_line.trim_end());
+    log_debug!("Engine: outgoing line reconstructed ({} bytes)", encrypted_line.len());
 
     Some(encrypted_line)
 }
@@ -578,6 +556,7 @@ fn attempt_decryption(line: &str, network: Option<&str>) -> Option<String> {
                     "Engine: successfully decrypted FCEP topic for channel '{}'",
                     key_identifier
                 );
+                crate::config::increment_decryption_counter();
                 let prefix_and_command = &line[..msg_index];
                 return Some(format!("{} :{}\r\n", prefix_and_command, decrypted));
             } else {
@@ -663,6 +642,7 @@ fn attempt_decryption(line: &str, network: Option<&str>) -> Option<String> {
                     "Engine: successfully decrypted incoming FCEP topic for channel '{}'",
                     key_identifier
                 );
+                crate::config::increment_decryption_counter();
                 let prefix_and_command = &line[..msg_index];
                 return Some(format!("{} :{}\r\n", prefix_and_command, decrypted));
             } else {
@@ -711,6 +691,15 @@ fn attempt_decryption(line: &str, network: Option<&str>) -> Option<String> {
         None => return None,
     };
     let message_part = &line[msg_index + 2..];
+
+    // Channel-key distribution notices are handled by the mIRC script layer
+    // (FiSH11_ProcessChannelKey); they are not ratchet messages and must not
+    // touch the ratchet state.
+    if message_part.starts_with("+FiSH-CEP-KEY") {
+        #[cfg(debug_assertions)]
+        log_debug!("Engine: leaving +FiSH-CEP-KEY notice for the script layer");
+        return None;
+    }
 
     // Check for encryption markers
     let is_legacy = fish10_message_detection::is_fish10_message(message_part);
@@ -851,76 +840,109 @@ fn attempt_decryption(line: &str, network: Option<&str>) -> Option<String> {
         encrypted_data.len()
     );
 
-    // Try to get the decryption key
-    let key = if key_identifier.starts_with('#') || key_identifier.starts_with('&') {
-        // For channel messages, try channel key (manual or ratchet-based) first
-        match crate::config::get_channel_key_with_fallback(&key_identifier) {
-            Ok(k) => {
-                #[cfg(debug_assertions)]
-                log_debug!("Engine: using channel key for '{}'", key_identifier);
-                k.to_vec() // Convert to vec for compatibility with existing code
+    // Decrypt. Channel messages: manual key (fixed) > ratchet state (advances
+    // atomically) > channel key > regular key fallback. Private messages use
+    // the regular key lookup only.
+    let decrypted = if key_identifier.starts_with('#') || key_identifier.starts_with('&') {
+        if crate::config::has_manual_channel_key(&key_identifier) {
+            let key = match crate::config::get_manual_channel_key(&key_identifier) {
+                Ok(k) => zeroize::Zeroizing::new(k),
+                Err(e) => {
+                    log_error!(
+                        "Engine: failed to get manual channel key for '{}': {}",
+                        key_identifier,
+                        e
+                    );
+                    return None;
+                }
+            };
+
+            match decrypt_message(&*key, encrypted_data, Some(key_identifier.as_bytes())) {
+                Ok(msg) => msg,
+                Err(e) => {
+                    log_error!(
+                        "Engine: decryption failed for channel '{}' (manual key): {}",
+                        key_identifier,
+                        e
+                    );
+                    return None;
+                }
             }
-            Err(_) => {
-                // If no channel key, try the regular key lookup
-                match crate::config::get_key(&key_identifier, network) {
-                    Ok(k) => {
-                        #[cfg(debug_assertions)]
-                        log_debug!("Engine: using regular key for '{}'", key_identifier);
-                        k
-                    }
+        } else if crate::config::has_ratchet_channel_key(&key_identifier) {
+            // Atomic replay check + key trial + ratchet advance + nonce insert.
+            match crate::config::state_management::ratchet_decrypt(&key_identifier, encrypted_data)
+            {
+                Ok(msg) => msg,
+                Err(e) => {
+                    log_error!(
+                        "Engine: ratchet decryption failed for channel '{}': {}",
+                        key_identifier,
+                        e
+                    );
+                    return None;
+                }
+            }
+        } else {
+            let key = match crate::config::get_channel_key(&key_identifier) {
+                Ok(k) => k.to_vec(),
+                Err(_) => match crate::config::get_key(&key_identifier, network) {
+                    Ok(k) => k,
                     Err(e) => {
                         #[cfg(debug_assertions)]
                         log_warn!("Engine: no key found for '{}': {}", key_identifier, e);
                         return None;
                     }
+                },
+            };
+
+            let key_array: &[u8; 32] = match key.as_slice().try_into() {
+                Ok(arr) => arr,
+                Err(_) => {
+                    log_error!("Engine: invalid key length for identifier '{}'", key_identifier);
+                    return None;
+                }
+            };
+
+            match decrypt_message(key_array, encrypted_data, Some(key_identifier.as_bytes())) {
+                Ok(msg) => msg,
+                Err(e) => {
+                    log_error!("Engine: decryption failed for sender '{}': {}", sender, e);
+                    return None;
                 }
             }
         }
     } else {
-        // For private messages, use regular key lookup with normalized key_identifier
-        match crate::config::get_key(&key_identifier, network) {
-            Ok(k) => {
-                #[cfg(debug_assertions)]
-                log_debug!("Engine: using private key for '{}'", key_identifier);
-                k
-            }
+        let key = match crate::config::get_key(&key_identifier, network) {
+            Ok(k) => k,
             Err(e) => {
                 #[cfg(debug_assertions)]
                 log_warn!("Engine: no key found for '{}': {}", key_identifier, e);
                 return None;
             }
-        }
-    };
+        };
 
-    let key_array: &[u8; 32] = match key.as_slice().try_into() {
-        Ok(arr) => arr,
-        Err(_) => {
-            log_error!("Engine: invalid key length for identifier '{}'", key_identifier);
-            return None;
-        }
-    };
+        let key_array: &[u8; 32] = match key.as_slice().try_into() {
+            Ok(arr) => arr,
+            Err(_) => {
+                log_error!("Engine: invalid key length for identifier '{}'", key_identifier);
+                return None;
+            }
+        };
 
-    // Decrypt the message with the same Associated Data used during encryption
-    // For channel messages, the channel name is used as AD
-    let associated_data = if key_identifier.starts_with('#') || key_identifier.starts_with('&') {
-        Some(key_identifier.as_bytes())
-    } else {
-        None
-    };
-
-    let decrypted = match decrypt_message(key_array, encrypted_data, associated_data) {
-        Ok(msg) => msg,
-        Err(e) => {
-            log_error!("Engine: decryption failed for sender '{}': {}", sender, e);
-            return None;
+        match decrypt_message(key_array, encrypted_data, None) {
+            Ok(msg) => msg,
+            Err(e) => {
+                log_error!("Engine: decryption failed for sender '{}': {}", sender, e);
+                return None;
+            }
         }
     };
 
     #[cfg(debug_assertions)]
-    log_info!("Engine: successfully decrypted message from '{}'", sender);
+    log_info!("Engine: successfully decrypted {} byte message from '{}'", decrypted.len(), sender);
 
-    #[cfg(debug_assertions)]
-    log_debug!("Engine: decrypted content from '{}': '{}'", sender, &decrypted);
+    // Metrics are updated here, outside any CONFIG critical section.
+    crate::config::increment_decryption_counter();
 
     // Reconstruct the IRC line with decrypted plaintext
     // Format: ":nick!user@host COMMAND target :decrypted_message\r\n"

@@ -1,7 +1,18 @@
-use std::ffi::c_char;
-use std::os::raw::c_int;
+//! `FiSH11_FileGetKey` - return the raw key for a nick/channel as base64.
+//!
+//! # Trust model / security boundary
+//!
+//! This export hands the raw encryption key to whichever mIRC script calls it.
+//! mIRC scripts already run with the user's privileges and can read the config
+//! file directly, so this function does not cross a security boundary on its
+//! own - but it does make key material trivially available to any loaded
+//! script. Treat every script you load as trusted, and never route untrusted
+//! input (e.g. text received from IRC) into this function.
+//!
+//! No configuration flag currently gates key export, so the behaviour is kept
+//! unchanged for backward compatibility with existing scripts. If such a flag
+//! is added to `Fish11Section`, the check belongs here before the key is read.
 
-use crate::platform_types::{BOOL, HWND};
 use crate::unified_error::DllError;
 use crate::utils::{base64_encode, normalize_nick};
 use crate::{buffer_utils, config, dll_function_identifier, log_debug};
@@ -39,8 +50,9 @@ dll_function_identifier!(FiSH11_FileGetKey, data, {
         let base64_key = base64_encode(&key);
         Ok(base64_key)
     } else {
-        // For users, use the existing key retrieval function
-        let key = config::get_key_default(&target)?;
+        // For users, resolve through the nick -> network mapping instead of
+        // forcing the "default" network.
+        let key = config::get_key(&target, None)?;
 
         #[cfg(debug_assertions)]
         log_debug!("User key found, encoding as base64");
@@ -53,10 +65,11 @@ dll_function_identifier!(FiSH11_FileGetKey, data, {
 #[cfg(test)]
 mod tests {
     use std::ffi::CStr;
+    use std::os::raw::c_int;
     use std::ptr;
 
     use super::*;
-    use crate::dll_interface::MIRC_COMMAND;
+    use crate::dll_interface::MIRC_IDENTIFIER;
 
     fn call_getkey(input: &str, buffer_size: usize) -> (c_int, String) {
         let mut buffer = vec![0i8; buffer_size];
@@ -83,8 +96,8 @@ mod tests {
             ptr::null_mut(),
             buffer.as_mut_ptr(),
             ptr::null_mut(),
-            ptr::null_mut(),
-            ptr::null_mut(),
+            0,
+            0,
         );
 
         // Restore previous buffer size
@@ -117,7 +130,7 @@ mod tests {
     fn test_getkey_nickname_empty() {
         let (code, msg) = call_getkey("   ", 256);
 
-        assert_eq!(code, MIRC_COMMAND);
+        assert_eq!(code, MIRC_IDENTIFIER);
 
         // Structured check: message should mention empty input or missing parameter
         assert!(msg.to_lowercase().contains("empty") || msg.to_lowercase().contains("missing"));
@@ -127,7 +140,7 @@ mod tests {
     fn test_getkey_key_not_found() {
         let (code, msg) = call_getkey("unknown_nick", 256);
 
-        assert_eq!(code, MIRC_COMMAND);
+        assert_eq!(code, MIRC_IDENTIFIER);
 
         // Structured check: message should mention no encryption key
         assert!(msg.to_lowercase().contains("no encryption key"));
@@ -166,8 +179,8 @@ mod tests {
             ptr::null_mut(),
             buffer.as_mut_ptr(),
             ptr::null_mut(),
-            ptr::null_mut(),
-            ptr::null_mut(),
+            0,
+            0,
         );
 
         // Restore previous buffer size
@@ -175,7 +188,7 @@ mod tests {
 
         let c_str = unsafe { CStr::from_ptr(buffer.as_ptr()) };
 
-        assert_eq!(result, MIRC_COMMAND);
+        assert_eq!(result, MIRC_IDENTIFIER);
 
         // The function will read "a" and try to get the key for "a"
         // It should return an error message (key not found or similar)

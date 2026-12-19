@@ -4,10 +4,8 @@ use std::sync::PoisonError;
 use fish_11_core::logging;
 use log::{error, info, warn};
 use retour::GenericDetour;
-use windows::Win32::Foundation::{FARPROC, HMODULE};
-use windows::Win32::System::LibraryLoader::{
-    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GetModuleHandleA, GetModuleHandleExA, GetProcAddress,
-};
+use windows::Win32::Foundation::FARPROC;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
 use windows::core::PCSTR;
 
 use crate::hook_socket::{
@@ -33,16 +31,19 @@ use crate::pointer_validation::validate_function_pointer;
 /// Panics if `ptr` is `None` (symbol not found).
 #[inline]
 unsafe fn unwrap_farproc(ptr: FARPROC) -> *const () {
-    let raw = ptr.expect("FARPROC was None : function pointer resolution failed");
+    let raw = ptr.expect("FARPROC was None — function pointer resolution failed");
     // SAFETY: FARPROC is `Option<unsafe extern "system" fn() -> isize>`.
     // `raw` is the inner fn pointer (guaranteed non-null by expect).
-    // We transmute to `*const ()` : a universal opaque pointer : so the caller
+    // We transmute to `*const ()` — a universal opaque pointer — so the caller
     // can perform the final, typed `transmute` to its concrete function signature.
     std::mem::transmute::<unsafe extern "system" fn() -> isize, *const ()>(raw)
 }
 
 /// Initialize the logger
 pub fn init_logger() {
+    if std::env::var_os("FISH11_LOG_SENSITIVE").is_some() {
+        crate::LOG_SENSITIVE_CONTENT.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     match logging::init_inject_logging() {
         Ok(()) => {
             if logging::is_initialized() {
@@ -57,29 +58,6 @@ pub fn init_logger() {
 
 /// Function to install all hooks
 pub fn install_hooks() -> Result<(), io::Error> {
-    {
-        let mut reference_held = crate::MODULE_REFERENCE_HELD
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if !*reference_held {
-            let mut module = HMODULE::default();
-            let load_dll_address = crate::dll_interface::LoadDll as *const ();
-            unsafe {
-                GetModuleHandleExA(
-                    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-                    PCSTR::from_raw(load_dll_address.cast()),
-                    &mut module,
-                )
-            }
-            .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?;
-            crate::RETAINED_MODULE_HANDLE.store(module.0, std::sync::atomic::Ordering::Release);
-            *reference_held = true;
-        }
-        let retained_handle = crate::RETAINED_MODULE_HANDLE.load(std::sync::atomic::Ordering::Acquire);
-        if !retained_handle.is_null() {
-            crate::DLL_HANDLE.store(retained_handle, std::sync::atomic::Ordering::Release);
-        }
-    }
     info!("Installing Winsock hooks :");
 
     #[cfg(debug_assertions)]
@@ -170,8 +148,6 @@ pub fn install_hooks() -> Result<(), io::Error> {
         )?;
         #[cfg(debug_assertions)]
         info!("install_hooks: closesocket hook installed");
-
-        crate::HOOKS_STOPPING.store(false, std::sync::atomic::Ordering::SeqCst);
 
         #[cfg(debug_assertions)]
         info!("install_hooks: resolving SSL functions...");
@@ -272,23 +248,47 @@ unsafe fn install_socket_hook<T: Copy + retour::Function>(
 
     match GenericDetour::<T>::new(original_fn, hook_fn) {
         Ok(hook) => {
-            #[cfg(debug_assertions)]
-            info!("install_socket_hook: {} GenericDetour created, enabling...", hook_name);
+            // Store the detour *before* enabling it: once enabled, a hook call
+            // can fire on another thread and must find it in the mutex.
+            {
+                let mut slot = hook_storage.lock().unwrap_or_else(handle_poison);
+                if slot.is_some() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        format!("{}() hook is already installed", hook_name),
+                    ));
+                }
+                *slot = Some(hook);
+            }
 
-            hook.enable().map_err(|e| {
+            #[cfg(debug_assertions)]
+            info!("install_socket_hook: {} GenericDetour stored, enabling...", hook_name);
+
+            let mut slot = hook_storage.lock().unwrap_or_else(handle_poison);
+            let enable_result = match slot.as_mut() {
+                Some(hook) => hook.enable(),
+                None => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::Other,
+                        format!("{}() hook disappeared before it could be enabled", hook_name),
+                    ));
+                }
+            };
+
+            if let Err(e) = enable_result {
+                let _ = slot.take();
+                drop(slot);
+
                 #[cfg(debug_assertions)]
                 error!("install_socket_hook: failed to enable {} hook: {:?}", hook_name, e);
 
-                io::Error::new(
+                return Err(io::Error::new(
                     io::ErrorKind::Other,
                     format!("  - failed to enable {}() hook: {:?}", hook_name, e),
-                )
-            })?;
+                ));
+            }
+            drop(slot);
 
-            #[cfg(debug_assertions)]
-            info!("install_socket_hook: {} hook enabled, storing in mutex...", hook_name);
-
-            *hook_storage.lock().unwrap() = Some(hook);
             info!("  - {}() hook installed", hook_name);
 
             #[cfg(debug_assertions)]
@@ -311,7 +311,6 @@ unsafe fn install_socket_hook<T: Copy + retour::Function>(
 /// Cleanup function for all hooks. This must be called at DLL unload
 pub fn cleanup_hooks() {
     info!("Cleaning up hooks :");
-    crate::HOOKS_STOPPING.store(true, std::sync::atomic::Ordering::SeqCst);
 
     // First uninstall SSL hooks
     uninstall_ssl_hooks();
@@ -320,13 +319,6 @@ pub fn cleanup_hooks() {
     // Then uninstall Winsock hooks
     uninstall_socket_hooks();
     info!("  * Socket hooks uninstalled");
-
-    while crate::ACTIVE_HOOK_CALLBACKS.load(std::sync::atomic::Ordering::SeqCst) != 0 {
-        std::thread::yield_now();
-    }
-
-    crate::hook_ssl::release_ssl_hooks();
-    crate::hook_socket::release_socket_hooks();
 
     info!("All h00kz cleaned up sucessfully !");
 }
@@ -381,12 +373,12 @@ unsafe fn get_winsock_function(func_name: &str) -> FARPROC {
     func_addr
 }
 
-/// Helper to handle mutex poisoning : abort to prevent silent corruption.
+/// Helper to handle mutex poisoning — abort to prevent silent corruption.
 /// A poisoned mutex means a thread panicked while holding the lock, leaving
 /// shared state in an inconsistent state. Continuing with corrupted data is
 /// worse than crashing.
 pub fn handle_poison<T>(err: PoisonError<T>) -> T {
-    panic!("Mutex poisoned : aborting to prevent state corruption: {}", err);
+    panic!("Mutex poisoned — aborting to prevent state corruption: {}", err);
 }
 
 #[cfg(test)]

@@ -41,3 +41,5 @@ fish_11_dll/fish_11.ini
 .github\instructions\codacy.instructions.md
 .mimocode/
 .aider*
+
+testenv/

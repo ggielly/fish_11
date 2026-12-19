@@ -7,6 +7,11 @@ use super::protocol_detection::{
 use crate::socket::info::SocketInfo;
 use crate::socket::state::SocketState;
 
+/// Upper bound for buffered TLS handshake bytes. A TLS record is at most
+/// ~64 KiB, so this leaves room for a couple of records without letting a
+/// misbehaving peer grow the buffer without limit.
+const MAX_TLS_HANDSHAKE_BUFFER: usize = 128 * 1024;
+
 impl SocketInfo {
     /// Called when data is received from the socket
     /// either directly from Winsock or after SSL decryption
@@ -15,6 +20,14 @@ impl SocketInfo {
         match self.tls_handshake_buffer.try_lock() {
             Some(mut buffer) => {
                 buffer.extend_from_slice(data);
+
+                if buffer.len() > MAX_TLS_HANDSHAKE_BUFFER {
+                    warn!(
+                        "Socket {}: TLS handshake buffer exceeded {} bytes, dropping buffered data",
+                        self.socket, MAX_TLS_HANDSHAKE_BUFFER
+                    );
+                    buffer.clear();
+                }
 
                 // Process TLS handshake only if buffer has enough data
                 while buffer.len() >= 5 {

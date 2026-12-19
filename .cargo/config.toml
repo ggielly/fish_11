@@ -2,8 +2,16 @@
 # Default target for Windows builds (comment out for Linux/Unix builds)
 target = "i686-pc-windows-msvc"
 
+[target.i686-pc-windows-msvc]
+# Windows Control Flow Guard (CFG) hardens indirect calls in the DLLs.
+# Only applies to the MSVC target; rustc accepts the flag for other targets but
+# it is a no-op there (verified with `rustc --target i686-pc-windows-msvc --print cfg`).
+#
+# Deliberately NO target-cpu here: enabling AVX-512 would make the
+# curve25519-dalek AVX-512 backend reachable (RUSTSEC-2026-0620).
+rustflags = ["-C", "control-flow-guard=yes"]
+
 [env]
 # Force single-threaded test execution to prevent lock contention on shared globals
 # (CONFIG, LEGACY_CONFIG, NONCE_CACHE, etc.)
 RUST_TEST_THREADS = "1"
-

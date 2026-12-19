@@ -101,6 +101,9 @@ pub fn load_fish11_section(ini: &Ini, sections: &HashMap<String, String>) -> Fis
         if let Some(v) = ini.get_from(Some(section), "fish_prefix") {
             fish11.fish_prefix = parse_bool(v);
         }
+        if let Some(v) = ini.get_from(Some(section), "nickname") {
+            fish11.nickname = v.to_string();
+        }
     }
     fish11
 }
@@ -122,7 +125,8 @@ pub fn save_fish11_section(ini: &mut Ini, fish11: &Fish11Section) {
 
     ini.with_section(Some("FiSH11"))
         .set("encryption_prefix", fish11.encryption_prefix.as_str())
-        .set("fish_prefix", fish11.fish_prefix.to_string().as_str());
+        .set("fish_prefix", fish11.fish_prefix.to_string().as_str())
+        .set("nickname", fish11.nickname.as_str());
 }
 
 pub fn load_startup(ini: &Ini, sections: &HashMap<String, String>) -> StartupSection {
@@ -151,14 +155,20 @@ pub fn load_entries(ini: &Ini, sections: &HashMap<String, String>) -> HashMap<St
     if let Some(keys_name) = keys_section {
         if let Some(keys_data) = ini.section(Some(keys_name.as_str())) {
             let dates_data = dates_section.and_then(|n| ini.section(Some(n.as_str())));
+            let exchange_data =
+                sections.get("exchange").and_then(|n| ini.section(Some(n.as_str())));
             for (entry_key, key_val) in keys_data.iter() {
                 let date_val = dates_data.and_then(|d| d.get(entry_key).map(|s| s.to_string()));
+                // Keys marked in the [Exchange] section came from a key
+                // exchange and carry a TTL; legacy keys are manual keys.
+                let is_exchange =
+                    exchange_data.map(|e| e.get(entry_key).is_some()).unwrap_or(false);
                 entries.insert(
                     entry_key.to_string(),
                     EntryData {
                         key: Some(key_val.to_string()),
                         date: date_val,
-                        is_exchange: Some(false),
+                        is_exchange: Some(is_exchange),
                     },
                 );
             }
@@ -176,6 +186,9 @@ pub fn save_entries(ini: &mut Ini, entries: &HashMap<String, EntryData>) {
         }
         if let Some(date_val) = &entry_data.date {
             ini.with_section(Some("Dates")).set(entry_key.as_str(), date_val.as_str());
+        }
+        if entry_data.is_exchange == Some(true) {
+            ini.with_section(Some("Exchange")).set(entry_key.as_str(), "1");
         }
     }
 }

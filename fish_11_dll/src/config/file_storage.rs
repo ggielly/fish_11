@@ -1,15 +1,76 @@
 //! File storage operations for configuration
 use std::fs;
-use std::path::PathBuf;
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
 
 use ini::Ini;
 use secrecy::ExposeSecret;
 
+use crate::config::encrypted_file_storage;
 use crate::config::ini_helpers;
 use crate::config::models::FishConfig;
 use crate::error::{FishError, Result};
 use crate::utils::base64_encode;
 use crate::{crypto, log_debug, log_error, log_info, log_trace, log_warn};
+
+/// Write `data` to `path` atomically, with restrictive permissions.
+///
+/// The data goes to a unique temporary file created with `O_CREAT | O_EXCL`
+/// (mode 0600 on Unix), is fsynced, then renamed over the target. The final
+/// file is also forced to 0600 on Unix.
+///
+/// On Windows file permissions are governed by the directory ACLs (best
+/// effort: no explicit ACL is set here).
+pub(crate) fn atomic_write_private(path: &Path, data: &[u8]) -> Result<()> {
+    use std::io::Write;
+
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() && !parent.exists() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+
+    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("fish_11");
+    let temp_path = path.with_file_name(format!(
+        ".{}.{}.{}.tmp",
+        file_name,
+        std::process::id(),
+        rand::random::<u64>()
+    ));
+
+    let result = (|| -> Result<()> {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            // O_CREAT | O_EXCL with mode 0600: nobody else can read the file.
+            options.mode(0o600);
+        }
+
+        let mut file = options.open(&temp_path)?;
+        file.write_all(data)?;
+        file.sync_all()?;
+        drop(file);
+
+        fs::rename(&temp_path, path)?;
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+        }
+
+        Ok(())
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+
+    result
+}
 
 /// Initialize the config file if it doesn't exist
 pub fn init_config_file() -> Result<()> {
@@ -28,7 +89,10 @@ pub fn init_config_file() -> Result<()> {
     if let Some(parent) = config_path.parent() {
         fs::create_dir_all(parent)?;
     }
-    ini.write_to_file(&config_path)?;
+    let mut buffer = Cursor::new(Vec::new());
+    ini.write_to(&mut buffer)
+        .map_err(|e| FishError::ConfigError(format!("Failed to serialize config: {}", e)))?;
+    atomic_write_private(&config_path, &buffer.into_inner())?;
     Ok(())
 }
 
@@ -102,6 +166,27 @@ pub fn get_config_path() -> Result<PathBuf> {
 ///
 /// - `Result<FishConfig>` - The loaded configuration or an error
 pub fn load_config(path_override: Option<PathBuf>) -> Result<FishConfig> {
+    let config_path = match &path_override {
+        Some(path) => path.clone(),
+        None => get_config_path()?,
+    };
+
+    // Encrypted files are delegated to the encrypted loader. If the header is
+    // present but decryption fails, the error propagates: there is no silent
+    // downgrade to plaintext parsing.
+    if config_path.exists() && encrypted_file_storage::is_encrypted_config(&config_path)? {
+        log_debug!("load_config: encrypted config detected, delegating to encrypted loader");
+        return encrypted_file_storage::load_encrypted_config_from_file(&config_path);
+    }
+
+    load_plaintext_config(path_override)
+}
+
+/// Inner plaintext loader.
+///
+/// Also used by the encrypted loader for plaintext files; it must never call
+/// `load_config` back (that would recurse).
+pub(crate) fn load_plaintext_config(path_override: Option<PathBuf>) -> Result<FishConfig> {
     let total_start = std::time::Instant::now();
 
     log_debug!("=== load_config: starting configuration load ===");
@@ -181,9 +266,16 @@ pub fn load_config(path_override: Option<PathBuf>) -> Result<FishConfig> {
 
 /// Saves the configuration to disk.
 ///
-/// This function serializes the entire FishConfig object to an INI format and writes it to the
-/// standard configuration file location. It will create any necessary parent directories
-/// if they don't already exist.
+/// # Write policy (never silently downgrades)
+///
+/// - If the on-disk file is already encrypted (`# FiSH_11_ENCRYPTED_CONFIG_V1`),
+///   it is rewritten encrypted. If the master key is locked the save fails
+///   instead of writing plaintext over an encrypted file.
+/// - If the on-disk file is plaintext (or does not exist yet), it stays
+///   plaintext. Encryption is only enabled explicitly via
+///   [`encrypted_file_storage::save_encrypted_config`].
+/// - Both modes use an atomic temp file (`O_CREAT | O_EXCL`, 0600 on Unix) +
+///   fsync + rename write.
 ///
 /// # Arguments
 ///
@@ -202,18 +294,6 @@ pub fn save_config(config: &FishConfig, path_override: Option<PathBuf>) -> Resul
         config.keys.len()
     );
 
-    let ini = ini_helpers::config_to_ini(config);
-
-    let entries_start = std::time::Instant::now();
-    let entries_duration = entries_start.elapsed();
-    if entries_duration.as_millis() > 100 {
-        log_debug!(
-            "save_config: entries processing took {:?} for {} entries",
-            entries_duration,
-            config.entries.len()
-        );
-    }
-
     let config_path = match path_override {
         Some(path) => path,
         None => get_config_path()?,
@@ -222,59 +302,47 @@ pub fn save_config(config: &FishConfig, path_override: Option<PathBuf>) -> Resul
     #[cfg(debug_assertions)]
     log_debug!("save_config: Config path: {}", config_path.display());
 
-    if let Some(parent) = config_path.parent() {
-        if !parent.exists() {
-            #[cfg(debug_assertions)]
-            log_debug!("save_config: creating parent directory: {}", parent.display());
-
-            fs::create_dir_all(parent)?;
+    // Preserve the user's mode: an encrypted file is never rewritten as plaintext.
+    if config_path.exists() && encrypted_file_storage::is_encrypted_config(&config_path)? {
+        if !encrypted_file_storage::is_master_key_available() {
+            return Err(FishError::ConfigError(
+                "Config file is encrypted but the master key is locked; refusing to write \
+                 plaintext. Unlock with FiSH11_MasterKeyUnlock first."
+                    .to_string(),
+            ));
         }
+        return encrypted_file_storage::save_encrypted_config(config, Some(config_path));
     }
 
-    let temp_path = config_path.with_extension("tmp");
+    let ini = ini_helpers::config_to_ini(config);
 
-    let write_start = std::time::Instant::now();
+    let mut buffer = Cursor::new(Vec::new());
+    ini.write_to(&mut buffer)
+        .map_err(|e| FishError::ConfigError(format!("Failed to serialize config: {}", e)))?;
+    let data = buffer.into_inner();
 
-    match ini.write_to_file(&temp_path) {
-        Ok(_) => {
-            let write_duration = write_start.elapsed();
+    atomic_write_private(&config_path, &data)?;
 
-            match fs::rename(&temp_path, &config_path) {
-                Ok(_) => {
-                    let total_duration = start_time.elapsed();
+    let total_duration = start_time.elapsed();
 
-                    #[cfg(debug_assertions)]
-                    log_debug!(
-                        "save_config: completed in {:?} (write: {:?}, entries: {:?})",
-                        total_duration,
-                        write_duration,
-                        entries_duration
-                    );
+    #[cfg(debug_assertions)]
+    log_debug!(
+        "save_config: completed in {:?} for {} entries",
+        total_duration,
+        config.entries.len()
+    );
 
-                    if total_duration.as_secs() > 1 {
-                        log_warn!(
-                            "save_config: SLOW SAVE! Took {:?} for {} entries. Check disk I/O.",
-                            total_duration,
-                            config.entries.len()
-                        );
-                    }
-
-                    config.mark_clean();
-
-                    Ok(())
-                }
-                Err(e) => {
-                    log_error!("save_config: failed to rename temp file: {}", e);
-                    let _ = fs::remove_file(&temp_path);
-                    Err(FishError::ConfigError(format!("Failed to finalize config file: {}", e)))
-                }
-            }
-        }
-        Err(e) => {
-            log_error!("save_config: failed to write to temp file: {}", e);
-            Err(FishError::ConfigError(format!("Failed to write config: {}", e)))
-        }
+    if total_duration.as_secs() > 1 {
+        log_warn!(
+            "save_config: SLOW SAVE! Took {:?} for {} entries. Check disk I/O.",
+            total_duration,
+            config.entries.len()
+        );
     }
+
+    config.mark_clean();
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -320,6 +388,8 @@ mod tests {
         // Tests that a config can be saved to a temporary file and loaded back correctly.
         let temp_file = NamedTempFile::new().expect("Failed to create temp file");
         let temp_path = temp_file.path().to_path_buf();
+        // Close the handle first: Windows cannot replace/delete an open file.
+        drop(temp_file);
 
         let original_config = create_dummy_config();
 
@@ -341,6 +411,8 @@ mod tests {
         // Tests that loading a non-existent config creates a default one.
         let temp_file = NamedTempFile::new().expect("Failed to create temp file");
         let temp_path = temp_file.path().to_path_buf();
+        // Close the handle first: Windows cannot replace/delete an open file.
+        drop(temp_file);
         let _ = fs::remove_file(&temp_path); // Ensure it doesn't exist
 
         let loaded_config =
@@ -400,6 +472,8 @@ mod tests {
     fn test_ttl_persistence() {
         let temp_file = NamedTempFile::new().expect("Failed to create temp file");
         let temp_path = temp_file.path().to_path_buf();
+        // Close the handle first: Windows cannot replace/delete an open file.
+        drop(temp_file);
 
         let mut config = create_dummy_config();
         // Set a specific TTL

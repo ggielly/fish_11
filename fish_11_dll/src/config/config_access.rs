@@ -75,7 +75,7 @@ impl<'a> Drop for ConfigWriteGuard<'a> {
                     log_debug!("ConfigWriteGuard::drop - config saved successfully");
                 }
                 Err(e) => {
-                    #[cfg(debug_assertions)]
+                    // Always surfaced: silently losing config changes is a bug.
                     log_warn!("ConfigWriteGuard::drop - failed to save config: {}", e);
                 }
             }

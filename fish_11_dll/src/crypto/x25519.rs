@@ -17,7 +17,6 @@ use secrecy::{ExposeSecret, Secret};
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
 use x25519_dalek::{PublicKey, StaticSecret};
-use zeroize::Zeroize;
 
 use crate::crypto::{KeyExchange, KeyPair};
 use crate::error::{FishError, Result};
@@ -31,24 +30,10 @@ pub struct X25519KeyPair {
     pub creation_time: DateTime<Utc>,
 }
 
-impl Zeroize for X25519KeyPair {
-    fn zeroize(&mut self) {
-        // We access the raw private key bytes via expose_secret to securely zero them
-        let mut private_copy = *self.private_key.expose_secret();
-        private_copy.zeroize();
-
-        // Zero the public key
-        for byte in self.public_key.iter_mut() {
-            *byte = 0;
-        }
-    }
-}
-
-impl Drop for X25519KeyPair {
-    fn drop(&mut self) {
-        self.zeroize();
-    }
-}
+// NOTE: no manual Zeroize/Drop impl here. `private_key` is a `secrecy::Secret`,
+// which zeroizes its contents on drop; a hand-written impl that copied the
+// secret and zeroized the copy provided no protection. The public key is not
+// sensitive and needs no zeroization.
 
 impl X25519KeyPair {
     pub fn needs_rotation(&self) -> bool {
@@ -141,6 +126,15 @@ pub fn compute_shared_secret(
     let public_key = PublicKey::from(*their_public);
 
     let shared_secret = secret.diffie_hellman(&public_key);
+
+    // Reject an all-zero shared secret: this is what a low-order peer point
+    // produces. The blacklist above is defense in depth only, since a peer can
+    // send a non-canonical encoding of the same point and bypass it.
+    if bool::from(shared_secret.as_bytes().ct_eq(&[0u8; 32])) {
+        return Err(FishError::InvalidInput(
+            "X25519 shared secret is all zeros (low-order peer public key)".to_string(),
+        ));
+    }
 
     // Use HKDF for improved key derivation
     let hkdf = Hkdf::<Sha256>::new(Some(b"FiSH11-KDF"), shared_secret.as_bytes());
@@ -553,6 +547,25 @@ mod tests {
         // The public key from a generated keypair should be valid
         let result = validate_public_key(&keypair.public_key);
         assert!(result.is_ok(), "Valid public key from generated keypair should be accepted");
+    }
+
+    #[test]
+    fn test_compute_shared_secret_rejects_non_canonical_low_order_point() {
+        let keypair = generate_keypair();
+
+        // u = 1 with the (RFC 7748-masked) high bit set: a non-canonical
+        // encoding of a low-order point that is NOT in the hardcoded blacklist.
+        let mut non_canonical = [0u8; 32];
+        non_canonical[0] = 0x01;
+        non_canonical[31] = 0x80;
+
+        assert!(
+            validate_public_key(&non_canonical).is_ok(),
+            "this point is expected to bypass the blacklist (defense in depth only)"
+        );
+
+        let result = compute_shared_secret(&keypair.private_key, &non_canonical);
+        assert!(result.is_err(), "all-zero shared secret from a low-order point must be rejected");
     }
 
     #[test]
