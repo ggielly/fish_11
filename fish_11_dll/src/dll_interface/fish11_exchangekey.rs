@@ -684,15 +684,12 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_keypair_accepts_public_key_with_msb_set() {
-        // RFC 7748 masks the MSB: a derived public key with bit 255 set is
-        // still valid and must not be rejected.
-        let keypair = (0..64)
-            .map(|_| crate::crypto::generate_keypair())
-            .find(|kp| kp.public_key[31] & 0x80 != 0)
-            .expect("a random public key with the MSB set should appear quickly");
-
-        assert_eq!(keypair.public_key[31] & 0x80, 0x80);
+    fn test_validate_keypair_generated_public_key_is_canonical() {
+        // A Montgomery u-coordinate is < 2^255, so a locally generated public
+        // key always has bit 255 clear. RFC 7748 masks that bit on input, but
+        // it can never be set in our own canonical encoding.
+        let keypair = crate::crypto::generate_keypair();
+        assert_eq!(keypair.public_key[31] & 0x80, 0, "generated u-coordinate must have MSB clear");
         assert!(validate_keypair(&keypair).is_ok());
     }
 

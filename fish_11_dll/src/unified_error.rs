@@ -421,7 +421,7 @@ pub type DllResult<T> = Result<T, DllError>;
 ///
 /// # Example
 ///
-/// ```rust
+/// ```ignore
 /// dll_function!(FiSH11_MyFunction, data, {
 ///     let input = parse_input(data)?;
 ///     let result = do_work(&input)?;

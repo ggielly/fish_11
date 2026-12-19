@@ -116,6 +116,8 @@ mod tests {
         // Should not crash even if _data is a bad pointer
         let mut buffer = vec![0i8; 256];
         let bad_input = unsafe { CString::from_vec_unchecked(vec![97, 0, 98]) };
+        // Keep the DLL from writing more than this test buffer can hold.
+        let prev_size = crate::dll_interface::override_buffer_size_for_test(buffer.len());
         let result = FiSH11_FileListKeys(
             ptr::null_mut(),
             ptr::null_mut(),
@@ -124,6 +126,7 @@ mod tests {
             0,
             0,
         );
+        crate::dll_interface::restore_buffer_size_for_test(prev_size);
 
         let c_str = unsafe { CStr::from_ptr(buffer.as_ptr()) };
         assert_eq!(result, crate::dll_interface::MIRC_IDENTIFIER);
