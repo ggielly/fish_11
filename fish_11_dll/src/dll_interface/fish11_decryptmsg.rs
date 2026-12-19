@@ -84,25 +84,6 @@ dll_function_identifier!(FiSH11_DecryptMsg, data, {
             return Ok(decrypted);
         }
 
-        if config::has_ratchet_channel_key(target) {
-            // Atomic: replay check + key trial + ratchet advance + nonce insert
-            // happen in one CONFIG critical section inside the helper.
-            let decrypted = config::state_management::ratchet_decrypt(target, encrypted_message)?;
-
-            #[cfg(debug_assertions)]
-            log_debug!(
-                "Decrypted {} byte channel message for {} (ratchet)",
-                decrypted.len(),
-                target
-            );
-
-            config::increment_decryption_counter();
-
-            // SECURITY: Clear the source buffer from memory
-            crate::utils::secure_clear_string(&mut input_str);
-
-            return Ok(decrypted);
-        }
 
         if let Ok(key) = config::get_channel_key(target) {
             let key = Zeroizing::new(key);

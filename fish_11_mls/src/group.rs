@@ -13,7 +13,7 @@
 use openmls::framing::ProcessedMessageContent;
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
-use openmls_rust_crypto::OpenMlsRustCrypto;
+use openmls_traits::OpenMlsProvider;
 
 use crate::error::{Fcep2Error, Result};
 use crate::provider::build_group_config;
@@ -49,10 +49,10 @@ pub enum GroupMode {
 /// §15.2/§19.3: The group and outbox MUST be persisted BEFORE network transmission.
 /// The mode transitions to PendingLocalCommit immediately after add_members.
 pub fn create_group(
-    provider: &OpenMlsRustCrypto,
+    provider: &impl OpenMlsProvider,
     signer: &SignatureKeyPair,
     credential: CredentialWithKey,
-    invited_keypackages: &[KeyPackageBundle],
+    invited_keypackages: &[KeyPackage],
 ) -> Result<(
     MlsGroup,
     MlsMessageOut, // Welcome (serialized)
@@ -69,8 +69,7 @@ pub fn create_group(
     }
 
     // Extract KeyPackages from bundles
-    let keypackages: Vec<KeyPackage> =
-        invited_keypackages.iter().map(|b| b.key_package().clone()).collect();
+    let keypackages: Vec<KeyPackage> = invited_keypackages.to_vec();
 
     // add_members returns (MlsMessageOut, MlsMessageOut, Option<GroupInfo>)
     // In 0.8.1: (commit, welcome_serialized, group_info)
@@ -95,7 +94,7 @@ pub fn create_group(
 pub fn add_member(
     group: &mut MlsGroup,
     mode: &GroupMode,
-    provider: &OpenMlsRustCrypto,
+    provider: &impl OpenMlsProvider,
     signer: &SignatureKeyPair,
     keypackages: &[KeyPackage],
 ) -> Result<(MlsMessageOut, MlsMessageOut, GroupMode)> {
@@ -122,7 +121,7 @@ pub fn add_member(
 pub fn remove_member(
     group: &mut MlsGroup,
     mode: &GroupMode,
-    provider: &OpenMlsRustCrypto,
+    provider: &impl OpenMlsProvider,
     signer: &SignatureKeyPair,
     member_index: LeafNodeIndex,
 ) -> Result<(MlsMessageOut, GroupMode)> {
@@ -151,7 +150,7 @@ pub fn remove_member(
 pub fn propose_self_update(
     group: &mut MlsGroup,
     mode: &GroupMode,
-    provider: &OpenMlsRustCrypto,
+    provider: &impl OpenMlsProvider,
     signer: &SignatureKeyPair,
 ) -> Result<(MlsMessageOut, GroupMode)> {
     if *mode != GroupMode::Active {
@@ -174,7 +173,7 @@ pub fn propose_self_update(
 pub fn commit_pending_proposals(
     group: &mut MlsGroup,
     mode: &GroupMode,
-    provider: &OpenMlsRustCrypto,
+    provider: &impl OpenMlsProvider,
     signer: &SignatureKeyPair,
 ) -> Result<(MlsMessageOut, GroupMode)> {
     if *mode != GroupMode::Active {
@@ -203,7 +202,7 @@ pub fn commit_pending_proposals(
 ///
 /// Returns the joined MlsGroup state.
 pub fn join_from_welcome(
-    provider: &OpenMlsRustCrypto,
+    provider: &impl OpenMlsProvider,
     welcome: Welcome,
     expected_group_id: Option<&[u8]>,
 ) -> Result<MlsGroup> {
@@ -244,7 +243,7 @@ pub fn join_from_welcome(
 pub fn send_message(
     group: &mut MlsGroup,
     mode: &GroupMode,
-    provider: &OpenMlsRustCrypto,
+    provider: &impl OpenMlsProvider,
     signer: &SignatureKeyPair,
     plaintext: &[u8],
 ) -> Result<MlsMessageOut> {
@@ -302,7 +301,7 @@ pub enum ProcessedFcep2Message {
 /// full raw TLS bytes for conflict persistence.
 pub fn process_message(
     group: &mut MlsGroup,
-    provider: &OpenMlsRustCrypto,
+    provider: &impl OpenMlsProvider,
     mls_message: MlsMessageIn,
     raw_tls_bytes: &[u8],
 ) -> Result<ProcessedFcep2Message> {
@@ -386,7 +385,7 @@ pub fn classify_staged_commit(
 /// 2. The Commit has been sent on the network
 ///
 /// On success, the mode transitions back to `Active`.
-pub fn merge_pending_commit(group: &mut MlsGroup, provider: &OpenMlsRustCrypto) -> Result<()> {
+pub fn merge_pending_commit(group: &mut MlsGroup, provider: &impl OpenMlsProvider) -> Result<()> {
     group
         .merge_pending_commit(provider)
         .map_err(|e| Fcep2Error::Mls(format!("Failed to merge pending commit: {}", e)))

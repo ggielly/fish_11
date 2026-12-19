@@ -22,6 +22,7 @@ base64 = "0.22"
 hex = "0.4"
 libloading = "0.8"
 fish_11 = { path = "../fish_11_dll" }
+fish_11_mls = { path = "../fish_11_mls" }
 serde_json = "1.0.151"
 chacha20poly1305 = "0.10"
 rand = "0.8"

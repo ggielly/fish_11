@@ -264,7 +264,7 @@ mod tests {
     #[tokio::test]
     async fn test_encrypt_decrypt_roundtrip() {
         let dir = tempfile::tempdir().unwrap();
-        let key = b"TEST_KEY_32_BYTES_LONG_FOR_UNIT_!";
+        let key = b"TEST_KEY_32_BYTES_LONG_FOR_UNIT_";
         let store = EncryptedStore::open(dir.path(), key).unwrap();
 
         let plaintext = b"Hello, MLS Bot! This is a test message.";
@@ -277,7 +277,7 @@ mod tests {
     #[tokio::test]
     async fn test_delete() {
         let dir = tempfile::tempdir().unwrap();
-        let key = b"TEST_KEY_32_BYTES_LONG_FOR_UNIT_!";
+        let key = b"TEST_KEY_32_BYTES_LONG_FOR_UNIT_";
         let store = EncryptedStore::open(dir.path(), key).unwrap();
 
         store.put("test", b"todelete", b"value").await.unwrap();
@@ -291,7 +291,7 @@ mod tests {
     #[tokio::test]
     async fn test_scan() {
         let dir = tempfile::tempdir().unwrap();
-        let key = b"TEST_KEY_32_BYTES_LONG_FOR_UNIT_!";
+        let key = b"TEST_KEY_32_BYTES_LONG_FOR_UNIT_";
         let store = EncryptedStore::open(dir.path(), key).unwrap();
 
         store.put("test", b"a", b"value_a").await.unwrap();
@@ -304,7 +304,7 @@ mod tests {
     #[tokio::test]
     async fn test_corrupted_record() {
         let dir = tempfile::tempdir().unwrap();
-        let key = b"TEST_KEY_32_BYTES_LONG_FOR_UNIT_!";
+        let key = b"TEST_KEY_32_BYTES_LONG_FOR_UNIT_";
         let store = EncryptedStore::open(dir.path(), key).unwrap();
 
         // Manually insert a corrupted blob (too short)

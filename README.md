@@ -41,7 +41,7 @@ FiSH_11 is an IRC encryption plugin/addon, fully written in Rust without externa
 
 - [ ] Full working mIRC script integration (`fish_11.mrc`)
 - [x] WiP : command-line interface (`fish_11_cli`) for testing and integration
-- [x] WiP : FCEP-1 channel encryption protocol (multi-user)
+- [x] FCEP-2 channel encryption protocol (MLS / RFC 9420, multi-user)
 - [x] fuzzing integration: add `cargo-fuzz` (`libfuzzer`) to the project to systematically test for security vulnerabilities in parsing and cryptographic functions
 - [x] cross-platform library : mature the `fish_11_core` library and provide stable C-APIs for easy integration on Linux and other systems
 - [x] WiP : refactor the logging engine for fish11_core, fish11_dll and fish11_inject
@@ -75,7 +75,8 @@ This is a list of desired features and improvements. Contributions are welcome !
 
 - **[DLL API reference](./docs/API_REFERENCE.md)**: a detailed reference for all functions exported by the DLL.
 - **[CLI reference](./docs/CLI_REFERENCE.md)**: guide for the command-line interface tool.
-- **[FCEP-1 protocol](./docs/FCEP-1.md)**: technical details of the channel encryption protocol.
+- **[FCEP-2 protocol](./docs/FCEP-2_DRAFT.txt)**: technical details of the MLS-based channel encryption protocol.
+- **[FCEP-2 implementation notes](./docs/FCEP-2_IMPLEMENTATION.md)**: architecture, DLL exports and testing of the FCEP-2 integration.
 - **[Fuzzing guide](./fuzz/README.md)**: instructions for running security fuzz tests (requires Linux/WSL).
 
 ## Contributing

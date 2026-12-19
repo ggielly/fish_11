@@ -43,7 +43,7 @@ alias fish11_fcep2_create_group {
     echo $color(Mode text) -ts *** FiSH_11 FCEP-2: group created for %channel (gid: %gid $+ )
     
     ; Store the group binding
-    set %fcep2.group. $+ [ %channel ] %gid
+    hadd fish11.fcep2.groups %channel %gid
     
     ; Check for welcome messages
     var %welcomes = $gettok(%result, 4-, 32)
@@ -146,7 +146,7 @@ alias -l fish11_fcep2_process {
     var %chan = $gettok(%result, 2, 32)
     var %gid = $gettok(%result, 3, 32)
     echo $color(Mode text) -ts *** FiSH_11 FCEP-2: joined group for %chan (gid: %gid $+ )
-    set %fcep2.group. $+ [ %chan ] %gid
+    hadd fish11.fcep2.groups %chan %gid
   }
   elseif ($left(%result, 13) == FRAGMENT_WAIT) {
     ; FRAGMENT_WAIT <n>/<total>

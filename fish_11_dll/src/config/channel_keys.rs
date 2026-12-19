@@ -1,7 +1,6 @@
 //! Manages channel-specific symmetric keys in the configuration.
 
 use crate::config::config_access::{with_config, with_config_mut};
-use crate::config::models::RatchetState;
 use crate::error::{FishError, Result};
 
 /// Validates an IRC channel name and returns its normalized (lowercase) form.
@@ -57,20 +56,6 @@ pub fn set_channel_key(channel_name: &str, key: &[u8; 32]) -> Result<()> {
     })
 }
 
-/// Atomically stores a channel key and (re)initializes its ratchet state.
-///
-/// Both mutations happen under a single CONFIG write lock, so a failure cannot
-/// leave a channel with a key but no ratchet state (or a stale ratchet state
-/// from a previous key).
-pub fn set_channel_key_and_ratchet(channel_name: &str, key: &[u8; 32]) -> Result<()> {
-    let normalized = validate_channel_name(channel_name)?;
-
-    with_config_mut(|config| {
-        config.channel_keys.insert(normalized.clone(), key.to_vec());
-        config.channel_ratchet_states.insert(normalized, RatchetState::new(*key));
-        Ok(())
-    })
-}
 
 /// Gets a channel key from the configuration.
 ///

@@ -192,6 +192,12 @@ pub fn deserialize_mls_message(data: &[u8]) -> Result<MlsMessageIn> {
         .map_err(|e| Fcep2Error::TlsCodec(format!("MlsMessage deserialization failed: {}", e)))
 }
 
+/// Epoch of a serialized MLS message, when it is a protocol message.
+pub fn message_epoch(data: &[u8]) -> Result<Option<u64>> {
+    let message = deserialize_mls_message(data)?;
+    Ok(message.try_into_protocol_message().ok().map(|m| m.epoch().as_u64()))
+}
+
 #[cfg(test)]
 mod tests {
     use openmls_rust_crypto::OpenMlsRustCrypto;

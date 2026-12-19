@@ -23,10 +23,8 @@ pub use settings::{
     get_startup_time_formatted, is_fish10_legacy_disabled, should_encrypt_message,
     should_process_incoming, should_process_outgoing, update_fish11_config, update_startup_time,
 };
-pub use state_management::{add_nonce, check_nonce, init_ratchet_state, with_ratchet_state_mut};
 
 pub mod settings;
-pub mod state_management;
 pub mod topics;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -212,16 +210,6 @@ pub fn has_manual_channel_key(channel_name: &str) -> bool {
     get_manual_channel_key(channel_name).is_ok()
 }
 
-pub fn has_ratchet_channel_key(channel_name: &str) -> bool {
-    // For now, we'll check if there's a ratchet state for this channel
-    // This is a simplified check - in a real implementation, you'd want to
-    // verify that the ratchet state has a valid current key
-    with_config(|config| {
-        let normalized_channel = channel_name.to_lowercase();
-        Ok(config.channel_ratchet_states.contains_key(&normalized_channel))
-    })
-    .unwrap_or(false)
-}
 
 pub fn remove_manual_channel_key(channel_name: &str) -> Result<(), crate::error::FishError> {
     let normalized_channel = channel_name.to_lowercase();
@@ -234,15 +222,6 @@ pub fn remove_manual_channel_key(channel_name: &str) -> Result<(), crate::error:
     })
 }
 
-pub fn remove_ratchet_channel_key(channel_name: &str) -> Result<(), crate::error::FishError> {
-    let normalized_channel = channel_name.to_lowercase();
-
-    with_config_mut(|config| {
-        // Remove ratchet state for this channel
-        config.channel_ratchet_states.remove(&normalized_channel);
-        Ok(())
-    })
-}
 
 /// Get the count of stored keys
 pub fn count_keys() -> Result<usize, crate::error::FishError> {

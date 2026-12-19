@@ -8,9 +8,9 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use fish_11::fcep2::envelope::FcepEnvelope;
-use fish_11::fcep2::fragmentation::ReassemblyEngine;
-use fish_11::fcep2::types::EnvelopeKind;
+use fish_11_mls::envelope::{EnvelopeTarget, Fcep2Envelope, Fcep2Type};
+use fish_11_mls::fragment::{Fragment, FragmentAssembler};
+use fish_11_mls::keypackage::message_epoch;
 use irc::client::prelude::*;
 use tracing::{error, info, trace, warn};
 
@@ -18,10 +18,10 @@ use crate::config::AppConfig;
 use crate::store::RelayStore;
 
 /// Global fragment reassembly engine (per §10.3): 32 concurrent per source, 120s timeout, 1 MiB limit
-static REASSEMBLY: OnceLock<Mutex<ReassemblyEngine>> = OnceLock::new();
+static REASSEMBLY: OnceLock<Mutex<FragmentAssembler>> = OnceLock::new();
 
-fn reassembly_engine() -> &'static Mutex<ReassemblyEngine> {
-    REASSEMBLY.get_or_init(|| Mutex::new(ReassemblyEngine::new()))
+fn reassembly_engine() -> &'static Mutex<FragmentAssembler> {
+    REASSEMBLY.get_or_init(|| Mutex::new(FragmentAssembler::new()))
 }
 
 /// Process an incoming IRC message
@@ -102,80 +102,43 @@ async fn process_fcep2_line(
     target: &str,
     line: &str,
 ) -> anyhow::Result<()> {
-    let envelope = FcepEnvelope::parse(line)?;
-
-    match envelope {
-        FcepEnvelope::Standard { kind, target_id, payload } => {
-            let target_b64 = URL_SAFE_NO_PAD.encode(&target_id);
-            let payload_b64 = URL_SAFE_NO_PAD.encode(&payload);
-
-            handle_standard_envelope(
-                client,
-                store,
-                config,
-                source_nick,
-                target,
-                kind,
-                target_b64,
-                payload_b64,
-                payload,
-            )
-            .await?;
-        }
-        FcepEnvelope::Fragment { object_id, index, count, kind, fragment } => {
-            // §10: Relay MUST support fragment reassembly for every FCEP-2 object type (§8.4)
-            // §10.3: max 32 concurrent reassemblies per source, 120s timeout, 1 MiB limit
-            if object_id.len() != 16 {
-                warn!(
-                    "Fragment with invalid object_id length {} from {}",
-                    object_id.len(),
-                    source_nick
-                );
-                return Ok(());
+    // Fragment wrapper: reassemble first (draft §10).
+    if let Some(rest) = line.trim().strip_prefix("+FCEP2 F ") {
+        let tokens: Vec<&str> = rest.split(' ').collect();
+        let fragment = Fragment::parse(&tokens).map_err(|e| anyhow::anyhow!("{}", e))?;
+        let kind = fragment.kind;
+        let index = fragment.index;
+        let count = fragment.count;
+        let complete = {
+            let mut engine = reassembly_engine().lock().unwrap();
+            engine.process_fragment(source_nick, fragment).map_err(|e| anyhow::anyhow!("{}", e))?
+        };
+        match complete {
+            Some(payload) => {
+                let payload_b64 = URL_SAFE_NO_PAD.encode(&payload);
+                handle_standard_envelope(
+                    client, store, config, source_nick, target, kind,
+                    String::new(), payload_b64, payload,
+                )
+                .await?;
             }
-            let mut oid = [0u8; 16];
-            oid.copy_from_slice(&object_id);
-
-            let source_key = source_nick.to_string();
-            let result = {
-                let mut engine = reassembly_engine().lock().unwrap();
-                engine.process_fragment(&source_key, &[], oid, index, count, kind, fragment)?
-            };
-
-            match result {
-                Some(FcepEnvelope::Standard { kind, target_id, payload }) => {
-                    info!("Reassembled {} fragment(s) for {:?} from {}", count, kind, source_nick);
-                    let target_b64 = URL_SAFE_NO_PAD.encode(&target_id);
-                    let payload_b64 = URL_SAFE_NO_PAD.encode(&payload);
-                    handle_standard_envelope(
-                        client,
-                        store,
-                        config,
-                        source_nick,
-                        target,
-                        kind,
-                        target_b64,
-                        payload_b64,
-                        payload,
-                    )
-                    .await?;
-                }
-                Some(other) => {
-                    // ReassemblyEngine only returns Standard envelopes on completion,
-                    // but handle unexpected variants gracefully
-                    warn!("Unexpected reassembly result: {:?}", other);
-                }
-                None => {
-                    trace!(
-                        "Fragment {}/{} from {} buffered for reassembly",
-                        index + 1,
-                        count,
-                        source_nick
-                    );
-                }
-            }
+            None => trace!(
+                "Fragment {}/{} from {} buffered for reassembly",
+                index + 1, count, source_nick
+            ),
         }
+        return Ok(());
     }
+
+    let envelope = Fcep2Envelope::deserialize(line).map_err(|e| anyhow::anyhow!("{}", e))?;
+    let target_b64 = envelope.target.to_base64();
+    let payload_b64 = URL_SAFE_NO_PAD.encode(&envelope.payload);
+
+    handle_standard_envelope(
+        client, store, config, source_nick, target, envelope.kind,
+        target_b64, payload_b64, envelope.payload,
+    )
+    .await?;
 
     Ok(())
 }
@@ -187,13 +150,13 @@ async fn handle_standard_envelope(
     config: &AppConfig,
     source_nick: &str,
     target: &str,
-    kind: EnvelopeKind,
+    kind: Fcep2Type,
     target_b64: String,
     payload_b64: String,
     raw_payload: Vec<u8>,
 ) -> anyhow::Result<()> {
     match kind {
-        EnvelopeKind::KeyPackage => {
+        Fcep2Type::KeyPackage => {
             // §9.2: device-id is the base64url-encoded target_id, not the IRC nickname
             // §6.2: nicknames are unauthenticated transport metadata : device_id is the identity
             store
@@ -211,11 +174,11 @@ async fn handle_standard_envelope(
             let ack = format!("+FCEP2 X {} {}", target_b64, ack_payload);
             let _ = client.send_notice(source_nick, &ack);
         }
-        EnvelopeKind::Welcome => {
+        Fcep2Type::Welcome => {
             store.store_welcome(target.to_string(), target_b64, payload_b64).await;
             info!("Stored Welcome from {}", source_nick);
         }
-        EnvelopeKind::Commit => {
+        Fcep2Type::Commit => {
             // §15.2 / §15.5: epoch MUST be extracted from the MLS Commit object
             // The relay MUST NOT invent an independent FCEP epoch counter
             let epoch = extract_epoch_from_raw_payload(&raw_payload).unwrap_or_else(|| {
@@ -230,21 +193,22 @@ async fn handle_standard_envelope(
                 .log_commit(target_b64, epoch, payload_b64, config.relay.commit_history_limit)
                 .await;
         }
-        EnvelopeKind::Request => {
+        Fcep2Type::Request => {
             handle_request(client, store, source_nick, &target_b64, &raw_payload).await?;
         }
-        EnvelopeKind::Ack => {
+        Fcep2Type::Ack => {
             // §13.3: ACK for Welcome consumption : log but the Welcome was already
             // removed from the store upon JOIN delivery (get_pending_welcomes removes on read)
             let ack_body = String::from_utf8_lossy(&raw_payload);
             trace!("Received ACK from {}: {}", source_nick, ack_body);
         }
-        EnvelopeKind::Sync => {
+        Fcep2Type::Sync => {
             trace!("Received Sync object for group {}", target_b64);
         }
-        EnvelopeKind::Application | EnvelopeKind::Proposal => {
+        Fcep2Type::Application | Fcep2Type::Proposal => {
             trace!("Relay pass-through for {:?} envelope", kind);
         }
+        Fcep2Type::Fragment => {}
     }
 
     Ok(())
@@ -256,7 +220,7 @@ async fn handle_standard_envelope(
 /// epoch. Returns `None` if parsing fails (payload may be non-MLS or encrypted
 /// in a way the relay cannot decode).
 fn extract_epoch_from_raw_payload(raw: &[u8]) -> Option<u64> {
-    fish_11::fcep2::openmls_adapter::extract_commit_epoch(raw)
+    message_epoch(raw).ok().flatten()
 }
 
 /// Handle `R` request envelopes

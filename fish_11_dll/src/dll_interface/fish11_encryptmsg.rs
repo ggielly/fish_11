@@ -51,11 +51,7 @@ dll_function_identifier!(FiSH11_EncryptMsg, data, {
                     cause: e.to_string(),
                 })?,
             )
-        } else if config::has_ratchet_channel_key(target) {
-            // The helper advances the ratchet exactly once, under the CONFIG
-            // lock, and performs no config re-entry from the crypto layer.
-            Some(config::state_management::ratchet_encrypt(target, message)?)
-        } else {
+    } else {
             match config::get_channel_key(target) {
                 Ok(key) => {
                     let key = Zeroizing::new(key);

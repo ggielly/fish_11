@@ -341,25 +341,6 @@ fn attempt_encryption(line: &str, network_name: Option<&str>) -> Option<String> 
                     return None;
                 }
             }
-        } else if crate::config::has_ratchet_channel_key(target) {
-            // Shared helper: encrypt under the CONFIG lock and advance the
-            // ratchet exactly once. No config re-entry from the crypto layer.
-            match crate::config::state_management::ratchet_encrypt(target, &message) {
-                Ok(encrypted_b64) => {
-                    #[cfg(debug_assertions)]
-                    log_debug!(
-                        "Engine: ratchet-encrypted {} byte channel message for '{}' ({} byte payload)",
-                        message.len(),
-                        target,
-                        encrypted_b64.len()
-                    );
-                    (encrypted_b64, false)
-                }
-                Err(e) => {
-                    log_error!("Engine: channel encryption failed for '{}': {}", target, e);
-                    return None;
-                }
-            }
         } else if let Ok(key) = crate::config::get_channel_key(target) {
             let key = zeroize::Zeroizing::new(key);
 
@@ -862,20 +843,6 @@ fn attempt_decryption(line: &str, network: Option<&str>) -> Option<String> {
                 Err(e) => {
                     log_error!(
                         "Engine: decryption failed for channel '{}' (manual key): {}",
-                        key_identifier,
-                        e
-                    );
-                    return None;
-                }
-            }
-        } else if crate::config::has_ratchet_channel_key(&key_identifier) {
-            // Atomic replay check + key trial + ratchet advance + nonce insert.
-            match crate::config::state_management::ratchet_decrypt(&key_identifier, encrypted_data)
-            {
-                Ok(msg) => msg,
-                Err(e) => {
-                    log_error!(
-                        "Engine: ratchet decryption failed for channel '{}': {}",
                         key_identifier,
                         e
                     );

@@ -8,9 +8,9 @@ Category: Standards Track                                      July 2026
 Status of This Memo
 
    This document specifies a prototype specification for FiSH-11 clients.
-   The architecture and protocol design are stable; the OpenMLS API
-   surface must be pinned to a specific release before publication as a
-   standards-track document. Distribution of this memo is unlimited.
+   The architecture and protocol design are stable. The reference
+   implementation uses OpenMLS 0.8.1 (pinned). Distribution of this memo
+   is unlimited.
 
 Abstract
 

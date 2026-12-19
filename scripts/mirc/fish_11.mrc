@@ -637,7 +637,6 @@ alias fish_keyttl11 { fish11_keyttl $1 }
 alias fish_test11 { fish11_test_crypt $1- }
 alias fish_help11 { fish11_help }
 alias fish_version11 { fish11_version }
-alias fish_initchannel11 { fish11_initchannel $1- }
 alias fish_stats11 { fish11_stats }
 
 
@@ -851,7 +850,13 @@ on *:INPUT:*: {
   var %no_legacy = $dll(%Fish11DllFile, INI_GetBool, no_fish10_legacy 0)
 
   if (%is_channel) {
-    ; Channel target - always try FiSH 11 encryption (handles manual and FCEP-1 keys)
+  ; FCEP-2 (MLS) takes precedence when a group is bound to this channel.
+  var %f2state = $dll(%Fish11DllFile, FiSH11_FCEP2_GetGroupState, %target)
+  if ($left(%f2state, 5) == STATE) {
+    %encrypted = $fish11_fcep2_encrypt(%target, %message)
+  }
+  else {
+    ; Channel target - try FiSH 11 channel-key encryption.
     %encrypted = $dll(%Fish11DllFile, FiSH11_EncryptMsg, %target %message)
 
     ; If FiSH11 failed (no channel key found), try legacy as fallback
@@ -905,7 +910,11 @@ on *:INPUT:*: {
     }
     
     ; Send encrypted message based on command type
-    if ($1 == /notice) {
+  if ($left(%encrypted, 6) == +FCEP2) {
+    fish11_send_fcep2_lines %target %encrypted
+    haltdef
+  }
+  else if ($1 == /notice) {
       .notice %target %encrypted
       haltdef
     }
@@ -934,6 +943,7 @@ on *:INPUT:*: {
     }
     haltdef
     halt
+  }
   }
 }
 
@@ -1031,6 +1041,11 @@ alias -l fish11_try_decrypt_channel { return $fish11_try_decrypt($1, $2-) }
 
 ; === INCOMING PRIVATE MESSAGES ===
 on ^*:TEXT:*:?:{
+  ; FCEP-2 transport lines are handled by the MLS layer
+  if ($left($1-, 6) == +FCEP2) {
+    fish11_fcep2_process $nick $nick $1-
+    halt
+  }
   ; Try to decrypt the message
   var %decrypted = $fish11_try_decrypt_incoming($nick, $1-)
   
@@ -1061,6 +1076,11 @@ on ^*:TEXT:*:?:{
 
 ; === INCOMING CHANNEL MESSAGES ===
 on ^*:TEXT:*:#:{
+  ; FCEP-2 transport lines are handled by the MLS layer
+  if ($left($1-, 6) == +FCEP2) {
+    fish11_fcep2_process $nick $chan $1-
+    halt
+  }
   ; Try to decrypt the message
   var %decrypted = $fish11_try_decrypt_channel($chan, $1-)
   
@@ -1093,6 +1113,11 @@ on ^*:TEXT:*:#:{
 
 ; === INCOMING PRIVATE ACTIONS ===
 on ^*:ACTION:*:?:{
+  ; FCEP-2 transport lines are handled by the MLS layer
+  if ($left($1-, 6) == +FCEP2) {
+    fish11_fcep2_process $nick $nick $1-
+    halt
+  }
   ; Try to decrypt the message
   var %decrypted = $fish11_try_decrypt_incoming($nick, $1-)
   
@@ -1119,6 +1144,11 @@ on ^*:ACTION:*:?:{
 
 ; === INCOMING CHANNEL ACTIONS ===
 on ^*:ACTION:*:#:{
+  ; FCEP-2 transport lines are handled by the MLS layer
+  if ($left($1-, 6) == +FCEP2) {
+    fish11_fcep2_process $nick $chan $1-
+    halt
+  }
   ; Try to decrypt the message
   var %decrypted = $fish11_try_decrypt_channel($chan, $1-)
   
@@ -1145,6 +1175,11 @@ on ^*:ACTION:*:#:{
 
 ; === INCOMING CHANNEL NOTICES ===
 on ^*:NOTICE:*:#:{
+  ; FCEP-2 transport lines are handled by the MLS layer
+  if ($left($1-, 6) == +FCEP2) {
+    fish11_fcep2_process $nick $chan $1-
+    halt
+  }
   ; Try to decrypt the message
   var %decrypted = $fish11_try_decrypt_channel($chan, $1-)
   
@@ -1218,136 +1253,6 @@ on *:JOIN:#:{
 }
 
 
-; === FCEP-1 CHANNEL ENCRYPTION PROTOCOL HANDLERS ===
-; Handles +FiSH-CEP-KEY notices. Called from the generic private NOTICE
-; handler: mIRC only dispatches the first matching NOTICE event per script.
-; $1 = sender nick, $2- = notice text
-alias fish11_handle_cep_notice {
-  var %sender = $1
-  var %text = $2-
-  var %num_tokens = $numtok(%text, 32)
-
-  ; Validate message format
-  if (%num_tokens < 4) {
-    echo -s $chr(9) $+ $chr(160) $+ $chr(9604) FISH_11 : FCEP-1 ERROR : Invalid +FiSH-CEP-KEY format from %sender (expected 4 tokens, got %num_tokens $+ )
-    return
-  }
-
-  var %channel = $gettok(%text, 2, 32)
-  var %coordinator = $gettok(%text, 3, 32)
-  var %wrapped_key = $gettok(%text, 4, 32)
-
-  ; SECURITY: Verify sender authenticity
-  if (%sender != %coordinator) {
-    echo -s $chr(9) $+ $chr(160) $+ $chr(9604) FiSH_11 : FCEP-1 SECURITY WARNING : key distribution from %sender claims to be from %coordinator - REJECTED
-    echo -s $chr(9) $+ $chr(160) $+ $chr(9604) FiSH_11 : FCEP-1 : this may indicate an impersonation attack attempt!
-    return
-  }
-
-  ; Validate channel name format
-  if (!$regex(%channel, /^[#&]/)) {
-    echo -s $chr(9) $+ $chr(160) $+ $chr(9604) FiSH_11 : FCEP-1 ERROR : invalid channel name format: %channel (must start with # or &)
-    return
-  }
-
-  ; Verify we have a pre-shared key with the coordinator
-  var %existing_key = $dll(%Fish11DllFile, FiSH11_FileGetKey, %coordinator)
-
-  if ($left(%existing_key, 6) == Error: || $len(%existing_key) < 4) {
-    if ($left(%existing_key, 6) == Error:) {
-      echo -s $chr(9) $+ $chr(160) $+ $chr(9604) FiSH_11 : FCEP-1 ERROR: $right(%existing_key, $calc($len(%existing_key) - 6))
-    }
-    else {
-      echo -s $chr(9) $+ $chr(160) $+ $chr(9604) FiSH_11 : FCEP-1 ERROR: no pre-shared key found for coordinator %coordinator
-      echo -s $chr(9) $+ $chr(160) $+ $chr(9604) FiSH_11 : FCEP-1 : you must establish a key with %coordinator first using /fish11_X25519_INIT %coordinator
-    }
-    return
-  }
-
-  ; Process the channel key via DLL
-  var %result = $dll(%Fish11DllFile, FiSH11_ProcessChannelKey, %channel %coordinator %sender %wrapped_key)
-
-  if (%result && $left(%result, 6) != Error:) {
-    echo -s $chr(9) $+ $chr(160) $+ $chr(9604) FiSH_11 : FCEP-1 : %result
-  }
-  else {
-    echo -s $chr(9) $+ $chr(160) $+ $chr(9604) FiSH_11 : FCEP-1 ERROR: %result
-  }
-}
-
-
-; === FCEP-1 CHANNEL ENCRYPTION COMMANDS ===
-alias fish11_initchannel {
-  if ($1 == $null || $2 == $null) {
-    echo $color(Error) -at *** FiSH_11 FCEP-1: Usage: /fish11_initchannel <#channel> <nick1> [nick2] ...
-    echo $color(Mode text) -at *** FiSH_11 FCEP-1: Example: /fish11_initchannel #secret alice bob charlie
-    echo $color(Mode text) -at *** FiSH_11 FCEP-1: Note: You must have pre-shared keys with all listed members (use /fish11_X25519_INIT first)
-    return
-  }
-  
-  var %channel = $1
-  var %members = $2-
-  
-  ; Validate channel name
-  if (!$regex(%channel, /^[#&]/)) {
-    echo $color(Error) -at *** FiSH_11 FCEP-1 ERROR: Invalid channel name %channel (must start with # or &)
-    return
-  }
-  
-  echo $color(Mode text) -at *** FiSH_11 FCEP-1: Generating channel key for %channel
-  echo $color(Mode text) -at *** FiSH_11 FCEP-1: Members to receive key: %members
-
-  ; The DLL needs to know who the coordinator is (to bind the wrapped key
-  ; and to skip ourselves in the member list).
-  noop $dll(%Fish11DllFile, FiSH11_SetNickname, $me)
-
-  var %result = $dll(%Fish11DllFile, FiSH11_InitChannelKey, %channel %members)
-  
-  if ($left(%result, 6) == Error:) {
-    echo $color(Error) -at *** FiSH_11 FCEP-1 ERROR: %result
-    return
-  }
-  
-  var %num_parts = $numtok(%result, 124)
-  var %i = 1
-  var %has_commands = 0
-  
-  while (%i <= %num_parts) {
-    var %part = $gettok(%result, %i, 124)
-    ; The DLL joins commands with " | ": trim the surrounding spaces
-    ; before checking/executing each part.
-    %part = $gettok(%part, 1-, 32)
-    if ($left(%part, 1) == /) {
-      if ($gettok(%part, 1, 32) == /notice) {
-        ; Execute only the expected /notice command: the raw string from
-        ; the DLL is never run as a command.
-        var %dest = $gettok(%part, 2, 32)
-        var %payload = $gettok(%part, 3-, 32)
-        if ($left(%payload, 1) == :) { var %payload = $right(%payload, $calc($len(%payload) - 1)) }
-        .notice %dest %payload
-        var %has_commands = 1
-      }
-      else {
-        echo $color(Error) -at *** FiSH_11 FCEP-1: SECURITY WARNING - unexpected command from DLL: %part
-      }
-    }
-    else {
-      echo $color(Mode text) -at *** FiSH_11 FCEP-1: %part
-    }
-    inc %i
-  }
-  
-  if (!%has_commands) {
-    echo $color(Error) -at *** FiSH_11 FCEP-1 ERROR: No distribution commands generated
-  }
-}
-
-; Shorthand aliases for channel encryption
-alias fcep { fish11_initchannel $1- }
-alias chankey { fish11_initchannel $1- }
-alias fcep11 { fish11_initchannel $1- }
-
-
 ; === CHANNEL SETTINGS DIALOG ===
 alias fish11_channel_settings {
   if ($window($active).type != channel) {
@@ -1355,14 +1260,14 @@ alias fish11_channel_settings {
     return
   }
   
-  var %choice = $input(Add Channel Key Encryption for $active $+ : $crlf $crlf 1 = Manual key $crlf 2 = FCEP-1 key, eq, FiSH_11 Add Channel Key)
+  var %choice = $input(Add Channel Key Encryption for $active $+ : $crlf $crlf 1 = Manual key $crlf 2 = FCEP-2 group, eq, FiSH_11 Add Channel Key)
   if (%choice == $null) return
   
   if (%choice == 1) {
     fish11_set_manual_key_dialog $active
   }
   elseif (%choice == 2) {
-    fish11_init_fcep_dialog $active
+    fish11_fcep2_create_group $active
   }
 }
 
@@ -1382,26 +1287,12 @@ alias fish11_set_manual_key_dialog {
   }
 }
 
-alias fish11_init_fcep_dialog {
-  if ($window($active).type != channel) {
-    echo $color(Error) -at *** FiSH_11: FCEP-1 key can only be set for channels. Current window: $active (type: $window($active).type)
-    return
-  }
-  
-  var %channel = $active
-  var %members = $input(Enter members to invite (space-separated) for %channel $+ :, eq, FiSH_11 FCEP-1 Channel Setup)
-
-  if (%members != $null && %members != $cancel) {
-    fish11_initchannel %channel %members
-  }
-}
 
 ; Display channel key information
 alias fish11_show_channel_key_info {
   var %channel = $1
 
   var %hasManualKey = $dll(%Fish11DllFile, FiSH11_HasManualChannelKey, %channel)
-  var %hasRatchetKey = $dll(%Fish11DllFile, FiSH11_HasRatchetChannelKey, %channel)
   var %encryptTopic = $fish11_GetChannelIniValue(%channel, encrypt_topic)
 
   window -dCo +l @FiSH-ChannelInfo -1 -1 400 150
@@ -1410,11 +1301,10 @@ alias fish11_show_channel_key_info {
   aline @FiSH-ChannelInfo Channel: %channel
   aline @FiSH-ChannelInfo $chr(160)
   aline @FiSH-ChannelInfo Manual Key: $iif(%hasManualKey == 1, Set, Not set)
-  aline @FiSH-ChannelInfo FCEP/Ratchet Key: $iif(%hasRatchetKey == 1, Set, Not set)
   aline @FiSH-ChannelInfo Topic Encryption: $iif(%encryptTopic == 1, Enabled, Disabled)
   aline @FiSH-ChannelInfo $chr(160)
 
-  if (%hasManualKey == 1 || %hasRatchetKey == 1) {
+  if (%hasManualKey == 1) {
     aline @FiSH-ChannelInfo Status: Channel encryption is ACTIVE
     aline @FiSH-ChannelInfo All messages and topics will be encrypted
   }
@@ -1436,8 +1326,7 @@ alias fish11_remove_channel_key {
   var %manual = $dll(%Fish11DllFile, FiSH11_RemoveManualChannelKey, %channel)
   if (%manual && $left(%manual, 6) != Error:) { %had_keys = 1 }
 
-  var %ratchet = $dll(%Fish11DllFile, FiSH11_RemoveRatchetChannelKey, %channel)
-  if (%ratchet && $left(%ratchet, 6) != Error:) { %had_keys = 1 }
+
 
   fish11_SetChannelIniValue %channel encrypt_topic 0
 
@@ -1721,10 +1610,9 @@ on ^*:NOTICE:DH1080_FINISH*:?:{
 
 ; === INCOMING PRIVATE NOTICES ===
 on ^*:NOTICE:*:?:{
-  ; Channel-key distribution notices are dispatched here because mIRC
-  ; only runs the first matching NOTICE event per script.
-  if ($left($1-, 13) == +FiSH-CEP-KEY) {
-    fish11_handle_cep_notice $nick $1-
+  ; FCEP-2 transport lines are handled by the MLS layer
+  if ($left($1-, 6) == +FCEP2) {
+    fish11_fcep2_process $nick $nick $1-
     halt
   }
   ; Try to decrypt the message
@@ -1840,7 +1728,7 @@ menu channel {
   FiSH_11 channel encryption
   .Add a channel key encryption
   ..Manual key : fish11_set_manual_key_dialog $chan
-  ..FCEP-1 key : fish11_init_fcep_dialog $chan
+  ..FCEP-2 group : fish11_fcep2_create_group $chan
   ..FCEP-2 group : fish11_fcep2_create_group $chan
   .FCEP-2 group management
   ..Show group state : fish11_fcep2_state $chan
@@ -2039,7 +1927,7 @@ menu status,channel,nicklist,query {
       return
     }
     ; Open a dialog to choose encryption method
-    var %choice = $input(Add Channel Key Encryption for $active $+ : $crlf $crlf 1 = Manual key $crlf 2 = FCEP-1 key, eq, FiSH_11 Add Channel Key)
+    var %choice = $input(Add Channel Key Encryption for $active $+ : $crlf $crlf 1 = Manual key $crlf 2 = FCEP-2 group, eq, FiSH_11 Add Channel Key)
     if (%choice == $null) return
     
     if (%choice == 1) {
@@ -2048,7 +1936,7 @@ menu status,channel,nicklist,query {
     }
     elseif (%choice == 2) {
       ; Set FCEP-1 Key
-      fish11_init_fcep_dialog $active
+      fish11_fcep2_create_group $active
     }
   }
   .List all keys :fish11_file_list_keys
@@ -2227,7 +2115,7 @@ alias fish11_UpdateStatusIndicator {
     aline -p @FiSH_Status * $timestamp $+ %active is not encrypted
     echo -at *** FiSH_11: %active [No encryption]
     
-    hdel fish11.fp %active
+    if ($hget(fish11.fp)) hdel fish11.fp %active
   }
 }
 
@@ -2328,9 +2216,6 @@ alias fish11_help {
   echo $color(Mode text) -at ***   Shorthand: /fkeyttl
 
   echo $color(Mode text) -at $chr(160)
-  echo $color(Mode text) -at *** FiSH_11 FCEP-1 (Channel Encryption v1) commands:
-  echo $color(Mode text) -at *** /fish11_initchannel <#channel> <nick1> [nick2] ... - Initialize encrypted channel
-  echo $color(Mode text) -at ***   Shorthand: /fcep or /chankey
 
   echo $color(Mode text) -at $chr(160)
   echo $color(Mode text) -at *** FiSH_11 Incoming Decryption:
@@ -2627,13 +2512,37 @@ alias fish11_fcep2_init_device {
 }
 
 ; === FCEP-2 GROUP CREATION ===
+alias -l fish11_send_fcep2_notice_lines {
+  var %i = 1
+  while ($gettok($2-, %i, 10) != $null) {
+    .notice $1 $gettok($2-, %i, 10)
+    inc %i
+  }
+}
+
+alias -l fish11_send_fcep2_lines {
+  var %i = 1
+  while ($gettok($2-, %i, 10) != $null) {
+    .msg $1 $gettok($2-, %i, 10)
+    inc %i
+  }
+}
+
 alias fish11_fcep2_create_group {
-  if (!$1) { echo 4 -a Syntax: /fcep2_create <#channel> [keypackage1] ... | return }
+  if ($1 == $null) { echo 4 -a Syntax: /fcep2_create <#channel> [keypackage1] ... | return }
   var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_CreateGroup, $1-)
   if ($left(%result, 13) == GROUP_CREATED) {
-    var %gid = $gettok(%result, 2, 32)
+    var %gid = $gettok(%result, 2, 1)
     echo $color(Mode text) -ts *** FiSH_11 FCEP-2: group created for $1 (gid: %gid $+ )
-    set %fcep2.group. $+ [ $1 ] %gid
+    hadd -m fish11.fcep2.groups $1 %gid
+    var %welcome = $gettok(%result, 3, 1)
+    var %commit = $gettok(%result, 4, 1)
+    if (%welcome != NONE) {
+      echo $color(Mode text) -ts *** FiSH_11 FCEP-2: sending Welcome to $1
+      fish11_send_fcep2_notice_lines $1 %welcome
+    }
+    ; The Commit is only for pre-existing members: after a fresh group
+    ; creation every invited member joins through the Welcome.
   }
   else { echo 4 -ts *** FiSH_11 FCEP-2 ERROR: %result }
 }
@@ -2651,7 +2560,7 @@ alias fish11_fcep2_gen_keypackage {
 
 ; === FCEP-2 ENCRYPT ===
 alias fish11_fcep2_encrypt {
-  if (!$1 || !$2-) { echo 4 -a Syntax: /fcep2_encrypt <#channel> <message> | return }
+  if (($1 == $null) || ($2- == $null)) { echo 4 -a Syntax: /fcep2_encrypt <#channel> <message> | return }
   var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_EncryptMsg, $1 $2-)
   if (%result != $null && $left(%result, 5) != Error) { return %result }
   else { echo 4 -ts *** FiSH_11 FCEP-2 ERROR: %result | return $null }
@@ -2659,24 +2568,24 @@ alias fish11_fcep2_encrypt {
 
 ; === FCEP-2 DECRYPT ===
 alias fish11_fcep2_decrypt {
-  if (!$1 || !$2-) { echo 4 -a Syntax: /fcep2_decrypt <#channel> <fcep2_line> | return }
+  if (($1 == $null) || ($2- == $null)) { echo 4 -a Syntax: /fcep2_decrypt <#channel> <fcep2_line> | return }
   var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_DecryptMsg, $1 $2-)
   if (%result != $null && $left(%result, 6) != Error:) { return %result }
   else { echo 4 -ts *** FiSH_11 FCEP-2 ERROR: %result | return $null }
 }
 
 ; === FCEP-2 PROCESS INCOMING ===
-alias -l fish11_fcep2_process {
+alias fish11_fcep2_process {
   var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_ProcessMessage, $1 $2 $3-)
   if ($left(%result, 9) == DECRYPTED) {
     var %chan = $gettok(%result, 3, 32)
     var %plaintext = $gettok(%result, 4-, 32)
-    echo $color(Message text) -dm %chan *** $gettok(%result, 2, 32) $+ : %plaintext
+    echo $color(Message text) -m %chan *** $gettok(%result, 2, 32) $+ : %plaintext
   }
   elseif ($left(%result, 6) == JOINED) {
     var %chan = $gettok(%result, 2, 32)
     echo $color(Mode text) -ts *** FiSH_11 FCEP-2: joined group for %chan
-    set %fcep2.group. $+ [ %chan ] $gettok(%result, 3, 32)
+    hadd -m fish11.fcep2.groups %chan $gettok(%result, 3, 32)
   }
   elseif ($left(%result, 13) == COMMIT_APPLIED) {
     echo $color(Mode text) -ts *** FiSH_11 FCEP-2: commit applied, epoch= $+ $gettok(%result, 2, 61)
@@ -2688,7 +2597,7 @@ alias -l fish11_fcep2_process {
 
 ; === FCEP-2 PROPOSAL ===
 alias fish11_fcep2_propose {
-  if (!$1 || !$2) { echo 4 -a Syntax: /fcep2_propose <#channel> <ADD|REMOVE|UPDATE> [arg] | return }
+  if (($1 == $null) || ($2 == $null)) { echo 4 -a Syntax: /fcep2_propose <#channel> <ADD|REMOVE|UPDATE> [arg] | return }
   var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_SubmitProposal, $1-)
   if ($left(%result, 15) == PROPOSAL_CACHED) {
     echo $color(Mode text) -ts *** FiSH_11 FCEP-2: proposal cached (pending: $gettok(%result, 3, 32) $+ )
@@ -2698,29 +2607,31 @@ alias fish11_fcep2_propose {
 
 ; === FCEP-2 COMMIT ===
 alias fish11_fcep2_commit {
-  if (!$1) { echo 4 -a Syntax: /fcep2_commit <#channel> | return }
+  if ($1 == $null) { echo 4 -a Syntax: /fcep2_commit <#channel> | return }
   var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_SendCommit, $1)
   if ($left(%result, 11) == COMMIT_SENT) {
     echo $color(Mode text) -ts *** FiSH_11 FCEP-2: commit sent, epoch= $+ $gettok(%result, 2, 61)
     var %envelopes = $gettok(%result, 3-, 32)
-    if (%envelopes != $null) { .msg $1 %envelopes }
+    if (%envelopes != $null) { fish11_send_fcep2_lines $1 %envelopes }
   }
   else { echo 4 -ts *** FiSH_11 FCEP-2 ERROR: %result }
 }
 
 ; === FCEP-2 REMOVE DEVICE ===
 alias fish11_fcep2_remove {
-  if (!$1 || !$2) { echo 4 -a Syntax: /fcep2_remove <#channel> <device_id_hex> | return }
+  if (($1 == $null) || ($2 == $null)) { echo 4 -a Syntax: /fcep2_remove <#channel> <device_id_hex> | return }
   var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_RemoveDevice, $1 $2)
   if ($left(%result, 17) == REMOVAL_COMMITTED) {
     echo $color(Mode text) -ts *** FiSH_11 FCEP-2: device removed, epoch= $+ $gettok(%result, 2, 61)
+    var %envelopes = $gettok(%result, 3-, 32)
+    if (%envelopes != $null) { fish11_send_fcep2_lines $1 %envelopes }
   }
   else { echo 4 -ts *** FiSH_11 FCEP-2 ERROR: %result }
 }
 
 ; === FCEP-2 SYNC ===
 alias fish11_fcep2_sync {
-  if (!$1) { echo 4 -a Syntax: /fcep2_sync <#channel> | return }
+  if ($1 == $null) { echo 4 -a Syntax: /fcep2_sync <#channel> | return }
   var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_SyncGroup, $1)
   if ($left(%result, 12) == SYNC_REQUEST) {
     echo $color(Mode text) -ts *** FiSH_11 FCEP-2: sync request generated
@@ -2738,7 +2649,7 @@ alias fish11_fcep2_sync {
 
 ; === FCEP-2 GROUP STATE ===
 alias fish11_fcep2_state {
-  if (!$1) { echo 4 -a Syntax: /fcep2_state <#channel> | return }
+  if ($1 == $null) { echo 4 -a Syntax: /fcep2_state <#channel> | return }
   var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_GetGroupState, $1)
   if ($left(%result, 5) == STATE) {
     echo $color(Mode text) -ts *** FiSH_11 FCEP-2 Group State:
@@ -2755,7 +2666,7 @@ alias fish11_fcep2_state {
 
 ; === FCEP-2 RESOLVE CONFLICT ===
 alias fish11_fcep2_resolve {
-  if (!$1) { echo 4 -a Syntax: /fcep2_resolve <#channel> | return }
+  if ($1 == $null) { echo 4 -a Syntax: /fcep2_resolve <#channel> | return }
   var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_ResolveConflict, $1)
   if ($left(%result, 2) == OK) {
     echo $color(Mode text) -ts *** FiSH_11 FCEP-2: conflict resolved for $1
@@ -2765,7 +2676,7 @@ alias fish11_fcep2_resolve {
 
 ; === FCEP-2 SET TRUST ===
 alias fish11_fcep2_trust {
-  if (!$1 || !$2) { echo 4 -a Syntax: /fcep2_trust <device_id_hex> <UNKNOWN|TOFU|VERIFIED|CHANGED|REVOKED> | return }
+  if (($1 == $null) || ($2 == $null)) { echo 4 -a Syntax: /fcep2_trust <device_id_hex> <UNKNOWN|TOFU|VERIFIED|CHANGED|REVOKED> | return }
   var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_SetTrust, $1 $2)
   if ($left(%result, 2) == OK) {
     echo $color(Mode text) -ts *** FiSH_11 FCEP-2: trust set to $2 for $1
@@ -2775,7 +2686,7 @@ alias fish11_fcep2_trust {
 
 ; === FCEP-2 EXPORT STATE ===
 alias fish11_fcep2_export {
-  if (!$1) { echo 4 -a Syntax: /fcep2_export <#channel> | return }
+  if ($1 == $null) { echo 4 -a Syntax: /fcep2_export <#channel> | return }
   var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_ExportState, $1)
   if ($left(%result, 6) == EXPORT) {
     echo $color(Mode text) -ts *** FiSH_11 FCEP-2: state exported for $1
@@ -2787,7 +2698,7 @@ alias fish11_fcep2_export {
 
 ; === FCEP-2 IMPORT STATE ===
 alias fish11_fcep2_import {
-  if (!$1 || !$2) { echo 4 -a Syntax: /fcep2_import <#channel> <base64_data> | return }
+  if (($1 == $null) || ($2 == $null)) { echo 4 -a Syntax: /fcep2_import <#channel> <base64_data> | return }
   var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_ImportState, $1 $2-)
   if ($left(%result, 8) == IMPORTED) {
     echo $color(Mode text) -ts *** FiSH_11 FCEP-2: state imported for $1 (epoch= $+ $gettok(%result, 2, 61) $+ , members= $+ $gettok(%result, 4, 61) $+ )
@@ -2806,7 +2717,7 @@ alias fish11_fcep2_fill_pool {
 
 ; === FCEP-2 SET POLICY ===
 alias fish11_fcep2_policy {
-  if (!$1 || !$2) { echo 4 -a Syntax: /fcep2_policy <#channel> <ALWAYS|REQUIRE_ALL|BEST_EFFORT|DISABLED> | return }
+  if (($1 == $null) || ($2 == $null)) { echo 4 -a Syntax: /fcep2_policy <#channel> <ALWAYS|REQUIRE_ALL|BEST_EFFORT|DISABLED> | return }
   var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_SetEncryptionPolicy, $1 $2)
   if ($left(%result, 10) == POLICY_SET) {
     echo $color(Mode text) -ts *** FiSH_11 FCEP-2: policy set to $2 for $1
@@ -2845,19 +2756,3 @@ alias fish11_fcep2_help {
   echo $color(Mode text) -ts   /fcep2_help                     - Show this help
 }
 
-; === FCEP-2 INCOMING NOTICE HANDLER ===
-on ^*:NOTICE:+FCEP2 *:?:{
-  var %result = $fish11_fcep2_process($nick, $me, $1-)
-  if (%result != $null) {
-    echo $color(Mode text) -dm $nick *** FCEP-2: %result
-  }
-  halt
-}
-
-; === FCEP-2 INCOMING CHANNEL MESSAGE HANDLER ===
-on *:TEXT:+FCEP2 *:#:{
-  var %result = $fish11_fcep2_process($nick, $chan, $1-)
-  if (%result != $null) {
-    echo $color(Message text) -dm $chan *** FCEP-2: %result
-  }
-}

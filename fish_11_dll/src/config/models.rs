@@ -91,71 +91,6 @@ impl Default for StartupSection {
     }
 }
 
-/// Holds the state for a channel's symmetric key ratchet.
-#[derive(PartialEq, Clone)]
-pub struct RatchetState {
-    pub current_key: [u8; 32],
-    pub epoch: u64,
-    // A small window of previous keys to handle out-of-order messages
-    pub previous_keys: VecDeque<[u8; 32]>,
-}
-
-impl std::fmt::Debug for RatchetState {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RatchetState")
-            .field("current_key", &"<redacted>")
-            .field("epoch", &self.epoch)
-            .field("previous_keys", &format_args!("<{} redacted keys>", self.previous_keys.len()))
-            .finish()
-    }
-}
-
-impl RatchetState {
-    pub fn new(initial_key: [u8; 32]) -> Self {
-        Self {
-            current_key: initial_key,
-            epoch: 0,
-            previous_keys: VecDeque::with_capacity(MAX_PREVIOUS_KEYS),
-        }
-    }
-
-    pub fn advance(&mut self, next_key: [u8; 32]) {
-        use zeroize::Zeroize;
-
-        if self.previous_keys.len() == MAX_PREVIOUS_KEYS {
-            // Zeroize the oldest key before dropping it
-            if let Some(mut old_key) = self.previous_keys.pop_front() {
-                old_key.zeroize();
-            }
-        }
-        self.previous_keys.push_back(self.current_key);
-        self.current_key = next_key;
-        self.epoch += 1;
-    }
-}
-
-/// Holds a cache of recently seen nonces to prevent replay attacks.
-#[derive(PartialEq, Debug, Clone)]
-pub struct NonceCache {
-    pub recent_nonces: VecDeque<[u8; 24]>,
-}
-
-impl NonceCache {
-    pub fn new() -> Self {
-        Self { recent_nonces: VecDeque::with_capacity(MAX_NONCE_CACHE_SIZE) }
-    }
-
-    pub fn check_and_add(&mut self, nonce: [u8; 24]) -> bool {
-        if self.recent_nonces.contains(&nonce) {
-            return true; // Nonce is a duplicate
-        }
-        if self.recent_nonces.len() == MAX_NONCE_CACHE_SIZE {
-            self.recent_nonces.pop_front();
-        }
-        self.recent_nonces.push_back(nonce);
-        false // Nonce is new
-    }
-}
 
 /// Metrics for tracking encryption operations
 #[derive(PartialEq, Debug, Clone, Default)]
@@ -179,8 +114,6 @@ pub struct FishConfig {
     pub startup_data: StartupSection,
     pub entries: HashMap<String, EntryData>,
     pub channel_keys: HashMap<String, Vec<u8>>,
-    pub channel_ratchet_states: HashMap<String, RatchetState>,
-    pub channel_nonce_caches: HashMap<String, NonceCache>,
     pub topics: HashMap<String, String>,
     pub metrics: EncryptionMetrics,
     dirty: std::sync::atomic::AtomicBool,
@@ -213,8 +146,6 @@ impl Clone for FishConfig {
             startup_data: self.startup_data.clone(),
             entries: self.entries.clone(),
             channel_keys: self.channel_keys.clone(),
-            channel_ratchet_states: self.channel_ratchet_states.clone(),
-            channel_nonce_caches: self.channel_nonce_caches.clone(),
             topics: self.topics.clone(),
             metrics: self.metrics.clone(),
             dirty: std::sync::atomic::AtomicBool::new(self.is_dirty()),
@@ -233,8 +164,6 @@ impl PartialEq for FishConfig {
             && self.startup_data == other.startup_data
             && self.entries == other.entries
             && self.channel_keys == other.channel_keys
-            && self.channel_ratchet_states == other.channel_ratchet_states
-            && self.channel_nonce_caches == other.channel_nonce_caches
             && self.topics == other.topics
             && self.metrics == other.metrics
     }
@@ -256,8 +185,6 @@ impl FishConfig {
             startup_data,
             entries: HashMap::new(),
             channel_keys: HashMap::new(),
-            channel_ratchet_states: HashMap::new(),
-            channel_nonce_caches: HashMap::new(),
             topics: HashMap::new(),
             metrics: EncryptionMetrics::default(),
             dirty: std::sync::atomic::AtomicBool::new(false),

@@ -2,7 +2,7 @@
 
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
-use openmls_rust_crypto::OpenMlsRustCrypto;
+use openmls_traits::OpenMlsProvider;
 use rand::RngCore;
 
 use crate::error::{Fcep2Error, Result};
@@ -73,7 +73,7 @@ pub fn generate_network_id() -> [u8; 32] {
 /// - `credential_with_key` can be used to create MLS groups and key packages
 /// - `signature_keys` is the Ed25519 signing key pair
 pub fn generate_identity(
-    _provider: &OpenMlsRustCrypto,
+    _provider: &impl OpenMlsProvider,
     label: &str,
 ) -> Result<(CredentialWithKey, SignatureKeyPair)> {
     let signature_keys =

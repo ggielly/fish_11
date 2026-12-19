@@ -1,6 +1,4 @@
 // FCEP-1 channel encryption removed : replaced by FCEP-2 (MLS over IRC)
-// pub use crate::channel_encryption::init_key::FiSH11_InitChannelKey;
-// pub use crate::channel_encryption::process_key::FiSH11_ProcessChannelKey;
 pub use crate::crypto::dh1080::{
     FiSH10_DH1080_ComputeSecret, FiSH10_DH1080_GenerateKeyPair, FiSH10_DH1080_SetKey,
 };
@@ -17,12 +15,9 @@ mod fish11_genkey;
 mod fish11_getconfigpath;
 mod fish11_getencryptionstats;
 mod fish11_getkeyttl;
-mod fish11_getratchetstate;
 mod fish11_hasmanualchannelkey;
-mod fish11_hasratchetchannelkey;
 mod fish11_help;
 mod fish11_removemanualchannelkey;
-mod fish11_removeratchetchannelkey;
 mod fish11_setencryptionprefix;
 mod fish11_setfishprefix;
 mod fish11_setmanualchannelkey;
@@ -43,15 +38,12 @@ pub use fish_10::fish10_setkey::FiSH10_SetKey;
 pub use fish_10::fish10_settopic::{FiSH10_GetTopic, FiSH10_RemoveTopic, FiSH10_SetTopic};
 pub use fish11_getencryptionstats::FiSH11_GetEncryptionStats;
 pub use fish11_getkeyttl::FiSH11_GetKeyTTL;
-pub use fish11_getratchetstate::FiSH11_GetRatchetState;
 pub use fish11_hasmanualchannelkey::FiSH11_HasManualChannelKey;
-pub use fish11_hasratchetchannelkey::FiSH11_HasRatchetChannelKey;
 pub use fish11_masterkey::{
     FiSH11_MasterKeyChangePassword, FiSH11_MasterKeyInit, FiSH11_MasterKeyIsUnlocked,
     FiSH11_MasterKeyLock, FiSH11_MasterKeyStatus, FiSH11_MasterKeyUnlock,
 };
 pub use fish11_removemanualchannelkey::FiSH11_RemoveManualChannelKey;
-pub use fish11_removeratchetchannelkey::FiSH11_RemoveRatchetChannelKey;
 pub use fish11_setencryptionprefix::FiSH11_SetEncryptionPrefix;
 pub use fish11_setfishprefix::FiSH11_SetFishPrefix;
 pub use fish11_setmanualchannelkey::FiSH11_SetManualChannelKey;

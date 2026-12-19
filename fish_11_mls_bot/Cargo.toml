@@ -80,3 +80,6 @@ windows = { version = "0.62.2", features = [
 default = []
 # Link directly against fish_11_dll without external DLL loading
 integrated = ["fish_11"]
+
+[dev-dependencies]
+tempfile = "3"
