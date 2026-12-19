@@ -41,6 +41,9 @@ unsafe fn unwrap_farproc(ptr: FARPROC) -> *const () {
 
 /// Initialize the logger
 pub fn init_logger() {
+    if std::env::var_os("FISH11_LOG_SENSITIVE").is_some() {
+        crate::LOG_SENSITIVE_CONTENT.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     match logging::init_inject_logging() {
         Ok(()) => {
             if logging::is_initialized() {
@@ -245,23 +248,47 @@ unsafe fn install_socket_hook<T: Copy + retour::Function>(
 
     match GenericDetour::<T>::new(original_fn, hook_fn) {
         Ok(hook) => {
-            #[cfg(debug_assertions)]
-            info!("install_socket_hook: {} GenericDetour created, enabling...", hook_name);
+            // Store the detour *before* enabling it: once enabled, a hook call
+            // can fire on another thread and must find it in the mutex.
+            {
+                let mut slot = hook_storage.lock().unwrap_or_else(handle_poison);
+                if slot.is_some() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        format!("{}() hook is already installed", hook_name),
+                    ));
+                }
+                *slot = Some(hook);
+            }
 
-            hook.enable().map_err(|e| {
+            #[cfg(debug_assertions)]
+            info!("install_socket_hook: {} GenericDetour stored, enabling...", hook_name);
+
+            let mut slot = hook_storage.lock().unwrap_or_else(handle_poison);
+            let enable_result = match slot.as_mut() {
+                Some(hook) => hook.enable(),
+                None => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::Other,
+                        format!("{}() hook disappeared before it could be enabled", hook_name),
+                    ));
+                }
+            };
+
+            if let Err(e) = enable_result {
+                let _ = slot.take();
+                drop(slot);
+
                 #[cfg(debug_assertions)]
                 error!("install_socket_hook: failed to enable {} hook: {:?}", hook_name, e);
 
-                io::Error::new(
+                return Err(io::Error::new(
                     io::ErrorKind::Other,
                     format!("  - failed to enable {}() hook: {:?}", hook_name, e),
-                )
-            })?;
+                ));
+            }
+            drop(slot);
 
-            #[cfg(debug_assertions)]
-            info!("install_socket_hook: {} hook enabled, storing in mutex...", hook_name);
-
-            *hook_storage.lock().unwrap() = Some(hook);
             info!("  - {}() hook installed", hook_name);
 
             #[cfg(debug_assertions)]

@@ -16,11 +16,20 @@ const MAX_POOL_BUFFER_SIZE: usize = 16 * 1024; // 16KB
 /// Maximum number of buffers to keep in the pool
 const MAX_POOLED_BUFFERS: usize = 64;
 
-/// BufferPool provides efficient buffer management for socket operations
+/// BufferPool provides efficient buffer management for socket operations.
+///
+/// Both the pool and its statistics live behind **one** mutex: separate
+/// mutexes used in different orders (pool -> stats vs stats -> pool) could
+/// deadlock, and `parking_lot::Mutex` is not reentrant.
 #[derive(Debug)]
 pub struct BufferPool {
-    pool: Mutex<VecDeque<BytesMut>>,
-    stats: Mutex<BufferPoolStats>,
+    inner: Mutex<BufferPoolInner>,
+}
+
+#[derive(Debug)]
+struct BufferPoolInner {
+    pool: VecDeque<BytesMut>,
+    stats: BufferPoolStats,
 }
 
 /// Statistics about buffer pool usage
@@ -36,8 +45,10 @@ impl BufferPool {
     /// Create a new BufferPool
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
-            pool: Mutex::new(VecDeque::with_capacity(MAX_POOLED_BUFFERS)),
-            stats: Mutex::new(BufferPoolStats::default()),
+            inner: Mutex::new(BufferPoolInner {
+                pool: VecDeque::with_capacity(MAX_POOLED_BUFFERS),
+                stats: BufferPoolStats::default(),
+            }),
         })
     }
 
@@ -51,12 +62,18 @@ impl BufferPool {
     /// # Returns
     /// A BytesMut buffer with at least the requested capacity
     pub fn acquire(&self, min_capacity: usize) -> BytesMut {
-        let mut stats = self.stats.lock();
-        stats.allocations += 1;
+        let mut inner = self.inner.lock();
+        inner.stats.allocations += 1;
 
-        // Try to find a suitable buffer in the pool
-        if let Some(mut buffer) = self.try_acquire_from_pool(min_capacity) {
-            stats.reuses += 1;
+        // Find the first pooled buffer that meets our capacity requirements.
+        if let Some(index) = inner.pool.iter().position(|buf| buf.capacity() >= min_capacity) {
+            let buffer = inner
+                .pool
+                .remove(index)
+                .expect("index comes from a successful position() search");
+            inner.stats.current_pool_size = inner.stats.current_pool_size.saturating_sub(1);
+            inner.stats.reuses += 1;
+
             debug!(
                 "BufferPool: reused buffer (capacity: {}, requested: {})",
                 buffer.capacity(),
@@ -67,7 +84,7 @@ impl BufferPool {
 
         // No suitable buffer found, allocate a new one
         let capacity = std::cmp::max(min_capacity, 1024); // Minimum 1KB
-        let mut buffer = BytesMut::with_capacity(capacity);
+        let buffer = BytesMut::with_capacity(capacity);
 
         trace!(
             "BufferPool: allocated new buffer (capacity: {}, requested: {})",
@@ -76,20 +93,6 @@ impl BufferPool {
         );
 
         buffer
-    }
-
-    /// Try to acquire a buffer from the pool
-    fn try_acquire_from_pool(&self, min_capacity: usize) -> Option<BytesMut> {
-        let mut pool = self.pool.lock();
-
-        // Find the first buffer that meets our capacity requirements
-        if let Some(index) = pool.iter().position(|buf| buf.capacity() >= min_capacity) {
-            let mut stats = self.stats.lock();
-            stats.current_pool_size -= 1;
-            Some(pool.remove(index).unwrap())
-        } else {
-            None
-        }
     }
 
     /// Release a buffer back to the pool
@@ -108,42 +111,39 @@ impl BufferPool {
         // Clear the buffer before pooling
         buffer.clear();
 
-        let mut pool = self.pool.lock();
-        let mut stats = self.stats.lock();
+        let mut inner = self.inner.lock();
 
         // If pool is full, don't add more buffers
-        if pool.len() >= MAX_POOLED_BUFFERS {
+        if inner.pool.len() >= MAX_POOLED_BUFFERS {
             trace!(
                 "BufferPool: pool full ({}/{}), dropping buffer",
-                pool.len(),
+                inner.pool.len(),
                 MAX_POOLED_BUFFERS
             );
             return;
         }
 
-        pool.push_back(buffer);
-        stats.current_pool_size += 1;
-        stats.max_pool_size = stats.max_pool_size.max(pool.len());
+        inner.pool.push_back(buffer);
+        inner.stats.current_pool_size = inner.pool.len();
+        inner.stats.max_pool_size = inner.stats.max_pool_size.max(inner.pool.len());
 
         trace!(
             "BufferPool: returned buffer to pool (pool size: {}/{})",
-            pool.len(),
+            inner.pool.len(),
             MAX_POOLED_BUFFERS
         );
     }
 
     /// Get statistics about the buffer pool
     pub fn get_stats(&self) -> BufferPoolStats {
-        self.stats.lock().clone()
+        self.inner.lock().stats.clone()
     }
 
     /// Clear the buffer pool (useful for testing or cleanup)
     pub fn clear(&self) {
-        let mut pool = self.pool.lock();
-        pool.clear();
-
-        let mut stats = self.stats.lock();
-        stats.current_pool_size = 0;
+        let mut inner = self.inner.lock();
+        inner.pool.clear();
+        inner.stats.current_pool_size = 0;
 
         debug!("BufferPool: cleared all pooled buffers");
     }

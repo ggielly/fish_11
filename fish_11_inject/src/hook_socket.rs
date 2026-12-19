@@ -2,6 +2,7 @@
 //! It includes the hooks for recv, send, connect, and closesocket
 
 use std::ffi::c_int;
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex as StdMutex};
 
 use fish_11_core::globals::{
@@ -14,10 +15,18 @@ use windows::Win32::Networking::WinSock::{
     SOCKADDR, SOCKET, SOCKET_ERROR, WSAEINTR, WSAEINVAL, WSAGetLastError, WSASetLastError,
 };
 
-use crate::socket::handlers::protocol_detection;
+use crate::lock_utils::{InFlightGuard, wait_for_in_flight};
 use crate::socket::info::SocketInfo;
 use crate::socket::state::SocketState;
+use crate::ssl_mapping::SslSocketMapping;
+use crate::zeroize_utils::zeroize_vec;
 use crate::{ACTIVE_SOCKETS, DISCARDED_SOCKETS, ENGINES, InjectEngines};
+
+/// Number of threads currently executing inside a Winsock detour.
+///
+/// Unload waits (bounded) for this to drain before dropping a detour: dropping
+/// one while another thread is still inside it is a use-after-free.
+static SOCKET_HOOKS_IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
 
 /// Return [`SOCKET_ERROR`] and set a Winsock error for callers (`WSAGetLastError`).
 #[inline]
@@ -37,10 +46,6 @@ pub static RECV_HOOK: StdMutex<Option<GenericDetour<RecvFn>>> = StdMutex::new(No
 pub static SEND_HOOK: StdMutex<Option<GenericDetour<SendFn>>> = StdMutex::new(None);
 pub static CONNECT_HOOK: StdMutex<Option<GenericDetour<ConnectFn>>> = StdMutex::new(None);
 pub static CLOSESOCKET_HOOK: StdMutex<Option<GenericDetour<ClosesocketFn>>> = StdMutex::new(None);
-
-// Maximum number of bytes to preview in debug logs
-const MAXIMUM_PREVIEW_SIZE: usize = 64;
-//const TRACE_PREVIEW_SIZE: usize = 16;
 
 /// Copy the trampoline (original API) out of a detour. Callers must **drop the hook mutex**
 /// before invoking the returned pointer, or same-thread re-entry into the hook deadlocks on a
@@ -78,6 +83,10 @@ pub unsafe extern "system" fn hooked_recv(
     len: c_int,
     flags: c_int,
 ) -> c_int {
+    // Must be the first thing in the hook: unload waits on this counter
+    // before dropping the detour.
+    let _in_flight = InFlightGuard::enter(&SOCKET_HOOKS_IN_FLIGHT);
+
     #[cfg(debug_assertions)]
     info!("* hooked_recv() called for socket {}", s.0);
 
@@ -110,216 +119,128 @@ pub unsafe extern "system" fn hooked_recv(
 
     let bytes_received = original_fn(s, buf, len, flags);
 
-    if bytes_received > 0 {
-        let data_slice = std::slice::from_raw_parts(buf, bytes_received as usize); // Write raw data to buffer and process through engines
-
-        #[cfg(debug_assertions)]
-        {
-            // Detailed debug logging for received socket data
-            #[cfg(debug_assertions)]
-            debug!("[RECV DEBUG] socket {}: received {} bytes from recv()", s.0, bytes_received);
-
-            // Log hex preview of first 64 bytes
-            let preview_len = std::cmp::min(MAXIMUM_PREVIEW_SIZE, data_slice.len());
-
-            debug!(
-                "[RECV DEBUG] socket {}: hex preview (first {} bytes): {:02X?}",
-                s.0,
-                preview_len,
-                &data_slice[..preview_len]
-            );
-
-            // Try to parse as UTF-8 and log sanitized version
-            if let Ok(text) = std::str::from_utf8(data_slice) {
-                // Check for network name in server greeting
-                if text.contains(" 005 ") {
-                    if let Some(network_part) =
-                        text.split_whitespace().find(|s| s.starts_with("NETWORK="))
-                    {
-                        let network_name = network_part.trim_start_matches("NETWORK=");
-                        let mut network_name_guard = socket_info.network_name.write();
-                        *network_name_guard = Some(network_name.to_string());
-                        info!("Socket {}: detected network name: {}", s.0, network_name);
-                    }
-                }
-
-                let sanitized: String = text
-                    .chars()
-                    .map(|c| {
-                        if c.is_control() && c != '\r' && c != '\n' && c != '\t' { '.' } else { c }
-                    })
-                    .collect();
-
-                #[cfg(debug_assertions)]
-                debug!("[RECV DEBUG] socket {}: UTF-8 content (sanitized): {:?}", s.0, sanitized);
-
-                // Check for IRC protocol markers
-                if text.contains(CMD_PRIVMSG)
-                    || text.contains(CMD_NOTICE)
-                    || text.contains(CMD_JOIN)
-                {
-                    #[cfg(debug_assertions)]
-                    debug!("[RECV DEBUG] socket {}: detected IRC protocol command", s.0);
-                }
-
-                // Check for FiSH key exchange markers
-                if text.contains(KEY_EXCHANGE_INIT) || text.contains(KEY_EXCHANGE_PUBKEY) {
-                    #[cfg(debug_assertions)]
-                    debug!("[RECV DEBUG] socket {}: detected FiSH key exchange data", s.0);
-                }
-            } else {
-                #[cfg(debug_assertions)]
-                debug!("[RECV DEBUG] socket {}: non-UTF8 binary data", s.0);
-            }
-        }
-
-        socket_info.write_received_data(data_slice);
-        if let Err(e) = socket_info.process_received_lines() {
-            error!("Error processing received lines: {:?}", e);
-        }
-
-        // Read processed data back into mIRC's buffer.
-        // This is the critical step where decrypted data replaces the original encrypted data.
-        let processed_buffer = socket_info.get_processed_buffer();
-
-        // Safety: ensure len is non-negative before casting
-        let safe_len = if len > 0 { len as usize } else { 0 };
-
-        // Only copy complete lines (ending with \r\n) to avoid returning truncated
-        // IRC messages to mIRC, which would corrupt the protocol display.
-        // Find the last \r\n boundary within the mIRC buffer size limit.
-        let boundary = processed_buffer[..std::cmp::min(safe_len, processed_buffer.len())]
-            .windows(2)
-            .rposition(|w| w == b"\r\n")
-            .map(|pos| pos + 2)
-            .unwrap_or(0);
-
-        let bytes_to_copy = boundary;
-
-        if bytes_to_copy > 0 {
-            let target_buf = std::slice::from_raw_parts_mut(buf, bytes_to_copy);
-            target_buf.copy_from_slice(&processed_buffer[..bytes_to_copy]);
-
-            // Return remaining bytes (incomplete trailing data) to the processed buffer
-            // so they survive for the next recv() call.
-            if bytes_to_copy < processed_buffer.len() {
-                let mut remaining = socket_info.processed_incoming_buffer.lock();
-                let leftover = &processed_buffer[bytes_to_copy..];
-                remaining.clear();
-                remaining.extend(leftover);
-
-                #[cfg(debug_assertions)]
-                debug!(
-                    "[RECV DEBUG] socket {}: preserved {} bytes of incomplete trailing data",
-                    s.0,
-                    leftover.len()
-                );
-            }
-
-            #[cfg(debug_assertions)]
-            {
-                debug!(
-                    "[RECV DEBUG] socket {}: returning {} bytes to mIRC (processed buffer had {} bytes)",
-                    s.0,
-                    bytes_to_copy,
-                    processed_buffer.len()
-                );
-
-                if let Ok(text) = std::str::from_utf8(&processed_buffer[..bytes_to_copy]) {
-                    info!("[RECV] {}: returning to mIRC: {}", s.0, text.trim_end());
-                } else {
-                    debug!(
-                        "[RECV DEBUG] socket {}: returning binary data (first 64 bytes): {:02X?}",
-                        s.0,
-                        &processed_buffer[..std::cmp::min(MAXIMUM_PREVIEW_SIZE, bytes_to_copy)]
-                    );
-                }
-            }
-        }
-
-        // Clear processed buffer — any incomplete trailing data was already preserved above.
-        socket_info.clear_processed_buffer();
-
-        return bytes_to_copy as c_int;
+    if bytes_received <= 0 || buf.is_null() {
+        return bytes_received;
     }
 
-    bytes_received
+    let data_slice = std::slice::from_raw_parts(buf, bytes_received as usize);
+
+    // Only IRC-classified sockets are processed. DCC transfers, HTTP and
+    // other protocols are returned to the caller untouched.
+    if !socket_info.classify_irc_traffic(data_slice) {
+        return bytes_received;
+    }
+
+    #[cfg(debug_assertions)]
+    {
+        debug!("[RECV DEBUG] socket {}: received {} bytes from recv()", s.0, bytes_received);
+
+        // Metadata only: message contents are sensitive. Set
+        // FISH11_LOG_SENSITIVE to log content while debugging.
+        if let Ok(text) = std::str::from_utf8(data_slice) {
+            // Check for network name in server greeting
+            if text.contains(" 005 ") {
+                if let Some(network_part) =
+                    text.split_whitespace().find(|s| s.starts_with("NETWORK="))
+                {
+                    let network_name = network_part.trim_start_matches("NETWORK=");
+                    let mut network_name_guard = socket_info.network_name.write();
+                    *network_name_guard = Some(network_name.to_string());
+                    info!("Socket {}: detected network name: {}", s.0, network_name);
+                }
+            }
+
+            // Check for IRC protocol markers
+            if text.contains(CMD_PRIVMSG) || text.contains(CMD_NOTICE) || text.contains(CMD_JOIN)
+            {
+                debug!("[RECV DEBUG] socket {}: detected IRC protocol command", s.0);
+            }
+
+            // Check for FiSH key exchange markers
+            if text.contains(KEY_EXCHANGE_INIT) || text.contains(KEY_EXCHANGE_PUBKEY) {
+                debug!("[RECV DEBUG] socket {}: detected FiSH key exchange data", s.0);
+            }
+        }
+    }
+
+    socket_info.write_received_data(data_slice);
+    if let Err(e) = socket_info.process_received_lines() {
+        error!("Error processing received lines: {:?}", e);
+    }
+
+    // Drain only complete lines; incomplete data stays in the processed
+    // buffer for the next call (it is never cleared wholesale, so data
+    // appended by another thread cannot be lost).
+    let safe_len = if len > 0 { len as usize } else { 0 };
+    let processed = socket_info.take_complete_processed_lines(safe_len);
+
+    if processed.is_empty() {
+        // No complete line yet. The raw bytes are still in the caller's
+        // buffer, so report them as delivered instead of returning 0, which
+        // would look like an orderly shutdown. The partial line stays
+        // buffered internally and is decrypted once complete.
+        return bytes_received;
+    }
+
+    let bytes_to_copy = std::cmp::min(processed.len(), safe_len);
+    std::ptr::copy_nonoverlapping(processed.as_ptr(), buf, bytes_to_copy);
+
+    #[cfg(debug_assertions)]
+    debug!(
+        "[RECV DEBUG] socket {}: returning {} processed bytes to mIRC (raw had {} bytes)",
+        s.0, bytes_to_copy, bytes_received
+    );
+
+    bytes_to_copy as c_int
 }
 
 /// Hook implementation for send
 pub unsafe extern "system" fn hooked_send(
     s: SOCKET,
-    buf: *const u8, // Changed to u8
+    buf: *const u8,
     len: c_int,
     flags: c_int,
 ) -> c_int {
+    let _in_flight = InFlightGuard::enter(&SOCKET_HOOKS_IN_FLIGHT);
+
     #[cfg(debug_assertions)]
     info!("* hooked_send() called for socket {}", s.0);
 
     let socket_info = get_or_create_socket(s.0 as u32, false);
+
+    let hook_guard = match crate::lock_utils::try_lock_timeout(
+        &SEND_HOOK,
+        crate::lock_utils::DEFAULT_LOCK_TIMEOUT,
+    ) {
+        Ok(guard) => guard,
+        Err(e) => {
+            error!("Failed to acquire SEND_HOOK lock: {}", e);
+            return wsa_fail(WSAEINTR.0);
+        }
+    };
+    let original_fn: SendFn = match hook_guard.as_ref() {
+        Some(hook) => unsafe { send_detour_original(hook) },
+        None => {
+            error!("Original send function not available!");
+            return wsa_fail(WSAEINVAL.0);
+        }
+    };
+    drop(hook_guard);
+
     if socket_info.is_ssl() {
         // For SSL sockets, skip processing here; SSL_write will handle it.
-        let hook_guard = match crate::lock_utils::try_lock_timeout(
-            &SEND_HOOK,
-            crate::lock_utils::DEFAULT_LOCK_TIMEOUT,
-        ) {
-            Ok(guard) => guard,
-            Err(e) => {
-                error!("Failed to acquire SEND_HOOK lock: {}", e);
-                return wsa_fail(WSAEINTR.0);
-            }
-        };
-        let original_fn: SendFn = match hook_guard.as_ref() {
-            Some(hook) => unsafe { send_detour_original(hook) },
-            None => {
-                error!("Original send function not available!");
-                return wsa_fail(WSAEINVAL.0);
-            }
-        };
-        drop(hook_guard);
         return original_fn(s, buf, len, flags);
     }
 
     if len < 0 || buf.is_null() {
-        let hook_guard = match crate::lock_utils::try_lock_timeout(
-            &SEND_HOOK,
-            crate::lock_utils::DEFAULT_LOCK_TIMEOUT,
-        ) {
-            Ok(guard) => guard,
-            Err(e) => {
-                error!("Failed to acquire SEND_HOOK lock: {}", e);
-                return wsa_fail(WSAEINTR.0);
-            }
-        };
-        let original_fn: SendFn = match hook_guard.as_ref() {
-            Some(hook) => unsafe { send_detour_original(hook) },
-            None => {
-                error!("Original send function not available!");
-                return wsa_fail(WSAEINVAL.0);
-            }
-        };
-        drop(hook_guard);
         return original_fn(s, buf, len, flags);
     }
 
-    // Safety: checked len > 0 above
+    // Safety: checked len >= 0 and non-null buf above.
     let data_slice = std::slice::from_raw_parts(buf, len as usize);
 
     #[cfg(debug_assertions)]
-    {
-        debug!("[SEND DEBUG] socket {}: sending {} bytes via send()", s.0, len);
-
-        let preview_len = std::cmp::min(MAXIMUM_PREVIEW_SIZE, data_slice.len());
-
-        debug!(
-            "[SEND DEBUG] socket {}: hex preview (first {} bytes): {:02X?}",
-            s.0,
-            preview_len,
-            &data_slice[..preview_len]
-        );
-
-        if let Ok(text) = std::str::from_utf8(data_slice) {}
-    }
+    debug!("[SEND DEBUG] socket {}: sending {} bytes via send()", s.0, len);
 
     if data_slice.len() > 128 {
         let mut hasher = Sha256::new();
@@ -335,56 +256,52 @@ pub unsafe extern "system" fn hooked_send(
         );
     }
 
-    // Check first packet for protocol detection
-    let stats = socket_info.stats.lock();
+    // Run the IRC engines. The returned buffer is what must actually be
+    // transmitted: never send the original plaintext when an engine rewrote
+    // the line.
+    let mut outgoing = socket_info.on_sending(data_slice);
 
-    if stats.bytes_sent == 0 && socket_info.get_state() == SocketState::Initializing {
-        drop(stats);
+    if outgoing.is_empty() {
+        // Everything was an incomplete line and is buffered internally.
+        // Report the caller's bytes as consumed.
+        return len;
+    }
 
-        if protocol_detection::is_initial_irc_command(data_slice) {
-            let current_state = socket_info.get_state();
-            if current_state == SocketState::Initializing || current_state == SocketState::Connected
-            {
-                socket_info.set_state(SocketState::IrcIdentified);
-
-                #[cfg(debug_assertions)]
-                debug!("Socket {}: identified as IRC connection", s.0);
-            }
-        } else if protocol_detection::is_tls_handshake_packet(data_slice) {
-            socket_info.set_ssl(true);
-            socket_info.set_state(SocketState::TlsHandshake);
-
-            #[cfg(debug_assertions)]
-            debug!("Socket {}: identified as TLS handshake", s.0);
-        }
+    let source: *const u8 = if outgoing.len() <= len as usize {
+        // Fits in the caller's buffer: write the transformed bytes back.
+        std::ptr::copy_nonoverlapping(outgoing.as_ptr(), buf as *mut u8, outgoing.len());
+        buf
     } else {
-        drop(stats);
+        // Too large for the caller's buffer: send from our own allocation.
+        outgoing.as_ptr()
+    };
+
+    // Send the whole transformed buffer. A partial send cannot be mapped
+    // back to the caller's plaintext offsets (the engine may have changed
+    // lengths), so retry the remainder instead of letting the caller resend
+    // plaintext that would be encrypted twice.
+    let total = outgoing.len();
+    let mut sent = 0usize;
+    while sent < total {
+        let result = original_fn(s, source.add(sent), (total - sent) as c_int, flags);
+        if result <= 0 {
+            zeroize_vec(&mut outgoing);
+            if sent == 0 {
+                return result;
+            }
+            warn!(
+                "Socket {}: partial send ({} of {} transformed bytes); reporting all plaintext as consumed to avoid resending it",
+                s.0, sent, total
+            );
+            return len;
+        }
+        sent += result as usize;
     }
 
-    if let Err(e) = socket_info.on_sending(data_slice) {
-        error!("Error processing outgoing data: {:?}", e);
-    }
+    zeroize_vec(&mut outgoing);
 
-    let hook_guard = match crate::lock_utils::try_lock_timeout(
-        &SEND_HOOK,
-        crate::lock_utils::DEFAULT_LOCK_TIMEOUT,
-    ) {
-        Ok(guard) => guard,
-        Err(e) => {
-            error!("Failed to acquire SEND_HOOK lock: {}", e);
-            return wsa_fail(WSAEINTR.0);
-        }
-    };
-    let original_fn: SendFn = match hook_guard.as_ref() {
-        Some(hook) => unsafe { send_detour_original(hook) },
-        None => {
-            error!("Original send function not available !");
-            return wsa_fail(WSAEINVAL.0);
-        }
-    };
-    drop(hook_guard);
-
-    original_fn(s, buf, len, flags)
+    // All of the caller's plaintext was consumed and transformed.
+    len
 }
 
 /// Hook implementation for connect
@@ -393,6 +310,8 @@ pub unsafe extern "system" fn hooked_connect(
     name: *const SOCKADDR,
     namelen: c_int,
 ) -> c_int {
+    let _in_flight = InFlightGuard::enter(&SOCKET_HOOKS_IN_FLIGHT);
+
     #[cfg(debug_assertions)]
     info!("* hooked_connect() called for socket {}", s.0);
 
@@ -446,14 +365,22 @@ pub unsafe extern "system" fn hooked_connect(
 
 /// Hook implementation for closesocket
 pub unsafe extern "system" fn hooked_closesocket(s: SOCKET) -> c_int {
+    let _in_flight = InFlightGuard::enter(&SOCKET_HOOKS_IN_FLIGHT);
+
     #[cfg(debug_assertions)]
     info!("* hooked_closesocket() called for socket {}", s.0);
     let socket_id = s.0 as u32;
 
-    if let Some(socket_info) = ACTIVE_SOCKETS.get(&socket_id) {
-        let engines = Arc::clone(&socket_info.engines);
+    // Copy the engine list out and drop the DashMap shard guard before
+    // calling into engine code: a callback must never run under a shard lock.
+    let engines = ACTIVE_SOCKETS.get(&socket_id).map(|entry| Arc::clone(&entry.engines));
+    if let Some(engines) = engines {
         engines.on_socket_closed(socket_id);
     }
+
+    // Drop the SSL mapping too, otherwise a reused SSL* could be matched to
+    // this dead socket.
+    SslSocketMapping::remove_socket(socket_id);
 
     if ACTIVE_SOCKETS.remove(&socket_id).is_some() {
         #[cfg(debug_assertions)]
@@ -527,14 +454,18 @@ pub fn get_or_create_socket(socket_id: u32, _is_ssl: bool) -> Arc<SocketInfo> {
 pub(crate) fn _remove_socket(socket_id: u32) {
     ACTIVE_SOCKETS.remove(&socket_id);
 
-    let mut discarded = DISCARDED_SOCKETS.lock().unwrap();
-
-    discarded.push(socket_id);
+    match DISCARDED_SOCKETS.lock() {
+        Ok(mut discarded) => discarded.push(socket_id),
+        Err(e) => {
+            error!("_remove_socket() : DISCARDED_SOCKETS mutex poisoned: {}", e);
+            e.into_inner().push(socket_id);
+        }
+    }
 }
 
-/// Disable one Winsock detour; uses [`crate::lock_utils::UNINSTALL_HOOK_LOCK_TIMEOUT`] instead of
-/// blocking `Mutex::lock` so unload does not hang indefinitely if a hook mutex is contended.
-unsafe fn uninstall_one_winsock_hook<T: Copy + Function>(
+/// Disable one Winsock detour without blocking indefinitely if the hook
+/// mutex is contended by a thread that is still inside the hook.
+unsafe fn disable_one_winsock_hook<T: Copy + Function>(
     hook_label: &'static str,
     mutex: &StdMutex<Option<GenericDetour<T>>>,
 ) {
@@ -549,7 +480,7 @@ unsafe fn uninstall_one_winsock_hook<T: Copy + Function>(
         }
     };
 
-    if let Some(hook) = guard.take() {
+    if let Some(hook) = guard.as_mut() {
         match hook.disable() {
             Ok(_) => info!("  - {}() hook disabled", hook_label),
             Err(e) => warn!("  - failed to disable {}() hook: {:?}", hook_label, e),
@@ -557,12 +488,70 @@ unsafe fn uninstall_one_winsock_hook<T: Copy + Function>(
     }
 }
 
+/// Retire a disabled detour.
+///
+/// The detour is always leaked intentionally: a thread may have jumped into
+/// the hook but not yet incremented the in-flight counter, so even a drained
+/// counter cannot prove that dropping the detour is safe. Keeping it alive
+/// for the process lifetime removes that use-after-free window; only the
+/// trampoline allocation is retained (the hook itself is disabled).
+unsafe fn drop_one_winsock_hook<T: Copy + Function>(
+    hook_label: &'static str,
+    mutex: &StdMutex<Option<GenericDetour<T>>>,
+    drained: bool,
+) {
+    let mut guard = match crate::lock_utils::try_lock_timeout(
+        mutex,
+        crate::lock_utils::UNINSTALL_HOOK_LOCK_TIMEOUT,
+    ) {
+        Ok(g) => g,
+        Err(e) => {
+            error!("uninstall_socket_hooks: timed out acquiring {} mutex: {}", hook_label, e);
+            return;
+        }
+    };
+
+    if let Some(hook) = guard.take() {
+        std::mem::forget(hook);
+        if drained {
+            info!(
+                "  - {}() hook disabled and retained for the process lifetime",
+                hook_label
+            );
+        } else {
+            warn!(
+                "  - {}() hook retained: in-flight calls did not drain, dropping it would risk use-after-free",
+                hook_label
+            );
+        }
+    }
+}
+
 pub fn uninstall_socket_hooks() {
     unsafe {
-        uninstall_one_winsock_hook("closesocket", &CLOSESOCKET_HOOK);
-        uninstall_one_winsock_hook("connect", &CONNECT_HOOK);
-        uninstall_one_winsock_hook("send", &SEND_HOOK);
-        uninstall_one_winsock_hook("recv", &RECV_HOOK);
+        // Phase 1: disable every detour so no new call can enter.
+        disable_one_winsock_hook("closesocket", &CLOSESOCKET_HOOK);
+        disable_one_winsock_hook("connect", &CONNECT_HOOK);
+        disable_one_winsock_hook("send", &SEND_HOOK);
+        disable_one_winsock_hook("recv", &RECV_HOOK);
+
+        // Phase 2: bounded wait for threads already inside a hook.
+        let drained = wait_for_in_flight(
+            &SOCKET_HOOKS_IN_FLIGHT,
+            crate::lock_utils::IN_FLIGHT_DRAIN_TIMEOUT,
+        );
+        if !drained {
+            warn!(
+                "uninstall_socket_hooks: {} hook call(s) still in flight after timeout",
+                SOCKET_HOOKS_IN_FLIGHT.load(std::sync::atomic::Ordering::Acquire)
+            );
+        }
+
+        // Phase 3: drop only when safe, otherwise leak.
+        drop_one_winsock_hook("closesocket", &CLOSESOCKET_HOOK, drained);
+        drop_one_winsock_hook("connect", &CONNECT_HOOK, drained);
+        drop_one_winsock_hook("send", &SEND_HOOK, drained);
+        drop_one_winsock_hook("recv", &RECV_HOOK, drained);
     }
 }
 

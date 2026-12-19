@@ -19,28 +19,30 @@ impl SocketInfo {
         // For each buffer, we get a lock and clear it directly
         // These operations are unlikely to fail since parking_lot mutexes are robust
 
-        // Clear received buffer
+        use crate::zeroize_utils::{zeroize_string, zeroize_vec, zeroize_vecdeque};
+
+        // Wipe received buffer
         {
             let mut buffer = self.received_buffer.lock();
-            buffer.clear();
+            zeroize_vec(&mut buffer);
         }
 
-        // Clear processed buffer
+        // Wipe processed buffer
         {
             let mut buffer = self.processed_incoming_buffer.lock();
-            buffer.clear();
+            zeroize_vecdeque(&mut buffer);
         }
 
-        // Clear incoming line buffer
+        // Wipe incoming line buffer
         {
             let mut buffer = self.incoming_line_buffer.lock();
-            buffer.clear();
+            zeroize_string(&mut buffer);
         }
 
-        // Clear outgoing line buffer
+        // Wipe outgoing line buffer
         {
             let mut buffer = self.outgoing_line_buffer.lock();
-            buffer.clear();
+            zeroize_string(&mut buffer);
         }
 
         log::info!("Socket {}: notified engines and cleaned up state.", socket_id);
