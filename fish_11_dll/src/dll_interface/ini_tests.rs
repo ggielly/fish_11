@@ -32,12 +32,12 @@ mod tests {
     // Helper to call the DLL functions
     fn call_dll_function(
         func: extern "system" fn(
-            hwnd: *mut HWND,
-            a: *mut HWND,
+            hwnd: HWND,
+            a: HWND,
             data: *mut c_char,
             parms: *mut c_char,
-            result: *mut c_int,
-            show: *mut c_int,
+            result: c_int,
+            show: c_int,
         ) -> c_int,
         input: &str,
     ) -> (c_int, String) {
@@ -58,8 +58,8 @@ mod tests {
             ptr::null_mut(),
             buffer.as_mut_ptr(),
             ptr::null_mut(),
-            ptr::null_mut(),
-            ptr::null_mut(),
+            0,
+            0,
         );
 
         let result_str = if result_code != MIRC_HALT {

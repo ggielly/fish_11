@@ -26,8 +26,8 @@ mod tests {
             ptr::null_mut(),
             buffer.as_mut_ptr(),
             ptr::null_mut(),
-            ptr::null_mut(),
-            ptr::null_mut(),
+            0,
+            0,
         );
 
         assert_eq!(result, crate::dll_interface::MIRC_IDENTIFIER);
