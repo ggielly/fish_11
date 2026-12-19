@@ -84,7 +84,7 @@ pub fn is_nonce_replay(nonce: &[u8]) -> Result<bool> {
     if cache_lock_result.is_err() {
         return Err(FishError::CryptoError("Failed to acquire nonce cache lock".to_string()));
     }
-    let mut cache = cache_lock_result.unwrap();
+    let cache = cache_lock_result.unwrap();
 
     Ok(cache.contains_key(&nonce_array))
 }
@@ -156,7 +156,7 @@ pub fn encrypt_message(
     result.extend_from_slice(&nonce_bytes);
     result.extend_from_slice(&ciphertext);
 
-    // Log encryption (audit trail)
+    // Log encryption (audit trail) - never log the plaintext itself.
     if let Some(rec) = recipient {
         let mut hasher = Sha256::default();
         hasher.update(message.as_bytes());
@@ -164,14 +164,12 @@ pub fn encrypt_message(
         let msg_hash = base64_encode(&hasher.finalize()[0..8]);
 
         #[cfg(debug_assertions)]
-        log_audit(&format!("Encrypt for {} - {}", rec, msg_hash));
-
-        // Log sensitive content if DEBUG flag is enabled for sensitive content
-        #[cfg(debug_assertions)]
-        log::debug!("Crypto: encrypting message for '{}': '{}'", rec, message);
+        log_audit(&format!("Encrypt for {} - {} ({} bytes)", rec, msg_hash, message.len()));
     }
 
-    crate::config::increment_encryption_counter();
+    // NOTE: metrics are intentionally NOT updated here. This function may be
+    // called while the global CONFIG write lock is held (ratchet paths), and
+    // re-entering CONFIG from here would self-deadlock. Callers update metrics.
 
     // Base64 encode the result
     Ok(base64_encode(&result))
@@ -216,21 +214,17 @@ pub fn decrypt_message(
     }
     .map_err(|e| FishError::CryptoError(format!("Decryption failed: {}", e)))?;
 
-    // Log decryption (audit trail)
+    // Log decryption (audit trail) - never log the decrypted content itself.
     let mut hasher = Sha256::default();
 
     hasher.update(&plaintext);
     let msg_hash = base64_encode(&hasher.finalize()[0..8]);
 
-    log_audit(&format!("Decrypt - {}", msg_hash));
+    log_audit(&format!("Decrypt - {} ({} bytes)", msg_hash, plaintext.len()));
 
-    #[cfg(debug_assertions)]
-    if let Ok(plaintext_str) = std::str::from_utf8(&plaintext) {
-        log::debug!("Crypto: decrypted message content: '{}'", plaintext_str);
-    }
-
-    // Increment decryption counter
-    crate::config::increment_decryption_counter();
+    // NOTE: metrics are intentionally NOT updated here. This function may be
+    // called while the global CONFIG write lock is held (ratchet paths), and
+    // re-entering CONFIG from here would self-deadlock. Callers update metrics.
 
     // Convert to string
     String::from_utf8(plaintext)
@@ -263,7 +257,37 @@ pub fn advance_ratchet_key(
     Ok(next_key)
 }
 
+// ===== Channel key wrapping =====
+//
+// v2 (context-bound) format: "v2:" + base64(nonce || XChaCha20-Poly1305 ciphertext)
+// with the channel name and coordinator nickname as Associated Data. This binds a
+// wrapped key to the channel/coordinator it was issued for, so a NOTICE captured
+// from one channel cannot be replayed into another.
+//
+// The legacy (no AAD) format is still accepted on unwrap for compatibility.
+
+/// Prefix identifying a context-bound (v2) wrapped channel key.
+pub const KEY_WRAP_V2_PREFIX: &str = "v2:";
+
+/// Domain separator for the v2 key-wrap Associated Data.
+const KEY_WRAP_V2_AAD_DOMAIN: &[u8] = b"FiSH-CEP-KEY-v2|";
+
+/// Builds the Associated Data binding a wrapped key to its channel and coordinator.
+fn build_key_wrap_aad(channel: &str, coordinator: &str) -> Vec<u8> {
+    let mut aad =
+        Vec::with_capacity(KEY_WRAP_V2_AAD_DOMAIN.len() + channel.len() + 1 + coordinator.len());
+    aad.extend_from_slice(KEY_WRAP_V2_AAD_DOMAIN);
+    aad.extend_from_slice(channel.as_bytes());
+    aad.push(b'|');
+    aad.extend_from_slice(coordinator.as_bytes());
+    aad
+}
+
 /// Wraps a channel key using a pre-shared symmetric key (XChaCha20-Poly1305).
+///
+/// Deprecated: the wrapped key is not bound to a channel or coordinator, so it
+/// can be replayed in another context. Use [`wrap_key_with_context`] instead.
+#[deprecated(note = "use wrap_key_with_context to bind the wrapped key to its channel/coordinator")]
 pub fn wrap_key(channel_key: &[u8; 32], shared_key_with_member: &[u8; 32]) -> Result<String> {
     let nonce_bytes = generate_random_bytes(NONCE_SIZE_BYTES);
     let mut nonce_array = [0u8; NONCE_SIZE_BYTES];
@@ -284,6 +308,10 @@ pub fn wrap_key(channel_key: &[u8; 32], shared_key_with_member: &[u8; 32]) -> Re
 }
 
 /// Unwraps a channel key using a pre-shared symmetric key (XChaCha20-Poly1305).
+///
+/// Deprecated: use [`unwrap_key_with_context`], which also verifies the channel
+/// and coordinator binding for v2 payloads (and falls back to this for legacy ones).
+#[deprecated(note = "use unwrap_key_with_context so v2 channel/coordinator binding is verified")]
 pub fn unwrap_key(
     wrapped_key_b64: &str,
     shared_key_with_coordinator: &[u8; 32],
@@ -325,6 +353,92 @@ pub fn unwrap_key(
     })
 }
 
+/// Wraps a channel key with context binding (v2 format).
+///
+/// The channel name and coordinator nickname are authenticated as Associated
+/// Data, so the wrapped key can only be unwrapped for the same channel and
+/// coordinator. Returns `"v2:" + base64(nonce || ciphertext)`.
+pub fn wrap_key_with_context(
+    channel_key: &[u8; 32],
+    shared_key_with_member: &[u8; 32],
+    channel: &str,
+    coordinator: &str,
+) -> Result<String> {
+    let nonce_bytes = generate_random_bytes(NONCE_SIZE_BYTES);
+    let mut nonce_array = [0u8; NONCE_SIZE_BYTES];
+    nonce_array.copy_from_slice(&nonce_bytes[..NONCE_SIZE_BYTES]);
+
+    let cipher = XChaCha20Poly1305::new(shared_key_with_member.into());
+    let nonce = XNonce::from(nonce_array);
+    let aad = build_key_wrap_aad(channel, coordinator);
+
+    let ciphertext = cipher
+        .encrypt(&nonce, Payload { msg: channel_key.as_ref(), aad: &aad })
+        .map_err(|e| FishError::CryptoError(format!("Key wrapping failed: {}", e)))?;
+
+    let mut result = Vec::with_capacity(NONCE_SIZE_BYTES + ciphertext.len());
+    result.extend_from_slice(&nonce_bytes);
+    result.extend_from_slice(&ciphertext);
+
+    Ok(format!("{}{}", KEY_WRAP_V2_PREFIX, general_purpose::STANDARD.encode(&result)))
+}
+
+/// Unwraps a channel key with context verification.
+///
+/// If the payload carries the `v2:` prefix, the channel/coordinator binding is
+/// verified as Associated Data. Legacy payloads (no prefix) are unwrapped with
+/// no AAD for backward compatibility.
+pub fn unwrap_key_with_context(
+    wrapped_key_b64: &str,
+    shared_key_with_coordinator: &[u8; 32],
+    channel: &str,
+    coordinator: &str,
+) -> Result<[u8; 32]> {
+    let Some(v2_payload) = wrapped_key_b64.strip_prefix(KEY_WRAP_V2_PREFIX) else {
+        // Legacy format: no context binding to verify.
+        #[allow(deprecated)]
+        return unwrap_key(wrapped_key_b64, shared_key_with_coordinator);
+    };
+
+    let wrapped_bytes = general_purpose::STANDARD
+        .decode(v2_payload)
+        .map_err(|e| FishError::CryptoError(format!("Invalid base64 in wrapped key: {}", e)))?;
+
+    // Minimum size: 24 (nonce) + 16 (auth tag) + 32 (key) = 72 bytes
+    if wrapped_bytes.len() < 72 {
+        return Err(FishError::CryptoError(format!(
+            "Wrapped key too short: expected at least 72 bytes, got {}",
+            wrapped_bytes.len()
+        )));
+    }
+
+    let (nonce_bytes, ciphertext) = wrapped_bytes.split_at(NONCE_SIZE_BYTES);
+    let nonce_array: [u8; NONCE_SIZE_BYTES] = nonce_bytes
+        .try_into()
+        .map_err(|_| FishError::CryptoError("Invalid nonce length".to_string()))?;
+    let nonce = XNonce::from(nonce_array);
+
+    let cipher = XChaCha20Poly1305::new(shared_key_with_coordinator.into());
+    let aad = build_key_wrap_aad(channel, coordinator);
+
+    let plaintext =
+        cipher.decrypt(&nonce, Payload { msg: ciphertext, aad: &aad }).map_err(|e| {
+            FishError::CryptoError(format!(
+                "Key unwrapping failed (invalid key, context mismatch or corrupted data): {}",
+                e
+            ))
+        })?;
+
+    let plaintext_len = plaintext.len();
+
+    plaintext.try_into().map_err(|_| {
+        FishError::CryptoError(format!(
+            "Unwrapped key has invalid length: expected 32 bytes, got {}",
+            plaintext_len
+        ))
+    })
+}
+
 /// Log a cryptographic audit event
 fn log_audit(event: &str) {
     // Use the standard debug logging
@@ -344,6 +458,45 @@ mod tests {
         let encrypted = encrypt_message(&key1, message, None, None).unwrap();
         let decrypted = decrypt_message(&key1, &encrypted, None).unwrap();
         assert_eq!(message, decrypted);
+    }
+
+    #[test]
+    fn test_wrap_key_with_context_roundtrip() {
+        let channel_key = [9u8; 32];
+        let shared_key = [3u8; 32];
+
+        let wrapped = wrap_key_with_context(&channel_key, &shared_key, "#chan", "Coord").unwrap();
+        assert!(wrapped.starts_with(KEY_WRAP_V2_PREFIX), "v2 payload must carry the prefix");
+
+        let unwrapped = unwrap_key_with_context(&wrapped, &shared_key, "#chan", "Coord").unwrap();
+        assert_eq!(unwrapped, channel_key);
+    }
+
+    #[test]
+    fn test_wrap_key_with_context_rejects_wrong_context() {
+        let channel_key = [9u8; 32];
+        let shared_key = [3u8; 32];
+
+        let wrapped = wrap_key_with_context(&channel_key, &shared_key, "#chan", "Coord").unwrap();
+
+        // Same key, different channel: must fail.
+        assert!(unwrap_key_with_context(&wrapped, &shared_key, "#other", "Coord").is_err());
+        // Same key, different coordinator: must fail.
+        assert!(unwrap_key_with_context(&wrapped, &shared_key, "#chan", "Other").is_err());
+        // Wrong shared key: must fail.
+        assert!(unwrap_key_with_context(&wrapped, &[4u8; 32], "#chan", "Coord").is_err());
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn test_unwrap_key_with_context_legacy_fallback() {
+        let channel_key = [7u8; 32];
+        let shared_key = [5u8; 32];
+
+        let legacy_wrapped = wrap_key(&channel_key, &shared_key).unwrap();
+        let unwrapped =
+            unwrap_key_with_context(&legacy_wrapped, &shared_key, "#chan", "Coord").unwrap();
+        assert_eq!(unwrapped, channel_key);
     }
 
     #[test]

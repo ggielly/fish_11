@@ -428,11 +428,17 @@ fn validate_keypair(keypair: &X25519KeyPair) -> DllResult<()> {
         return Err(DllError::KeyInvalid { reason: "Private key is all zeros".to_string() });
     }
 
-    // Check if public key is on the curve (basic validation)
-    // MSB should be 0 for a valid Montgomery curve point
-    if keypair.public_key[31] & 0x80 != 0 {
+    // Verify the stored public key really is the one derived from the private
+    // key. RFC 7748 masks the MSB of the u-coordinate, so the MSB being set is
+    // NOT an invalid point and must not be rejected; the derivation check is
+    // what actually catches corrupted/mismatched key material.
+    let derived_public = x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(
+        *keypair.private_key.expose_secret(),
+    ));
+
+    if !bool::from(derived_public.as_bytes().ct_eq(&keypair.public_key)) {
         return Err(DllError::KeyInvalid {
-            reason: "public key is not a valid curve point".to_string(),
+            reason: "public key does not match the configured private key".to_string(),
         });
     }
 
@@ -675,6 +681,35 @@ mod tests {
         let keypair = crate::crypto::generate_keypair();
         let result = validate_keypair(&keypair);
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_validate_keypair_accepts_public_key_with_msb_set() {
+        // RFC 7748 masks the MSB: a derived public key with bit 255 set is
+        // still valid and must not be rejected.
+        let keypair = (0..64)
+            .map(|_| crate::crypto::generate_keypair())
+            .find(|kp| kp.public_key[31] & 0x80 != 0)
+            .expect("a random public key with the MSB set should appear quickly");
+
+        assert_eq!(keypair.public_key[31] & 0x80, 0x80);
+        assert!(validate_keypair(&keypair).is_ok());
+    }
+
+    #[test]
+    fn test_validate_keypair_rejects_mismatched_public_key() {
+        let mut keypair = crate::crypto::generate_keypair();
+
+        // Flip a bit so the stored public key no longer matches the private key.
+        keypair.public_key[0] ^= 0x01;
+
+        let result = validate_keypair(&keypair);
+        assert!(result.is_err(), "mismatched public key must be rejected");
+        if let Err(DllError::KeyInvalid { reason }) = result {
+            assert!(reason.contains("does not match"));
+        } else {
+            panic!("Expected KeyInvalid error");
+        }
     }
 
     #[test]
