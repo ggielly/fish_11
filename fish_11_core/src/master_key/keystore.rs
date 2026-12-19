@@ -1,18 +1,48 @@
 //! Secure keystore for master key system
 //!
-//! Handles persistent storage of sensitive data like salts, nonce counters, etc.
+//! Handles persistent storage of sensitive data like salts, password verifiers and
+//! key metadata.
+//!
+//! # File format (v2)
+//!
+//! ```text
+//! [magic "FISH11KS2" 9 bytes][salt 16 bytes][nonce 12 bytes][ChaCha20-Poly1305 ciphertext+tag]
+//! ```
+//!
+//! The encryption key is derived from a caller-supplied password with Argon2id
+//! (m = 64 MiB, t = 3, p = 4). Loading fails closed: files without the magic, or
+//! that cannot be decrypted or parsed, are rejected. Plaintext keystores are never
+//! accepted.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use argon2::{Algorithm, Argon2, Params, Version};
 use base64::Engine as _;
 use base64::engine::general_purpose;
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use ini::Ini;
 use rand::RngCore;
+use rand::rngs::OsRng;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use zeroize::Zeroize;
+
+/// Magic bytes identifying a password-encrypted keystore file.
+const KEYSTORE_MAGIC: &[u8] = b"FISH11KS2";
+/// Random Argon2 salt length stored in the file header.
+const KEYSTORE_SALT_LEN: usize = 16;
+/// ChaCha20-Poly1305 nonce length stored in the file header.
+const KEYSTORE_NONCE_LEN: usize = 12;
+/// Poly1305 authentication tag length.
+const KEYSTORE_TAG_LEN: usize = 16;
+
+/// Argon2id memory cost for the keystore key (64 MiB).
+const KEYSTORE_ARGON2_M_COST: u32 = 64 * 1024;
+/// Argon2id time cost for the keystore key.
+const KEYSTORE_ARGON2_T_COST: u32 = 3;
+/// Argon2id parallelism for the keystore key.
+const KEYSTORE_ARGON2_P_COST: u32 = 4;
 
 /// Metadata associated with keys
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -61,7 +91,7 @@ pub struct Keystore {
     /// Password verifier (hash of the derived master key) for password verification
     pub password_verifier: Option<String>,
 
-    /// Nonce counters for different contexts
+    /// Nonce counters for different contexts (legacy compatibility)
     pub nonce_counters: HashMap<String, u64>,
 
     /// Metadata for various keys
@@ -74,9 +104,8 @@ pub struct Keystore {
 impl Keystore {
     /// Create a new keystore with a random salt
     pub fn new() -> Self {
-        use rand::RngCore;
         let mut salt_bytes = [0u8; 32];
-        rand::thread_rng().fill_bytes(&mut salt_bytes);
+        OsRng.fill_bytes(&mut salt_bytes);
         let salt = general_purpose::STANDARD.encode(&salt_bytes);
 
         Self {
@@ -154,130 +183,123 @@ impl Keystore {
         self.password_verifier = None;
     }
 
-    /// Load keystore from default path
-    pub fn load() -> Result<Self, Box<dyn std::error::Error>> {
+    /// Load the keystore from the default path, decrypting it with `password`
+    pub fn load_with_password(password: &str) -> Result<Self, Box<dyn std::error::Error>> {
         let path = Self::default_path()?;
-        Self::load_from_file(&path)
+        Self::load_from_file_with_password(&path, password)
     }
 
-    /// Save keystore to default path
-    pub fn save(&self) -> Result<(), Box<dyn std::error::Error>> {
-        let path = Self::default_path()?;
-        self.save_to_path(&path)
+    /// Save the keystore to its path (or the default path), encrypting it with `password`
+    pub fn save_with_password(&self, password: &str) -> Result<(), Box<dyn std::error::Error>> {
+        match &self.file_path {
+            Some(path) => self.save_to_path_with_password(path, password),
+            None => {
+                let path = Self::default_path()?;
+                self.save_to_path_with_password(&path, password)
+            }
+        }
     }
 
-    /// Load keystore from a file
-    pub fn load_from_file(path: &PathBuf) -> Result<Self, Box<dyn std::error::Error>> {
-        // Read the file content
+    /// Load and decrypt a keystore from a specific file
+    ///
+    /// Fails closed: a file without the v2 magic, or that cannot be decrypted or
+    /// parsed, is rejected. Plaintext content is never accepted as a fallback.
+    pub fn load_from_file_with_password(
+        path: &Path,
+        password: &str,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let file_content = std::fs::read(path)?;
 
-        // Check if the data is encrypted
-        let ini_string = if Self::is_encrypted_data(&file_content) {
-            // Try to decrypt the data
-            match Self::decrypt_keystore_data(&file_content) {
-                Ok(decrypted) => decrypted,
-                Err(e) => {
-                    log::warn!("Failed to decrypt keystore, trying as plaintext: {}", e);
-                    // Fall back to plaintext if decryption fails
-                    String::from_utf8(file_content)
-                        .map_err(|e| format!("Failed to read keystore as plaintext: {}", e))?
-                }
-            }
-        } else {
-            // Try to read as plaintext
-            String::from_utf8(file_content)
-                .map_err(|e| format!("Failed to read keystore as plaintext: {}", e))?
-        };
-
-        // Parse the INI content
-        let ini = Ini::load_from_str(&ini_string)
-            .map_err(|e| format!("Failed to parse keystore INI: {}", e))?;
-
-        let master_key_salt = ini.get_from(Some("MasterKey"), "salt").unwrap_or_default().to_string();
-
-        // Load nonce counters
-        let mut nonce_counters = HashMap::new();
-        if let Some(nonce_section) = ini.section(Some("NonceCounters")) {
-            for (key, value) in nonce_section.iter() {
-                if let Ok(value) = value.parse::<u64>() {
-                    nonce_counters.insert(key.to_string(), value);
-                }
-            }
+        let header_len = KEYSTORE_MAGIC.len() + KEYSTORE_SALT_LEN + KEYSTORE_NONCE_LEN;
+        if file_content.len() < header_len + KEYSTORE_TAG_LEN {
+            return Err("Keystore file is truncated or not a FiSH_11 keystore".into());
         }
 
-        // Load password verifier
-        let password_verifier = ini.get_from(Some("MasterKey"), "verifier").map(|s| s.to_string());
-
-        // Load key metadata
-        let mut key_metadata = HashMap::new();
-        if let Some(metadata_section) = ini.section(Some("KeyMetadata")) {
-            for (key_id, metadata_str) in metadata_section.iter() {
-                if let Ok(metadata) = serde_json::from_str::<KeyMetadata>(metadata_str) {
-                    key_metadata.insert(key_id.to_string(), metadata);
-                } else if let Some(metadata) = Self::parse_legacy_metadata(metadata_str) {
-                    key_metadata.insert(key_id.to_string(), metadata);
-                }
-            }
+        if &file_content[..KEYSTORE_MAGIC.len()] != KEYSTORE_MAGIC {
+            return Err(
+                "Not a FiSH_11 keystore file (missing FISH11KS2 magic); refusing to parse it"
+                    .into(),
+            );
         }
 
-        let keystore = Keystore {
-            master_key_salt,
-            password_verifier,
-            nonce_counters,
-            key_metadata,
-            file_path: Some(path.clone()),
-        };
+        let salt_start = KEYSTORE_MAGIC.len();
+        let nonce_start = salt_start + KEYSTORE_SALT_LEN;
+        let ciphertext_start = nonce_start + KEYSTORE_NONCE_LEN;
 
+        let salt = &file_content[salt_start..nonce_start];
+        let nonce = &file_content[nonce_start..ciphertext_start];
+        let ciphertext = &file_content[ciphertext_start..];
+
+        let mut key = Self::derive_keystore_key(password, salt)?;
+        let cipher = ChaCha20Poly1305::new(Key::from_slice(&key));
+        let decrypted = cipher.decrypt(Nonce::from_slice(nonce), ciphertext);
+        key.zeroize();
+
+        let plaintext = decrypted.map_err(
+            |_| "Keystore decryption failed (wrong password or corrupted keystore file)",
+        )?;
+
+        let ini_string = String::from_utf8(plaintext)
+            .map_err(|e| format!("Invalid UTF-8 in decrypted keystore: {}", e))?;
+
+        let mut keystore = Self::from_ini_string(&ini_string)?;
+        keystore.file_path = Some(path.to_path_buf());
         Ok(keystore)
     }
 
-    /// Save keystore to a file
-    pub fn save_to_file(&self) -> Result<(), Box<dyn std::error::Error>> {
-        if let Some(ref path) = self.file_path {
-            self.save_to_path(path)
-        } else {
-            Err("No file path specified for keystore".into())
-        }
+    /// Encrypt and save the keystore to a specific file
+    pub fn save_to_path_with_password(
+        &self,
+        path: &Path,
+        password: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let ini_string = self.to_ini_string()?;
+
+        let mut salt = [0u8; KEYSTORE_SALT_LEN];
+        OsRng.fill_bytes(&mut salt);
+        let mut nonce_bytes = [0u8; KEYSTORE_NONCE_LEN];
+        OsRng.fill_bytes(&mut nonce_bytes);
+
+        let mut key = Self::derive_keystore_key(password, &salt)?;
+        let cipher = ChaCha20Poly1305::new(Key::from_slice(&key));
+        let encrypted = cipher.encrypt(Nonce::from_slice(&nonce_bytes), ini_string.as_bytes());
+        key.zeroize();
+
+        let ciphertext = encrypted.map_err(|e| format!("Keystore encryption failed: {}", e))?;
+
+        let mut output = Vec::with_capacity(
+            KEYSTORE_MAGIC.len() + KEYSTORE_SALT_LEN + KEYSTORE_NONCE_LEN + ciphertext.len(),
+        );
+        output.extend_from_slice(KEYSTORE_MAGIC);
+        output.extend_from_slice(&salt);
+        output.extend_from_slice(&nonce_bytes);
+        output.extend_from_slice(&ciphertext);
+
+        std::fs::write(path, output)?;
+        Ok(())
     }
 
-    /// Save keystore to a specific file path
-    pub fn save_to_path(&self, path: &PathBuf) -> Result<(), Box<dyn std::error::Error>> {
-        let mut ini = Ini::new();
+    /// Derive the keystore encryption key with Argon2id
+    fn derive_keystore_key(
+        password: &str,
+        salt: &[u8],
+    ) -> Result<[u8; 32], Box<dyn std::error::Error>> {
+        let params = Params::new(
+            KEYSTORE_ARGON2_M_COST,
+            KEYSTORE_ARGON2_T_COST,
+            KEYSTORE_ARGON2_P_COST,
+            Some(32),
+        )
+        .map_err(|e| format!("Invalid Argon2 parameters: {}", e))?;
 
-        // Save master key salt
-        ini.with_section(Some("MasterKey")).set("salt", self.master_key_salt.as_str());
+        let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
 
-        // Save password verifier if present
-        if let Some(verifier) = &self.password_verifier {
-            ini.with_section(Some("MasterKey")).set("verifier", verifier.as_str());
-        }
+        let mut key = [0u8; 32];
+        argon2
+            .hash_password_into(password.as_bytes(), salt, &mut key)
+            .map_err(|e| format!("Argon2 key derivation failed: {}", e))?;
 
-        // Save nonce counters
-        for (context, counter) in &self.nonce_counters {
-            ini.with_section(Some("NonceCounters")).set(context.as_str(), counter.to_string().as_str());
-        }
-
-        // Save key metadata
-        for (key_id, metadata) in &self.key_metadata {
-            let metadata_str = serde_json::to_string(metadata)
-                .map_err(|e| format!("Failed to serialize key metadata: {}", e))?;
-            ini.with_section(Some("KeyMetadata")).set(key_id.as_str(), metadata_str.as_str());
-        }
-
-        // Convert INI to string
-        let mut buffer = std::io::Cursor::new(Vec::new());
-        ini.write_to(&mut buffer)
-            .map_err(|e| format!("Failed to write INI: {}", e))?;
-        let ini_string = String::from_utf8(buffer.into_inner())
-            .map_err(|e| format!("Failed to convert INI to UTF-8: {}", e))?;
-
-        // Encrypt the keystore data
-        let encrypted_data = Self::encrypt_keystore_data(&ini_string)?;
-
-        // Write encrypted data to file
-        std::fs::write(path, encrypted_data)?;
-
-        Ok(())
+        Ok(key)
     }
 
     /// Serialize the keystore to an INI string
@@ -291,7 +313,8 @@ impl Keystore {
         }
 
         for (context, counter) in &self.nonce_counters {
-            ini.with_section(Some("NonceCounters")).set(context.as_str(), counter.to_string().as_str());
+            ini.with_section(Some("NonceCounters"))
+                .set(context.as_str(), counter.to_string().as_str());
         }
 
         for (key_id, metadata) in &self.key_metadata {
@@ -301,8 +324,7 @@ impl Keystore {
         }
 
         let mut buffer = std::io::Cursor::new(Vec::new());
-        ini.write_to(&mut buffer)
-            .map_err(|e| format!("Failed to write INI: {}", e))?;
+        ini.write_to(&mut buffer).map_err(|e| format!("Failed to write INI: {}", e))?;
         let ini_string = String::from_utf8(buffer.into_inner())
             .map_err(|e| format!("Failed to convert INI to UTF-8: {}", e))?;
 
@@ -314,7 +336,8 @@ impl Keystore {
         let ini = Ini::load_from_str(ini_string)
             .map_err(|e| format!("Failed to parse keystore INI: {}", e))?;
 
-        let master_key_salt = ini.get_from(Some("MasterKey"), "salt").unwrap_or_default().to_string();
+        let master_key_salt =
+            ini.get_from(Some("MasterKey"), "salt").unwrap_or_default().to_string();
         let password_verifier = ini.get_from(Some("MasterKey"), "verifier").map(|s| s.to_string());
 
         let mut nonce_counters = HashMap::new();
@@ -388,104 +411,28 @@ impl Keystore {
             }
         }
     }
+}
 
-    /// Derive a system-specific encryption key for keystore protection
-    /// This key is derived from system-specific information and is not stored
-    fn derive_keystore_encryption_key() -> Result<[u8; 32], Box<dyn std::error::Error>> {
-        use std::env;
-
-        // Get system-specific information
-        let hostname = env::var("COMPUTERNAME").or_else(|_| env::var("HOSTNAME"));
-        let username = env::var("USERNAME").or_else(|_| env::var("USER"));
-        let current_dir = env::current_dir()?;
-
-        // Create a seed from system information
-        let mut seed = String::new();
-        if let Ok(h) = hostname {
-            seed.push_str(&h);
-        }
-        if let Ok(u) = username {
-            seed.push_str(&u);
-        }
-        seed.push_str(&current_dir.to_string_lossy());
-
-        // Add some fixed salt for consistency
-        seed.push_str("fish_11_keystore_encryption_salt");
-
-        // Derive a 32-byte key using SHA-256
-        let mut hasher = Sha256::new();
-        hasher.update(seed.as_bytes());
-        let hash = hasher.finalize();
-
-        let mut key = [0u8; 32];
-        key.copy_from_slice(&hash);
-
-        Ok(key)
-    }
-
-    /// Encrypt keystore data
-    fn encrypt_keystore_data(data: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-        let key = Self::derive_keystore_encryption_key()?;
-        let cipher = ChaCha20Poly1305::new(Key::from_slice(&key));
-
-        // Generate a random nonce
-        let mut nonce_bytes = [0u8; 12];
-        rand::thread_rng().fill_bytes(&mut nonce_bytes);
-        let nonce = Nonce::from_slice(&nonce_bytes);
-
-        // Encrypt the data
-        let ciphertext = cipher
-            .encrypt(nonce, data.as_bytes())
-            .map_err(|e| format!("Encryption failed: {}", e))?;
-
-        // Combine nonce and ciphertext for storage
-        let mut result = Vec::with_capacity(12 + ciphertext.len());
-        result.extend_from_slice(nonce.as_slice());
-        result.extend_from_slice(&ciphertext);
-
-        Ok(result)
-    }
-
-    /// Decrypt keystore data
-    fn decrypt_keystore_data(encrypted_data: &[u8]) -> Result<String, Box<dyn std::error::Error>> {
-        if encrypted_data.len() < 12 {
-            return Err("Encrypted data too short".into());
-        }
-
-        let key = Self::derive_keystore_encryption_key()?;
-        let cipher = ChaCha20Poly1305::new(Key::from_slice(&key));
-
-        // Split nonce and ciphertext
-        let (nonce_bytes, ciphertext) = encrypted_data.split_at(12);
-        let nonce = Nonce::from_slice(nonce_bytes);
-
-        // Decrypt the data
-        let plaintext =
-            cipher.decrypt(nonce, ciphertext).map_err(|e| format!("Decryption failed: {}", e))?;
-
-        // Convert to string
-        let result = String::from_utf8(plaintext)
-            .map_err(|e| format!("Invalid UTF-8 in decrypted data: {}", e))?;
-
-        Ok(result)
-    }
-
-    /// Check if keystore data is encrypted
-    fn is_encrypted_data(data: &[u8]) -> bool {
-        // Encrypted data should start with a random nonce (not all zeros)
-        if data.len() < 12 {
-            return false;
-        }
-
-        // Check if the first 12 bytes (nonce) are not all zeros
-        let nonce = &data[0..12];
-        !nonce.iter().all(|&b| b == 0)
+impl Default for Keystore {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use tempfile::tempdir;
+
     use super::*;
+
+    const TEST_PASSWORD: &str = "correct horse battery staple";
+
+    fn sample_keystore() -> Keystore {
+        let mut keystore = Keystore::with_salt("test_salt");
+        keystore.set_password_verifier("test_verifier");
+        keystore.increment_key_usage("test_key");
+        keystore
+    }
 
     #[test]
     fn test_keystore_creation() {
@@ -522,5 +469,60 @@ mod tests {
 
         keystore.revoke_key("test_key");
         assert!(keystore.is_key_revoked("test_key"));
+    }
+
+    #[test]
+    fn test_password_roundtrip() {
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("keystore.bin");
+
+        let keystore = sample_keystore();
+        keystore.save_to_path_with_password(&path, TEST_PASSWORD).expect("save keystore");
+
+        let loaded =
+            Keystore::load_from_file_with_password(&path, TEST_PASSWORD).expect("load keystore");
+
+        assert_eq!(keystore.master_key_salt, loaded.master_key_salt);
+        assert_eq!(keystore.password_verifier, loaded.password_verifier);
+        assert_eq!(keystore.key_metadata.len(), loaded.key_metadata.len());
+        assert_eq!(loaded.file_path.as_deref(), Some(path.as_path()));
+    }
+
+    #[test]
+    fn test_wrong_password_fails() {
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("keystore.bin");
+
+        sample_keystore().save_to_path_with_password(&path, TEST_PASSWORD).expect("save keystore");
+
+        let result = Keystore::load_from_file_with_password(&path, "not the password");
+        assert!(result.is_err(), "wrong password must be rejected");
+    }
+
+    #[test]
+    fn test_plaintext_file_rejected() {
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("keystore.bin");
+
+        std::fs::write(&path, b"[MasterKey]\nsalt=abc\nverifier=def\n").expect("write plaintext");
+
+        let result = Keystore::load_from_file_with_password(&path, TEST_PASSWORD);
+        assert!(result.is_err(), "plaintext keystores must never be accepted");
+    }
+
+    #[test]
+    fn test_tampered_ciphertext_rejected() {
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("keystore.bin");
+
+        sample_keystore().save_to_path_with_password(&path, TEST_PASSWORD).expect("save keystore");
+
+        let mut content = std::fs::read(&path).expect("read keystore");
+        let last = content.len() - 1;
+        content[last] ^= 0x80;
+        std::fs::write(&path, content).expect("write tampered keystore");
+
+        let result = Keystore::load_from_file_with_password(&path, TEST_PASSWORD);
+        assert!(result.is_err(), "tampered ciphertext must be rejected");
     }
 }

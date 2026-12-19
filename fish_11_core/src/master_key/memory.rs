@@ -8,7 +8,6 @@
 //! remaining in memory after use.
 
 use secrecy::{ExposeSecret, Secret};
-use zeroize::Zeroize;
 
 /// Maximum size for secure allocations to prevent memory exhaustion attacks
 const MAX_SECURE_ALLOCATION_SIZE: usize = 1024 * 1024; // 1MB
@@ -55,9 +54,7 @@ impl SecureString {
 
     /// Clear the contents
     pub fn clear(&mut self) {
-        // Zeroize the secret content before clearing
-        let mut secret = self.inner.expose_secret().clone();
-        secret.zeroize();
+        // Replacing the inner Secret drops the old value, which secrecy zeroizes.
         self.inner = Secret::new(String::new());
     }
 }
@@ -104,33 +101,7 @@ impl SecureBytes {
 
     /// Clear the contents
     pub fn clear(&mut self) {
-        // Zeroize the secret content before clearing
-        let mut secret = self.inner.expose_secret().clone();
-
-        secret.zeroize();
-
-        self.inner = Secret::new(Vec::new());
-    }
-}
-
-impl Drop for SecureString {
-    fn drop(&mut self) {
-        // Zeroize the secret content before dropping
-        let mut secret = self.inner.expose_secret().clone();
-
-        secret.zeroize();
-
-        self.inner = Secret::new(String::new());
-    }
-}
-
-impl Drop for SecureBytes {
-    fn drop(&mut self) {
-        // Zeroize the secret content before dropping
-        let mut secret = self.inner.expose_secret().clone();
-
-        secret.zeroize();
-
+        // Replacing the inner Secret drops the old value, which secrecy zeroizes.
         self.inner = Secret::new(Vec::new());
     }
 }
