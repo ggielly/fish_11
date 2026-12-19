@@ -1,18 +1,33 @@
 // Configuration Key - Specialized key for encrypting/decrypting configuration
 
+use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use base64::Engine;
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key};
+use rand::RngCore;
+use rand::rngs::OsRng;
+use zeroize::Zeroize;
 
 use super::master_key::MasterKey;
 
 /// Configuration Key - derived from MasterKey for config encryption
-#[derive(Debug, Clone)]
+///
+/// Key material is zeroized on drop and when [`ConfigKey::lock`] is called.
+#[derive(Clone)]
 pub struct ConfigKey {
     key_material: [u8; 32],
     version: u32,
+}
+
+impl fmt::Debug for ConfigKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ConfigKey")
+            .field("key_material", &"<redacted>")
+            .field("version", &self.version)
+            .finish()
+    }
 }
 
 impl ConfigKey {
@@ -35,7 +50,7 @@ impl ConfigKey {
             .map_err(|e| format!("Config encryption failed: {}", e))
             .map(|ciphertext| {
                 let mut result = Vec::with_capacity(nonce.len() + ciphertext.len());
-                result.extend_from_slice(&nonce);
+                result.extend_from_slice(nonce);
                 result.extend_from_slice(&ciphertext);
                 base64::engine::general_purpose::STANDARD.encode(&result)
             })
@@ -64,11 +79,10 @@ impl ConfigKey {
             .map(|plaintext| String::from_utf8_lossy(&plaintext).into_owned())
     }
 
-    /// Generate a random nonce for encryption
+    /// Generate a random nonce for encryption using the OS CSPRNG
     fn generate_nonce(&self) -> [u8; 12] {
-        use rand::RngCore;
         let mut nonce = [0u8; 12];
-        rand::thread_rng().fill_bytes(&mut nonce);
+        OsRng.fill_bytes(&mut nonce);
         nonce
     }
 
@@ -82,6 +96,17 @@ impl ConfigKey {
         self.key_material =
             master_key.derive_subkey(&format!("config_encryption_v{}", self.version + 1));
         self.version += 1;
+    }
+
+    /// Lock the config key (clear key material from memory)
+    pub fn lock(&mut self) {
+        self.key_material.zeroize();
+    }
+}
+
+impl Drop for ConfigKey {
+    fn drop(&mut self) {
+        self.key_material.zeroize();
     }
 }
 
@@ -116,5 +141,35 @@ impl ConfigKeyGuard {
         if let Ok(mut guard) = self.inner.lock() {
             guard.rotate(master_key);
         }
+    }
+
+    pub fn lock(&self) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.lock();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_debug_redacts_key_material() {
+        let master = MasterKey::from_key_material([0xCD; 32]);
+        let config = ConfigKey::new_from_master(&master);
+        let debug = format!("{:?}", config);
+
+        assert!(debug.contains("<redacted>"));
+        assert!(!debug.contains("205"), "Debug must not print key bytes: {}", debug);
+    }
+
+    #[test]
+    fn test_lock_zeroizes_key_material() {
+        let master = MasterKey::from_key_material([0xCD; 32]);
+        let mut config = ConfigKey::new_from_master(&master);
+        config.lock();
+
+        assert_eq!(config.key_material, [0u8; 32]);
     }
 }
