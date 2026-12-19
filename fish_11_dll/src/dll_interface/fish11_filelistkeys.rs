@@ -66,8 +66,8 @@ mod tests {
             ptr::null_mut(),
             buffer.as_mut_ptr(),
             ptr::null_mut(),
-            ptr::null_mut(),
-            ptr::null_mut(),
+            0,
+            0,
         );
 
         // Restore previous buffer size
@@ -121,8 +121,8 @@ mod tests {
             ptr::null_mut(),
             buffer.as_mut_ptr(),
             bad_input.as_ptr() as *mut c_char,
-            ptr::null_mut(),
-            ptr::null_mut(),
+            0,
+            0,
         );
 
         let c_str = unsafe { CStr::from_ptr(buffer.as_ptr()) };
