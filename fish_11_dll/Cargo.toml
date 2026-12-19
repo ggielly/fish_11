@@ -52,6 +52,7 @@ num-traits = "0.2"
 
 # Shared core library
 fish_11_core = { path = "../fish_11_core" }
+ml-kem = { version = "0.2", features = ["zeroize"] }
 
 # Platform-specific dependencies
 [target.'cfg(windows)'.dependencies]

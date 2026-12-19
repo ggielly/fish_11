@@ -87,3 +87,9 @@ name = "fuzz_mirc_buffer_api"
 path = "fuzz_targets/fuzz_mirc_buffer_api.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "fuzz_hybrid_kex"
+path = "fuzz_targets/fuzz_hybrid_kex.rs"
+test = false
+doc = false

@@ -42,6 +42,17 @@ function Write-Success { Write-Host "[OK] $args" -ForegroundColor Green }
 function Write-Warning { Write-Host "[WARN]  $args" -ForegroundColor Yellow }
 function Write-Error { param($msg) Write-Host "[ERROR] $msg" -ForegroundColor Red }
 
+# Count the FiSH11_* exported names of a DLL.
+# Uses dumpbin when the MSVC tools are in the PATH, otherwise falls back to a
+# unique-name scan of the binary (a sanity check, not a PE parser).
+function Get-FiSHExportCount([string]$Path) {
+    if (Get-Command dumpbin -ErrorAction SilentlyContinue) {
+        return @(dumpbin /EXPORTS $Path 2>&1 | Select-String "FiSH11").Count
+    }
+    $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($Path))
+    return @([regex]::Matches($text, 'FiSH11_[A-Za-z0-9_]+') | ForEach-Object { $_.Value } | Sort-Object -Unique).Count
+}
+
 # Vérifier que la version est au bon format
 if ($Version -notmatch '^\d+\.\d+\.\d+$') {
     Write-Error "Format de version invalide. Utilisez: X.Y.Z (ex: 1.2.3)"
@@ -54,22 +65,22 @@ Write-Info "Création de la release $TagName"
 Write-Info "Message: $Message"
 Write-Host ""
 
-# 1. Vérifier qu'on est sur main et à jour
+# 1. Vérifier qu'on est sur une branche de release et à jour
 Write-Info "Vérification de la branche..."
 $CurrentBranch = git rev-parse --abbrev-ref HEAD
-if ($CurrentBranch -ne "main") {
-    Write-Error "Vous devez être sur la branche 'main' pour créer une release"
+if ($CurrentBranch -notin @("main", "stable")) {
+    Write-Error "Vous devez être sur la branche 'main' ou 'stable' pour créer une release"
     exit 1
 }
 
 git fetch origin
 $LocalCommit = git rev-parse HEAD
-$RemoteCommit = git rev-parse origin/main
+$RemoteCommit = git rev-parse "origin/$CurrentBranch"
 if ($LocalCommit -ne $RemoteCommit) {
-    Write-Error "Votre branche n'est pas à jour avec origin/main. Faites 'git pull' d'abord."
+    Write-Error "Votre branche n'est pas à jour avec origin/$CurrentBranch. Faites 'git pull' d'abord."
     exit 1
 }
-Write-Success "Branche 'main' à jour"
+Write-Success "Branche '$CurrentBranch' à jour"
 
 # 2. Vérifier qu'il n'y a pas de modifications non commitées
 $GitStatus = git status --porcelain
@@ -87,17 +98,31 @@ if ($ExistingTag) {
 }
 Write-Success "Tag $TagName disponible"
 
-# 4. Mise à jour de la version dans globals.rs
-Write-Info "Mise à jour de la version dans fish_11_core/src/globals.rs..."
-$GlobalsFile = "fish_11_core/src/globals.rs"
-$GlobalsContent = Get-Content $GlobalsFile -Raw
-$NewGlobalsContent = $GlobalsContent -replace 'pub const BUILD_VERSION: &str = "[^"]+";', "pub const BUILD_VERSION: &str = `"$Version`";"
+# 4. Mise à jour de la version dans les manifestes Cargo
+# BUILD_VERSION est derive de CARGO_PKG_VERSION (et de vergen), donc la source
+# de verite est la version [package] de chaque crate.
+Write-Info "Mise à jour de la version dans les Cargo.toml..."
+$Manifests = @(
+    "fish_11_core/Cargo.toml",
+    "fish_11_dll/Cargo.toml",
+    "fish_11_cli/Cargo.toml",
+    "fish_11_inject/Cargo.toml"
+)
+$ChangedManifests = 0
+foreach ($Manifest in $Manifests) {
+    $Content = Get-Content $Manifest -Raw
+    # Only the [package] version, never a dependency version.
+    $NewContent = [regex]::Replace($Content, '(?ms)(^\[package\][^\[]*?^version\s*=\s*")[^"]+(")', '${1}' + $Version + '${2}')
+    if ($NewContent -ne $Content) {
+        Set-Content -Path $Manifest -Value $NewContent -NoNewline
+        $ChangedManifests++
+    }
+}
 
-if ($GlobalsContent -eq $NewGlobalsContent) {
-    Write-Warning "La version n'a pas été modifiée dans globals.rs"
+if ($ChangedManifests -eq 0) {
+    Write-Warning "La version n'a été modifiée dans aucun manifeste"
 } else {
-    Set-Content -Path $GlobalsFile -Value $NewGlobalsContent -NoNewline
-    Write-Success "Version mise à jour dans globals.rs"
+    Write-Success "Version $Version appliquée à $ChangedManifests manifeste(s)"
 }
 
 # 5. Tests et vérifications
@@ -143,20 +168,20 @@ $DllPath = "target/i686-pc-windows-msvc/release/fish_11.dll"
 $InjectDllPath = "target/i686-pc-windows-msvc/release/fish_11_inject.dll"
 
 if (Test-Path $DllPath) {
-    $Exports = dumpbin /EXPORTS $DllPath 2>&1 | Select-String "FiSH11"
-    if ($Exports.Count -lt 5) {
-        Write-Warning "Peu d'exports trouvés dans fish_11.dll ($($Exports.Count))"
+    $ExportCount = Get-FiSHExportCount $DllPath
+    if ($ExportCount -lt 5) {
+        Write-Warning "Peu d'exports trouvés dans fish_11.dll ($ExportCount)"
     } else {
-        Write-Success "Exports DLL OK ($($Exports.Count) fonctions)"
+        Write-Success "Exports DLL OK ($ExportCount fonctions)"
     }
 }
 
 if (Test-Path $InjectDllPath) {
-    $InjectExports = dumpbin /EXPORTS $InjectDllPath 2>&1 | Select-String "FiSH11"
-    if ($InjectExports.Count -lt 2) {
-        Write-Warning "Peu d'exports trouvés dans fish_11_inject.dll ($($InjectExports.Count))"
+    $InjectExportCount = Get-FiSHExportCount $InjectDllPath
+    if ($InjectExportCount -lt 2) {
+        Write-Warning "Peu d'exports trouvés dans fish_11_inject.dll ($InjectExportCount)"
     } else {
-        Write-Success "Exports injection DLL OK ($($InjectExports.Count) fonctions)"
+        Write-Success "Exports injection DLL OK ($InjectExportCount fonctions)"
     }
 }
 

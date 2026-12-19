@@ -36,6 +36,8 @@ on *:JOIN:#fish11test: {
     .timer.fish11_delpeer 1 8 fish11_e2e_del_peer
     .timer.fish11_rmmanual 1 32 fish11_e2e_remove_manual
     .timer.fish11_rmchan 1 40 fish11_e2e_remove_channel
+    .timer.fish11_hkxdelB 1 50 fish11_e2e_hkx_del_peer
+    .timer.fish11_hkxcheckB 1 85 fish11_e2e_b_hkx_check
   }
   else {
     .timer.fish11_e2e 1 16 fish11_e2e_start
@@ -47,8 +49,11 @@ on *:JOIN:#fish11test: {
     .timer.fish11_rmchanA 1 42 fish11_e2e_remove_channel
     .timer.fish11_etopic 1 44 fish11_e2e_a_etopic
     .timer.fish11_f10x 1 46 fish11_e2e_a_fish10x
+    .timer.fish11_hkxdelA 1 50 fish11_e2e_hkx_del_peer
+    .timer.fish11_hkxstart 1 52 fish11_e2e_a_hkx
+    .timer.fish11_hkxcheckA 1 85 fish11_e2e_a_hkx_check
   }
-  .timer.fish11_exit 1 90 fish11_selftest_exit
+  .timer.fish11_exit 1 120 fish11_selftest_exit
 }
 
 alias fish11_selftest_exit {
@@ -69,6 +74,52 @@ alias -l stcheck {
 
 alias -l role {
   return $iif($pos($mircexe,clone,1),B,A)
+}
+
+; ---------------- HKX-1 (hybrid PQ) helpers ----------------
+
+; Extract the wire lines from a DLL result of the form
+; "/notice nick :<line> | /notice nick :<line> | <status>".
+alias -l hkx_lines {
+  var %out, %i = 1
+  while (%i <= $numtok($1-, 126)) {
+    var %part = $gettok($1-, %i, 126)
+    if ($left(%part, 7) == /notice) {
+      var %line = $mid(%part, $calc($pos(%part, :) + 1))
+      %out = $addtok(%out, %line, 126)
+    }
+    inc %i
+  }
+  return %out
+}
+
+; Feed every wire line in $2- to FiSH11_KexReceive as if it came from $1.
+; Returns the wire lines produced by the DLL.
+alias -l hkx_deliver {
+  var %sender = $1, %in = $2-, %out, %i = 1
+  while (%i <= $numtok(%in, 126)) {
+    var %line = $gettok(%in, %i, 126)
+    var %res = $dll(%Fish11DllFile, FiSH11_KexReceive, %sender %line)
+    var %j = 1
+    while (%j <= $numtok(%res, 126)) {
+      var %part = $gettok(%res, %j, 126)
+      if ($left(%part, 7) == /notice) {
+        var %rline = $mid(%part, $calc($pos(%part, :) + 1))
+        %out = $addtok(%out, %rline, 126)
+      }
+      inc %j
+    }
+    ; One $dll result is capped at 900 bytes: drain the remaining fragments.
+    var %k = 0
+    while (%k < 16) {
+      inc %k
+      var %nx = $dll(%Fish11DllFile, FiSH11_KexNext, %sender)
+      if (%nx == $null) break
+      %out = $addtok(%out, $mid(%nx, $calc($pos(%nx, :) + 1)), 126)
+    }
+    inc %i
+  }
+  return %out
 }
 
 ; ---------------- local test suite ----------------
@@ -178,6 +229,37 @@ alias fish11_selftest_run {
   ; manual decryption alias
   var %menc = $fish11_encrypt(TestPeer, manual decrypt test)
   fish11_decrypt_msg TestPeer %menc
+
+  ; ---------- hybrid PQ key exchange (X25519 + ML-KEM-768) ----------
+  stlog SECTION hybrid
+  noop $dll(%Fish11DllFile, FiSH11_FileDelKey, PQBob)
+  noop $dll(%Fish11DllFile, FiSH11_FileDelKey, PQAlice)
+
+  ; Probe as the local client, then play both peers in-process.
+  ; The DLL result is kept in a variable: a literal "|" in an alias argument
+  ; would be parsed as a command separator by mIRC.
+  var %hkraw = $dll(%Fish11DllFile, FiSH11_HybridInit, PQBob)
+  var %hkprobe = $hkx_lines(%hkraw)
+  stcheck HybridProbe $iif($left(%hkprobe,11) == FiSH11-KEX1,1,0) len=[ $+ $len(%hkprobe) $+ ]
+
+  var %hkaccept = $hkx_deliver(PQAlice, %hkprobe)
+  stcheck HybridAccept $iif($left(%hkaccept,11) == FiSH11-KEX1,1,0) len=[ $+ $len(%hkaccept) $+ ]
+
+  var %hkinit = $hkx_deliver(PQBob, %hkaccept)
+  stcheck HybridInit $iif($numtok(%hkinit,126) >= 5,1,0) frags=[ $+ $numtok(%hkinit,126) $+ ]
+
+  var %hkresp = $hkx_deliver(PQAlice, %hkinit)
+  stcheck HybridResponse $iif($numtok(%hkresp,126) >= 5,1,0) frags=[ $+ $numtok(%hkresp,126) $+ ]
+
+  noop $hkx_deliver(PQBob, %hkresp)
+  var %hkfp1 = $dll(%Fish11DllFile, FiSH11_GetKeyFingerprint, PQAlice)
+  var %hkfp2 = $dll(%Fish11DllFile, FiSH11_GetKeyFingerprint, PQBob)
+  var %hkd1 = $strip($gettok(%hkfp1, 2-, 58))
+  var %hkd2 = $strip($gettok(%hkfp2, 2-, 58))
+  stcheck HybridKeysEqual $iif(%hkd1 != $null && %hkd1 === %hkd2,1,0) a=[ $+ %hkd1 $+ ] b=[ $+ %hkd2 $+ ]
+
+  noop $dll(%Fish11DllFile, FiSH11_FileDelKey, PQBob)
+  noop $dll(%Fish11DllFile, FiSH11_FileDelKey, PQAlice)
 
   ; ---------- topics ----------
   stlog SECTION topics
@@ -387,6 +469,29 @@ alias fish11_e2e_a_etopic {
 
 alias fish11_e2e_a_fish10x {
   fish10_keyx TestB
+}
+
+; --- hybrid PQ key exchange over the real IRC link ---
+alias fish11_e2e_hkx_del_peer {
+  var %peer = $iif($role == A, TestB, TestA)
+  var %d = $dll(%Fish11DllFile, FiSH11_FileDelKey, %peer)
+  stlog E2E-hkx-del-peer role=[ $+ $role $+ ] peer=[ $+ %peer $+ ] result=[ $+ %d $+ ]
+}
+
+alias fish11_e2e_a_hkx {
+  stlog E2E-A-hkx-start
+  ; Exercise the production path: probe, then fragment drain on timers.
+  fish11_keyx TestB
+}
+
+alias fish11_e2e_a_hkx_check {
+  var %fp = $dll(%Fish11DllFile, FiSH11_GetKeyFingerprint, TestB)
+  stcheck E2E-A-hkx-fp $iif($left(%fp,6) != Error:,1,0) fp=[ $+ %fp $+ ]
+}
+
+alias fish11_e2e_b_hkx_check {
+  var %fp = $dll(%Fish11DllFile, FiSH11_GetKeyFingerprint, TestA)
+  stcheck E2E-B-hkx-fp $iif($left(%fp,6) != Error:,1,0) fp=[ $+ %fp $+ ]
 }
 
 alias fish11_e2e_a_fish10send {

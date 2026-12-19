@@ -165,8 +165,8 @@ alias fish11_ProcessPublicKey {
   }
 }
 
-; Shorthand for key exchange
-alias keyx { fish11_X25519_INIT $1 }
+; Shorthand for key exchange (hybrid PQ first, X25519 fallback on timeout)
+alias keyx { fish11_keyx $1 }
 
 
 ; === USE KEY FROM ANOTHER CHANNEL/USER ===

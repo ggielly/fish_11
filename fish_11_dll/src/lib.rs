@@ -21,6 +21,7 @@ pub mod crypto;
 pub mod dll_function_utils;
 pub mod dll_interface;
 pub mod error;
+pub mod kex;
 pub mod legacy;
 pub mod logging;
 pub mod platform_types;

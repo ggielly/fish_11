@@ -58,7 +58,7 @@ FiSH_11 is an IRC encryption plugin/addon, fully written in Rust without externa
 This is a list of desired features and improvements. Contributions are welcome !
 
 - [ ] `ElligatorSwift` : improve furtivity over X25519 key exchange with automatic detection (Keypair u32 -> u64 ; `curve25519_dalek::ristretto` ; `curve25519_dalek::scalar` ?) with parallel functions.
-- [ ] Add hybrid key exchange post-quantic : X25519 (S1) + CRYSTALS-Kyber (S2) : (HKDF-SHA256(S1 || S2))
+- [x] Add hybrid key exchange post-quantic : X25519 (S1) + ML-KEM-768 (S2) : (HKDF-SHA256(S1 || S2))
 - [ ] enhanced forward secrecy: investigate and implement a Double Ratchet algorithm for 1-to-1 conversations to provide stronger forward and post-compromise security.
 - [ ] CI/CD pipeline: set up a GitHub Actions pipeline for automated testing, building, and releases.
 - [ ] more algorithms/ciphers: explore the possibility of adding other modern cryptographic algorithms as optional choices ?
@@ -76,6 +76,7 @@ This is a list of desired features and improvements. Contributions are welcome !
 - **[DLL API reference](./docs/API_REFERENCE.md)**: a detailed reference for all functions exported by the DLL.
 - **[CLI reference](./docs/CLI_REFERENCE.md)**: guide for the command-line interface tool.
 - **[FCEP-1 protocol](./docs/FCEP-1.md)**: technical details of the channel encryption protocol.
+- **[Hybrid post-quantum key exchange](./docs/PQC_HYBRID.md)**: HKX-1 (X25519 + ML-KEM-768), wire format and usage.
 - **[Fuzzing guide](./fuzz/README.md)**: instructions for running security fuzz tests (requires Linux/WSL).
 
 ## Contributing

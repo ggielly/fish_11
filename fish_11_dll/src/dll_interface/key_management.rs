@@ -222,6 +222,10 @@ dll_function_identifier!(FiSH11_ProcessPublicKey, data, {
         )?;
     }
 
+    // A completed classic exchange supersedes any pending hybrid exchange:
+    // drop its ephemeral state so a late HKX-1 RESPONSE cannot resurrect it.
+    crate::kex::session::cancel(&nickname, &network);
+
     #[cfg(debug_assertions)]
     log_debug!("Successfully completed key exchange with {}", nickname);
 
