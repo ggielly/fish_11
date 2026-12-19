@@ -18,6 +18,7 @@ mod fish11_getencryptionstats;
 mod fish11_getkeyttl;
 mod fish11_hasmanualchannelkey;
 mod fish11_help;
+mod fish11_hybrid;
 mod fish11_removemanualchannelkey;
 mod fish11_setencryptionprefix;
 mod fish11_setfishprefix;
@@ -41,6 +42,7 @@ pub use fish11_bnc::{FiSH11_BncDetect, FiSH11_BncNormalize};
 pub use fish11_getencryptionstats::FiSH11_GetEncryptionStats;
 pub use fish11_getkeyttl::FiSH11_GetKeyTTL;
 pub use fish11_hasmanualchannelkey::FiSH11_HasManualChannelKey;
+pub use fish11_hybrid::{FiSH11_HybridInit, FiSH11_KexNext, FiSH11_KexReceive};
 pub use fish11_masterkey::{
     FiSH11_MasterKeyChangePassword, FiSH11_MasterKeyInit, FiSH11_MasterKeyIsUnlocked,
     FiSH11_MasterKeyLock, FiSH11_MasterKeyStatus, FiSH11_MasterKeyUnlock,

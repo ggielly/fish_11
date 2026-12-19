@@ -68,6 +68,7 @@ tls_codec = "=0.4.2"
 # Shared core library
 fish_11_core = { path = "../fish_11_core" }
 fish_11_mls = { path = "../fish_11_mls" }
+ml-kem = { version = "0.2", features = ["zeroize"] }
 
 # Platform-specific dependencies
 [target.'cfg(windows)'.dependencies]

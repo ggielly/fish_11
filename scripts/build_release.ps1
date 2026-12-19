@@ -1,44 +1,25 @@
-# This script builds the entire FiSH_11 workspace in release mode for the 32-bit Windows target,
-# then packages the essential files into a ZIP archive for distribution.
+# Builds and packages FiSH_11 locally (no upload).
+# This is a thin entry point: the actual pipeline lives in release.ps1.
+#
+#   .\scripts\build_release.ps1
+#   .\scripts\build_release.ps1 -SkipTests
+#   .\scripts\build_release.ps1 -Version 11.27.0 -Build 20261220
 
-# Stop on any error
-$ErrorActionPreference = "Stop"
-
-Write-Host "Starting FiSH_11 release build and packaging..." -ForegroundColor Green
-
-# 1. Build the project in release mode.
-# The target is automatically picked up from .cargo/config.toml
-Write-Host "[1/4] Building workspace in release mode..."
-
-cargo build --workspace --release
-
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "Cargo build failed!" -ForegroundColor Red
-    exit 1
-}
-
-Write-Host "Build completed successfully." -ForegroundColor Green
-
-# 2. Define paths
-$releaseDir = "./target/i686-pc-windows-msvc/release"
-$mrcScriptPath = "./scripts/mirc/fish_11.mrc"
-$zipOutputFile = "$releaseDir/FiSH_11_release.zip"
-
-# 3. Copy the mIRC script to the release directory
-Write-Host "[2/4] Copying mIRC script to release folder..."
-Copy-Item -Path $mrcScriptPath -Destination $releaseDir
-
-# 4. Create the ZIP archive
-Write-Host "[3/4] Creating ZIP archive..."
-$filesToZip = @(
-    "$releaseDir/fish_11.dll",
-    "$releaseDir/fish_11_inject.dll",
-    "$releaseDir/fish_11_cli.exe",
-    "$releaseDir/fish_11.mrc"
+[CmdletBinding()]
+param(
+    [string]$Version,
+    [string]$Build,
+    [switch]$SkipTests,
+    [switch]$SkipBuild,
+    [switch]$Force
 )
 
-# Use -Force to overwrite any existing ZIP file
-Compress-Archive -Path $filesToZip -DestinationPath $zipOutputFile -Force
+$params = @{ NoUpload = $true }
+if ($Version) { $params.Version = $Version }
+if ($Build) { $params.Build = $Build }
+if ($SkipTests) { $params.SkipTests = $true }
+if ($SkipBuild) { $params.SkipBuild = $true }
+if ($Force) { $params.Force = $true }
 
-Write-Host "[4/4] Packaging complete!"
-Write-Host "Release package created at: $zipOutputFile" -ForegroundColor Green
+& "$PSScriptRoot\release.ps1" @params
+exit $LASTEXITCODE
