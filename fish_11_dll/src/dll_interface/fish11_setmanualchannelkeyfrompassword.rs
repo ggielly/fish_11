@@ -75,7 +75,7 @@ mod tests {
     use std::ptr;
 
     use super::*;
-    use crate::dll_interface::MIRC_COMMAND;
+    use crate::dll_interface::MIRC_IDENTIFIER;
 
     fn call_set_manual_channel_key_from_password(
         input: &str,
@@ -130,7 +130,7 @@ mod tests {
         let input = "#test short";
         let (code, msg) = call_set_manual_channel_key_from_password(&input, 256);
 
-        assert_eq!(code, MIRC_COMMAND);
+        assert_eq!(code, MIRC_IDENTIFIER);
         assert!(msg.to_lowercase().contains("at least"));
     }
 
@@ -149,7 +149,7 @@ mod tests {
         let input = "invalid mypassword12";
         let (code, msg) = call_set_manual_channel_key_from_password(&input, 256);
 
-        assert_eq!(code, MIRC_COMMAND);
+        assert_eq!(code, MIRC_IDENTIFIER);
         assert!(msg.to_lowercase().contains("channel name must start with"));
     }
 }

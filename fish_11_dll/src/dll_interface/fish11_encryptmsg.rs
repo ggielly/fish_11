@@ -23,6 +23,11 @@ dll_function_identifier!(FiSH11_EncryptMsg, data, {
     let target = parsed.target;
     let message = parsed.message;
 
+    // Use the configured protocol prefix instead of a hardcoded "+FiSH".
+    let encryption_prefix = config::get_fish11_config()
+        .map(|c| c.encryption_prefix)
+        .unwrap_or_else(|_| "+FiSH".to_string());
+
     // Channel encryption logic here
     if target.starts_with('#') || target.starts_with('&') {
         #[cfg(debug_assertions)]
@@ -83,7 +88,7 @@ dll_function_identifier!(FiSH11_EncryptMsg, data, {
             // Metrics are updated outside the ratchet critical section.
             config::increment_encryption_counter();
 
-            let result = format!("+FiSH {}", encrypted_b64);
+            let result = format!("{} {}", encryption_prefix, encrypted_b64);
 
             // SECURITY: Clear the source buffer from memory
             crate::utils::secure_clear_string(&mut input_str);
@@ -128,7 +133,7 @@ dll_function_identifier!(FiSH11_EncryptMsg, data, {
     );
 
     // Format the result with the FiSH protocol prefix and return.
-    let result = format!("+FiSH {}", encrypted_base64);
+    let result = format!("{} {}", encryption_prefix, encrypted_base64);
 
     log_info!("Successfully encrypted message for {}", nickname);
 
