@@ -119,45 +119,65 @@ pub fn validate_dll_params(
     Ok(())
 }
 
-/// Safely extract input string from mIRC data buffer
+/// Safely extract input string from mIRC data buffer.
+///
+/// The scan for the NUL terminator is bounded by `ctx.buffer_size`, so a
+/// malformed (unterminated) buffer cannot cause an unbounded read.
 pub fn extract_input_string(data: *mut c_char, ctx: &DllFunctionContext) -> DllResult<String> {
-    let input = unsafe {
-        match CStr::from_ptr(data).to_str() {
-            Ok(s) => s.to_owned(),
-            Err(e) => {
-                ctx.log_error(&format!("Invalid ANSI input: {}", e));
-                return Err(DllError::InvalidInput("Invalid ANSI input".to_string()));
-            }
-        }
+    if data.is_null() {
+        ctx.log_error("Data buffer pointer is null");
+        return Err(DllError::InvalidInput("Data pointer is null".to_string()));
+    }
+
+    // SAFETY: mIRC guarantees `data` points to a buffer of at least the size
+    // reported in LOADINFO.m_bytes; `ctx.buffer_size` is derived from it and
+    // never exceeds that allocation.
+    let bytes = unsafe {
+        let max_len = ctx.buffer_size.max(1);
+        std::slice::from_raw_parts(data as *const u8, max_len)
     };
+
+    let cstr = CStr::from_bytes_until_nul(bytes).map_err(|_| {
+        ctx.log_error("Input buffer is not NUL-terminated within the declared size");
+        DllError::InvalidInput("Input buffer is not NUL-terminated".to_string())
+    })?;
+
+    let input = cstr
+        .to_str()
+        .map_err(|e| {
+            ctx.log_error(&format!("Invalid ANSI input: {}", e));
+            DllError::InvalidInput("Invalid ANSI input".to_string())
+        })?
+        .to_owned();
 
     ctx.log_debug(&format!("Extracted input: '{}'", input));
     Ok(input)
 }
 
-/// Handle panic in DLL function and write error to buffer
+/// Handle panic in DLL function and write error to buffer.
+///
+/// The panic payload is intentionally ignored: it can contain plaintext,
+/// key material or other sensitive data and must never reach the log or the
+/// mIRC buffer. Only the function name is logged.
 pub fn handle_dll_panic(
     data: *mut c_char,
     buffer_size: usize,
     ctx: &DllFunctionContext,
-    panic_info: Box<dyn std::any::Any + Send>,
+    _panic_info: Box<dyn std::any::Any + Send>,
 ) -> c_int {
-    ctx.log_error("Panic occurred in function handler");
-
-    let panic_message = if let Some(s) = panic_info.downcast_ref::<&str>() {
-        format!("Critical error: {}", s)
-    } else if let Some(s) = panic_info.downcast_ref::<String>() {
-        format!("Critical error: {}", s)
-    } else {
-        "Critical error in function".to_string()
-    };
+    ctx.log_error("Panic occurred in function handler (payload suppressed)");
 
     unsafe {
-        write_error_to_buffer(data, buffer_size, &panic_message, Some(&ctx.trace_id));
+        write_error_to_buffer(
+            data,
+            buffer_size,
+            "Critical error: internal panic",
+            Some(&ctx.trace_id),
+        );
     }
 
-    ctx.log_completion(MIRC_COMMAND);
-    MIRC_COMMAND
+    ctx.log_completion(MIRC_HALT);
+    MIRC_HALT
 }
 
 /// Standard DLL function wrapper that handles common patterns

@@ -115,6 +115,27 @@ pub unsafe fn write_result(data: *mut c_char, result: &str) -> c_int {
     MIRC_IDENTIFIER
 }
 
+/// Returns `true` if `ptr` points to a non-empty, NUL-terminated string whose
+/// terminator is found within the first `max_len` bytes.
+///
+/// Unlike `CStr::from_ptr(..).to_bytes().len()`, this never walks memory past
+/// `max_len`, so a missing terminator cannot turn into an unbounded read.
+///
+/// # Safety
+///
+/// `ptr` must be null or valid for reads of up to `max_len` bytes.
+pub unsafe fn is_non_empty_bounded(ptr: *const c_char, max_len: usize) -> bool {
+    if ptr.is_null() || max_len == 0 {
+        return false;
+    }
+
+    let bytes = std::slice::from_raw_parts(ptr as *const u8, max_len);
+
+    // Some(n>0) = non-empty terminated string; Some(0) = empty string;
+    // None = no terminator inside the declared buffer (malformed: treat as empty).
+    matches!(bytes.iter().position(|&b| b == 0), Some(n) if n > 0)
+}
+
 /// Parse input safely from mIRC buffer
 pub unsafe fn parse_buffer_input(data: *mut c_char) -> Result<String, &'static str> {
     if data.is_null() {
@@ -250,5 +271,36 @@ pub unsafe fn write_error_to_buffer(
         // Last resort: write minimal error message
         let minimal_msg = CString::new("Error").expect("Minimal error string should be valid");
         let _ = write_cstring_to_buffer(data, buffer_size, &minimal_msg);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_scan_accepts_non_empty_string() {
+        let buf = [b'a' as c_char, b'b' as c_char, 0];
+        assert!(unsafe { is_non_empty_bounded(buf.as_ptr(), buf.len()) });
+    }
+
+    #[test]
+    fn bounded_scan_rejects_empty_string() {
+        let buf = [0 as c_char];
+        assert!(!unsafe { is_non_empty_bounded(buf.as_ptr(), buf.len()) });
+    }
+
+    #[test]
+    fn bounded_scan_rejects_missing_terminator() {
+        // No NUL inside the declared window: must not read further.
+        let buf = [b'a' as c_char, b'b' as c_char];
+        assert!(!unsafe { is_non_empty_bounded(buf.as_ptr(), buf.len()) });
+    }
+
+    #[test]
+    fn bounded_scan_rejects_null_and_zero_length() {
+        let buf = [b'a' as c_char, 0];
+        assert!(!unsafe { is_non_empty_bounded(std::ptr::null(), buf.len()) });
+        assert!(!unsafe { is_non_empty_bounded(buf.as_ptr(), 0) });
     }
 }

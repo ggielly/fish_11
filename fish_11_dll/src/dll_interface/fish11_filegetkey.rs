@@ -1,7 +1,18 @@
-use std::ffi::c_char;
-use std::os::raw::c_int;
+//! `FiSH11_FileGetKey` - return the raw key for a nick/channel as base64.
+//!
+//! # Trust model / security boundary
+//!
+//! This export hands the raw encryption key to whichever mIRC script calls it.
+//! mIRC scripts already run with the user's privileges and can read the config
+//! file directly, so this function does not cross a security boundary on its
+//! own - but it does make key material trivially available to any loaded
+//! script. Treat every script you load as trusted, and never route untrusted
+//! input (e.g. text received from IRC) into this function.
+//!
+//! No configuration flag currently gates key export, so the behaviour is kept
+//! unchanged for backward compatibility with existing scripts. If such a flag
+//! is added to `Fish11Section`, the check belongs here before the key is read.
 
-use crate::platform_types::{BOOL, HWND};
 use crate::unified_error::DllError;
 use crate::utils::{base64_encode, normalize_nick};
 use crate::{buffer_utils, config, dll_function_identifier, log_debug};
@@ -53,6 +64,7 @@ dll_function_identifier!(FiSH11_FileGetKey, data, {
 #[cfg(test)]
 mod tests {
     use std::ffi::CStr;
+    use std::os::raw::c_int;
     use std::ptr;
 
     use super::*;
@@ -83,8 +95,8 @@ mod tests {
             ptr::null_mut(),
             buffer.as_mut_ptr(),
             ptr::null_mut(),
-            ptr::null_mut(),
-            ptr::null_mut(),
+            0,
+            0,
         );
 
         // Restore previous buffer size
@@ -166,8 +178,8 @@ mod tests {
             ptr::null_mut(),
             buffer.as_mut_ptr(),
             ptr::null_mut(),
-            ptr::null_mut(),
-            ptr::null_mut(),
+            0,
+            0,
         );
 
         // Restore previous buffer size

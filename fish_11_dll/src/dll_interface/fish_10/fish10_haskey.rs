@@ -1,11 +1,20 @@
-//! FiSH 10 Key Check Function
+//! FiSH 10 key inspection functions.
 //!
-//! This function checks if a target has a legacy FiSH 10 key.
+//! - `FiSH10_HasKey` reports whether a legacy key exists for a target.
+//! - `FiSH10_GetKeyInfo` reports the key length only.
+//! - `FiSH10_GetKey` returns the legacy Blowfish key hex-encoded.
+//!
+//! # Trust model / security boundary
+//!
+//! `FiSH10_GetKey` deliberately exports raw legacy key material to any mIRC
+//! script that asks for it. Scripts run with the user's privileges and can
+//! already read the configuration file, so this does not cross a security
+//! boundary by itself - but it means any loaded script can exfiltrate keys.
+//! Only load scripts you trust, and never feed untrusted IRC input into these
+//! functions. No configuration flag currently gates legacy key export, so the
+//! behaviour is preserved for existing scripts; a future gating flag should be
+//! checked here before returning the key.
 
-use std::ffi::c_char;
-use std::os::raw::c_int;
-
-use crate::platform_types::{BOOL, HWND};
 use crate::unified_error::DllError;
 use crate::{buffer_utils, dll_function_identifier, legacy, log_debug};
 

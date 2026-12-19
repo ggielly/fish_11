@@ -1,10 +1,98 @@
-use std::ffi::c_char;
-use std::os::raw::c_int;
+use std::collections::HashMap;
 
-use crate::platform_types::{BOOL, HWND};
+use once_cell::sync::Lazy;
+use parking_lot::Mutex;
+use sha2::{Digest, Sha256};
+
 use crate::unified_error::DllError;
 use crate::utils::normalize_nick;
-use crate::{buffer_utils, config, crypto, dll_function_identifier, log_debug};
+use crate::{buffer_utils, config, crypto, dll_function_identifier, log_debug, log_warn};
+
+/// Trust-on-first-use pins for peer X25519 public keys, keyed by `"nick@network"`.
+///
+/// This is a process-lifetime cache only: the durable trust anchor is the
+/// already-stored shared secret, which is compared before any overwrite.
+/// The pinned public key is used solely to render a meaningful fingerprint in
+/// the refusal message. It is never logged or returned.
+static TOFU_PINS: Lazy<Mutex<HashMap<String, [u8; 32]>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+
+/// Short SHA-256 fingerprint (first 8 bytes, lowercase hex) for display only.
+///
+/// Fingerprints are safe to show/log: they are one-way digests, not key material.
+fn short_fingerprint(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    digest[..8].iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+/// Network the current key operation is bound to.
+fn current_network_name() -> String {
+    crate::get_current_network().unwrap_or_else(|| "default".to_string())
+}
+
+/// Exact `nick@network` key lookup (plus the legacy single-map fallback).
+///
+/// Deliberately does NOT use `config::get_key` here: that helper falls back to
+/// `@default`/any network, which would break the per-network TOFU binding.
+fn get_exact_key(nickname: &str, network: &str) -> Option<Vec<u8>> {
+    config::with_config(|cfg| {
+        let entry_key = format!("{}@{}", nickname, network);
+        if let Some(encoded) = cfg.entries.get(&entry_key).and_then(|e| e.key.as_ref()) {
+            return Ok(crate::utils::base64_decode(encoded).ok());
+        }
+
+        // Legacy storage without a network component.
+        Ok(cfg.keys.get(nickname).and_then(|k| crate::utils::base64_decode(k).ok()))
+    })
+    .ok()
+    .flatten()
+}
+
+/// Result of the TOFU comparison before storing an exchanged key.
+#[derive(Debug, PartialEq)]
+enum TofuDecision {
+    /// No key yet, or the derived secret matches the already-pinned one.
+    Accept,
+    /// A different key is already pinned: refuse to overwrite.
+    Reject(String),
+}
+
+/// Decide whether an exchanged key may be stored/kept.
+///
+/// A key is accepted only when none exists yet, or when the derived shared
+/// secret is identical to the stored one (idempotent re-exchange). On mismatch
+/// the message shows SHA-256 fingerprints of both sides, never the keys.
+fn evaluate_tofu(
+    nickname: &str,
+    network: &str,
+    existing: Option<&[u8]>,
+    derived: &[u8; 32],
+    pinned_peer: Option<&[u8; 32]>,
+    received_peer: &[u8; 32],
+) -> TofuDecision {
+    match existing {
+        None => TofuDecision::Accept,
+        Some(old) if old == derived.as_slice() => TofuDecision::Accept,
+        Some(old) => {
+            let existing_fp = match pinned_peer {
+                Some(pin) => format!("peer key sha256:{}", short_fingerprint(pin)),
+                None => format!("shared secret sha256:{}", short_fingerprint(old)),
+            };
+            let received_fp = format!(
+                "peer key sha256:{} (shared secret sha256:{})",
+                short_fingerprint(received_peer),
+                short_fingerprint(derived)
+            );
+
+            TofuDecision::Reject(format!(
+                "key exchange refused for {}@{}: an existing key is already pinned ({}), \
+                 but the received key is {}. This happens when the peer's key changed or \
+                 when your own keypair was regenerated. If you trust the new key, delete \
+                 the existing key explicitly first (FiSH11_FileDelKey {}), then retry.",
+                nickname, network, existing_fp, received_fp, nickname
+            ))
+        }
+    }
+}
 
 dll_function_identifier!(FiSH11_ProcessPublicKey, data, {
     // Parse input: accept either "<nickname> <received_key>" or "<received_key> <nickname>"
@@ -62,9 +150,8 @@ dll_function_identifier!(FiSH11_ProcessPublicKey, data, {
         DllError::KeyInvalid { reason: format!("invalid public key format: {}", e) }
     })?;
 
-    crypto::validate_public_key(&their_public_key).map_err(|e| {
-        DllError::KeyInvalid { reason: format!("public key rejected: {}", e) }
-    })?;
+    crypto::validate_public_key(&their_public_key)
+        .map_err(|e| DllError::KeyInvalid { reason: format!("public key rejected: {}", e) })?;
 
     #[cfg(debug_assertions)]
     log_debug!("Successfully extracted public key");
@@ -88,25 +175,52 @@ dll_function_identifier!(FiSH11_ProcessPublicKey, data, {
     #[cfg(debug_assertions)]
     log_debug!("Computed shared secret successfully");
 
-    // Store the shared secret with intelligent duplicate handling:
-    // - First try without overwrite (fail if key exists)
-    // - If duplicate detected, update it as part of key exchange protocol
-    let store_result = match config::set_key(&nickname, &shared_secret, None, false, true) {
-        Ok(_) => Ok(()),
-        Err(crate::error::FishError::DuplicateEntry(ref nick)) => {
-            log::info!("Updating existing key for {} as part of key exchange", nick);
-            config::set_key(&nickname, &shared_secret, None, true, true)
-        }
-        Err(e) => Err(e),
-    };
+    // TOFU (trust on first use): the exchanged key is bound to this
+    // nick+network pair. Never silently replace an existing key: if the
+    // derived shared secret differs, refuse and show fingerprints so the user
+    // can decide. The key material itself is never logged.
+    let network = current_network_name();
+    let pin_id = format!("{}@{}", nickname, network);
 
-    // Convert FishError to DllError for the final result
-    store_result.map_err(|e| match e {
-        crate::error::FishError::DuplicateEntry(nick) => DllError::KeyInvalid {
-            reason: format!("key for {} already exists and couldn't be updated", nick),
-        },
-        _ => DllError::ConfigMalformed(format!("error storing key: {}", e)),
-    })?;
+    let existing_key = get_exact_key(&nickname, &network);
+    let pinned_peer = TOFU_PINS.lock().get(&pin_id).copied();
+
+    match evaluate_tofu(
+        &nickname,
+        &network,
+        existing_key.as_deref(),
+        &shared_secret,
+        pinned_peer.as_ref(),
+        &their_public_key,
+    ) {
+        TofuDecision::Accept => {}
+        TofuDecision::Reject(reason) => {
+            log_warn!("{}", reason);
+            return Err(DllError::KeyExchangeFailed(reason));
+        }
+    }
+
+    // Trust established for this nick@network: pin the peer key (display only)
+    // and store the shared secret if it isn't already present.
+    TOFU_PINS.lock().insert(pin_id, their_public_key);
+
+    if existing_key.is_some() {
+        // Identical key already stored: keep it (and its TTL) untouched.
+        #[cfg(debug_assertions)]
+        log_debug!("Existing key for {} on {} is unchanged", nickname, network);
+    } else {
+        config::set_key(&nickname, &shared_secret, Some(&network), false, true).map_err(
+            |e| match e {
+                crate::error::FishError::DuplicateEntry(nick) => {
+                    DllError::KeyExchangeFailed(format!(
+                        "a key for {} already exists on {}; delete it explicitly first",
+                        nick, network
+                    ))
+                }
+                _ => DllError::ConfigMalformed(format!("error storing key: {}", e)),
+            },
+        )?;
+    }
 
     #[cfg(debug_assertions)]
     log_debug!("Successfully completed key exchange with {}", nickname);
@@ -190,11 +304,16 @@ dll_function_identifier!(FiSH11_TestCrypt, data, {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::crypto;
 
     #[test]
     fn test_validate_public_key_rejects_low_order_point() {
-        let low_order = [0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+        let low_order = [
+            0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00,
+        ];
         let result = crypto::validate_public_key(&low_order);
         assert!(result.is_err());
     }
@@ -217,9 +336,19 @@ mod tests {
     fn test_process_public_key_rejects_low_order() {
         let keypair = crypto::generate_keypair();
         let low_order_hex = "0100000000000000000000000000000000000000000000000000000000000000";
-        let token = format!("X25519_INIT:{}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &hex::decode(low_order_hex).unwrap()));
+        let token = format!(
+            "X25519_INIT:{}",
+            base64::Engine::encode(
+                &base64::engine::general_purpose::STANDARD,
+                &hex::decode(low_order_hex).unwrap()
+            )
+        );
 
-        let result = crypto::validate_public_key(&[0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+        let result = crypto::validate_public_key(&[
+            0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00,
+        ]);
         assert!(result.is_err());
     }
 
@@ -230,5 +359,66 @@ mod tests {
         let enc = crate::config::get_encryption_count().unwrap_or(0);
         let dec = crate::config::get_decryption_count().unwrap_or(0);
         assert!(enc > 0 || dec > 0);
+    }
+
+    #[test]
+    fn test_short_fingerprint_stable_and_distinct() {
+        let a = [1u8; 32];
+        let b = [2u8; 32];
+
+        assert_eq!(short_fingerprint(&a), short_fingerprint(&a));
+        assert_ne!(short_fingerprint(&a), short_fingerprint(&b));
+        assert_eq!(short_fingerprint(&a).len(), 16);
+    }
+
+    #[test]
+    fn test_tofu_accepts_first_use_and_matching_key() {
+        let derived = [9u8; 32];
+        let peer = [3u8; 32];
+
+        assert_eq!(
+            evaluate_tofu("alice", "net", None, &derived, None, &peer),
+            TofuDecision::Accept
+        );
+        assert_eq!(
+            evaluate_tofu("alice", "net", Some(&derived), &derived, Some(&peer), &peer),
+            TofuDecision::Accept
+        );
+    }
+
+    #[test]
+    fn test_tofu_rejects_changed_key_without_leaking_keys() {
+        let existing = [1u8; 32];
+        let derived = [2u8; 32];
+        let pinned = [3u8; 32];
+        let received = [4u8; 32];
+
+        let decision =
+            evaluate_tofu("bob", "net", Some(&existing), &derived, Some(&pinned), &received);
+
+        match decision {
+            TofuDecision::Reject(msg) => {
+                assert!(msg.contains(&short_fingerprint(&pinned)));
+                assert!(msg.contains(&short_fingerprint(&received)));
+                assert!(msg.contains("FiSH11_FileDelKey"));
+                // Never include the key material itself.
+                assert!(!msg.contains(&hex::encode(existing)));
+                assert!(!msg.contains(&hex::encode(derived)));
+            }
+            other => panic!("expected rejection, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_exact_key_lookup_is_per_network() {
+        let nick = "tofu_network_binding_test";
+        let key = [5u8; 32];
+
+        config::set_key(nick, &key, Some("netA"), true, true).unwrap();
+
+        assert_eq!(get_exact_key(nick, "netA"), Some(key.to_vec()));
+        assert_eq!(get_exact_key(nick, "netB"), None);
+
+        config::delete_key(nick, Some("netA")).ok();
     }
 }
