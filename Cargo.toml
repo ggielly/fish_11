@@ -1,9 +1,10 @@
 [workspace]
 members = ["fish_11_dll", "fish_11_cli", "fish_11_inject", "fish_11_core"]
+# The fuzz crate is a separate workspace: it needs nightly + libFuzzer and must
+# never be pulled into regular builds or the release lockfile.
+exclude = ["fuzz"]
 
-# FUZZING ON LINUX : enable here !
-# Uncomment the line below on Unix systems to enable fuzzing:
-# members = ["fish_11_dll", "fish_11_cli", "fish_11_inject", "fish_11_core", "fuzz"]
+# FUZZING ON LINUX: run `cargo fuzz ...` from the fuzz/ directory.
 #
 # Note: fish_11_inject is Windows-only (DLL injection / Winsock hooking).
 # On Linux/FreeBSD it compiles to an empty .cdylib — use the 3 crates below instead:
@@ -23,11 +24,13 @@ incremental = true # Faster recompilation
 lto = false        # Faster compilation
 
 [profile.release]
-opt-level = "z"   # Optimize for size
-lto = true        # Link Time Optimization
-codegen-units = 1 # Maximum optimization
-panic = "abort"   # Remove unwinding code
-strip = true      # Remove symbols
+opt-level = "z"        # Optimize for size
+lto = true             # Link Time Optimization
+codegen-units = 1      # Maximum optimization
+panic = "unwind"       # REQUIRED: the DLL catches panics at the FFI boundary (catch_unwind);
+                       # abort would terminate mIRC on any panic
+overflow-checks = true # Keep integer overflow checks in release (security hardening)
+strip = true           # Remove symbols
 
 [profile.release.package."*"]
 codegen-units = 1

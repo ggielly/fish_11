@@ -23,6 +23,14 @@ Therefore, all fuzzing activities must be conducted within a **Linux environment
 
 Navigate to the `fuzz/` directory in your Linux/WSL terminal before running these commands.
 
+> **x86_64 Linux note:** the DLL exports some functions with `extern "stdcall"`,
+> which Rust only accepts on 32-bit x86 (E0570 on x86_64). Fuzzing therefore needs
+> the `i686-unknown-linux-gnu` target **and** a 32-bit C/C++ toolchain
+> (e.g. `gcc-multilib` + `libc6-dev-i386` on Debian/Ubuntu, because libFuzzer is
+> built from C++). Without multilib the libFuzzer C++ build fails even though the
+> Rust code compiles. On 64-bit Windows/WSL use a 32-bit WSL distro or install the
+> multilib packages.
+
 ### Run a single target continuously
 
 This is the standard way to run a fuzz test for an extended period.

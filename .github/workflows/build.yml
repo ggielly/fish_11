@@ -3,37 +3,51 @@ name: Build and Release
 on:
   push:
     tags: ['v*']
+    branches: [stable]
+  pull_request:
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  test:
-    name: Run Tests
+  # PR / stable-branch gate: build, tests and clippy, all with --locked.
+  # No continue-on-error: a failure here must block the merge.
+  check:
+    name: Build, test and clippy (locked)
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/stable') || github.event_name == 'workflow_dispatch'
     runs-on: self-hosted
-    continue-on-error: true  # Ne bloque pas le build si les tests échouent
+    permissions:
+      contents: read
     steps:
-    - uses: actions/checkout@v4
+    # actions/checkout v4.4.0
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
         submodules: false
 
-    - name: Install Rust toolchain for ${{ matrix.target }}
-      uses: actions-rs/toolchain@v1
+    # dtolnay/rust-toolchain v1 (replaces the archived actions-rs/toolchain)
+    - name: Install Rust toolchain
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
       with:
         toolchain: stable
-        target: ${{ matrix.target }}
-        override: true
-    
+        targets: i686-pc-windows-msvc
+        components: clippy
+
+    # Swatinem/rust-cache v2.9.3
     - name: Setup Rust cache
-      uses: Swatinem/rust-cache@v2
+      uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c
       with:
-        prefix-key: "v1-test"
+        prefix-key: "v1-check"
         workspaces: "."
-        save-if: ${{ startsWith(github.ref, 'refs/tags/v') }}
-    
-    - name: Run tests (single-threaded to avoid file conflicts)
-      run: cargo test --workspace --target i686-pc-windows-msvc -- --test-threads=1
-      continue-on-error: true
+
+    - name: Build workspace (locked)
+      run: cargo build --locked --workspace --target i686-pc-windows-msvc
+
+    - name: Run tests (locked, single-threaded to avoid file conflicts)
+      run: cargo test --locked --workspace --target i686-pc-windows-msvc -- --test-threads=1
+
+    - name: Clippy (locked)
+      run: cargo clippy --locked --workspace --all-targets --target i686-pc-windows-msvc
 
   build:
     name: Build ${{ matrix.build_type }} - ${{ matrix.target }}
@@ -45,10 +59,11 @@ jobs:
         target: [i686-pc-windows-msvc]
         build_type: [debug, release]
     steps:
-    - uses: actions/checkout@v4
+    # actions/checkout v4.4.0
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
         submodules: false
-    
+
     - name: Install Rust toolchain for ${{ matrix.target }}
       shell: pwsh
       run: |
@@ -63,42 +78,43 @@ jobs:
         rustup default stable
         rustup target add ${{ matrix.target }}
         rustup component add rust-src
-    
+
+    # Swatinem/rust-cache v2.9.3
     - name: Setup Rust cache
-      uses: Swatinem/rust-cache@v2
+      uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c
       with:
         prefix-key: "v1"
         key: ${{ matrix.target }}-${{ matrix.build_type }}
         workspaces: "."
         save-if: ${{ startsWith(github.ref, 'refs/tags/v') }}
-      
+
     - name: Build fish_11 CLI (${{ matrix.build_type }})
       run: |
         if ("${{ matrix.build_type }}" -eq "release") {
-          cargo build --release --package fish_11_cli --target ${{ matrix.target }}
+          cargo build --locked --release --package fish_11_cli --target ${{ matrix.target }}
         } else {
-          cargo build --package fish_11_cli --target ${{ matrix.target }}
+          cargo build --locked --package fish_11_cli --target ${{ matrix.target }}
         }
       shell: powershell
-          
+
     - name: Build fish_11 DLL library (${{ matrix.build_type }})
       run: |
         if ("${{ matrix.build_type }}" -eq "release") {
-          cargo build --release --package fish_11 --target ${{ matrix.target }}
+          cargo build --locked --release --package fish_11 --target ${{ matrix.target }}
         } else {
-          cargo build --package fish_11 --target ${{ matrix.target }}
+          cargo build --locked --package fish_11 --target ${{ matrix.target }}
         }
       shell: powershell
 
     - name: Build fish_11 injection DLL (${{ matrix.build_type }})
       run: |
         if ("${{ matrix.build_type }}" -eq "release") {
-          cargo build --release --package fish_11_inject --target ${{ matrix.target }}
+          cargo build --locked --release --package fish_11_inject --target ${{ matrix.target }}
         } else {
-          cargo build --package fish_11_inject --target ${{ matrix.target }}
+          cargo build --locked --package fish_11_inject --target ${{ matrix.target }}
         }
       shell: powershell
-    
+
     - name: Extract version from compiled binary
       id: version
       if: matrix.build_type == 'release'
@@ -130,9 +146,10 @@ jobs:
           echo "full_version=$VERSION-$BUILD" >> $env:GITHUB_OUTPUT
         }
       shell: powershell
-    
+
+    # actions/upload-artifact v4.6.2
     - name: Upload ${{ matrix.build_type }} artifacts
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
       with:
         name: fish_11-${{ matrix.build_type }}-${{ matrix.target }}
         path: |
@@ -140,7 +157,7 @@ jobs:
           target/${{ matrix.target }}/${{ matrix.build_type }}/fish_11.dll
           target/${{ matrix.target }}/${{ matrix.build_type }}/fish_11_inject.dll
         retention-days: 30
-    
+
     # Passer la version au job release
     - name: Save version info
       if: matrix.build_type == 'release'
@@ -149,10 +166,11 @@ jobs:
           Get-Content $env:GITHUB_OUTPUT | Out-File -FilePath "version_info.txt" -Encoding utf8
         }
       shell: powershell
-    
+
+    # actions/upload-artifact v4.6.2
     - name: Upload version info
       if: matrix.build_type == 'release'
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
       with:
         name: version-info-${{ matrix.target }}
         path: version_info.txt
@@ -169,15 +187,17 @@ jobs:
       matrix:
         target: [i686-pc-windows-msvc]
     steps:
-    - uses: actions/checkout@v4
+    # actions/checkout v4.4.0
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
         submodules: false
-    
+
+    # actions/download-artifact v4.3.0
     - name: Download all artifacts
-      uses: actions/download-artifact@v4
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         path: artifacts
-    
+
     - name: Restore version info
       id: version
       run: |
@@ -197,23 +217,18 @@ jobs:
           echo "full_version=$VERSION-$BUILD" >> $env:GITHUB_OUTPUT
         }
       shell: powershell
-    
+
     - name: Create release package
       run: |
         $ErrorActionPreference = "Continue"
         Write-Host "Creating release package directory..."
         New-Item -ItemType Directory -Force -Path release_package | Out-Null
-        
+
         Write-Host "Copying Release binaries..."
         Copy-Item "artifacts/fish_11-release-${{ matrix.target }}/fish_11_cli.exe" -Destination "release_package\" -ErrorAction SilentlyContinue
         Copy-Item "artifacts/fish_11-release-${{ matrix.target }}/fish_11.dll" -Destination "release_package\" -ErrorAction SilentlyContinue
         Copy-Item "artifacts/fish_11-release-${{ matrix.target }}/fish_11_inject.dll" -Destination "release_package\" -ErrorAction SilentlyContinue
-        
-        Write-Host "Copying Debug binaries..."
-        Copy-Item "artifacts/fish_11-debug-${{ matrix.target }}/fish_11_cli.exe" -Destination "release_package\fish_11_cli_debug.exe" -ErrorAction SilentlyContinue
-        Copy-Item "artifacts/fish_11-debug-${{ matrix.target }}/fish_11.dll" -Destination "release_package\fish_11_debug.dll" -ErrorAction SilentlyContinue
-        Copy-Item "artifacts/fish_11-debug-${{ matrix.target }}/fish_11_inject.dll" -Destination "release_package\fish_11_inject_debug.dll" -ErrorAction SilentlyContinue
-        
+
         Write-Host "Copying documentation files..."
         if (Test-Path "README.md") {
           Copy-Item "README.md" -Destination "release_package\"
@@ -221,7 +236,7 @@ jobs:
         if (Test-Path "LICENSE") {
           Copy-Item "LICENSE" -Destination "release_package\"
         }
-        
+
         Write-Host "Creating VERSION.txt..."
         "FiSH_11 Version ${{ steps.version.outputs.full_version }}" | Out-File -FilePath "release_package\VERSION.txt" -Encoding utf8
         "Build Number: ${{ steps.version.outputs.build_number }}" | Out-File -FilePath "release_package\VERSION.txt" -Encoding utf8 -Append
@@ -234,64 +249,65 @@ jobs:
         "- fish_11_cli.exe       : Command-line interface" | Out-File -FilePath "release_package\VERSION.txt" -Encoding utf8 -Append
         "- fish_11.dll           : Main FiSH encryption DLL" | Out-File -FilePath "release_package\VERSION.txt" -Encoding utf8 -Append
         "- fish_11_inject.dll    : Injection DLL for mIRC" | Out-File -FilePath "release_package\VERSION.txt" -Encoding utf8 -Append
-        "" | Out-File -FilePath "release_package\VERSION.txt" -Encoding utf8 -Append
-        "Files included (Debug builds):" | Out-File -FilePath "release_package\VERSION.txt" -Encoding utf8 -Append
-        "- fish_11_cli_debug.exe    : CLI debug binary" | Out-File -FilePath "release_package\VERSION.txt" -Encoding utf8 -Append
-        "- fish_11_debug.dll        : DLL debug binary" | Out-File -FilePath "release_package\VERSION.txt" -Encoding utf8 -Append
-        "- fish_11_inject_debug.dll : Injection DLL debug binary" | Out-File -FilePath "release_package\VERSION.txt" -Encoding utf8 -Append
-        
+
         Write-Host "Release package created successfully"
         Get-ChildItem -Path "release_package"
       shell: powershell
-    
+
+    # TODO(signing): Authenticode-sign fish_11.dll, fish_11_inject.dll and
+    # fish_11_cli.exe with signtool.exe once a code-signing certificate is
+    # available in CI secrets. Signing MUST run before the SHA256 checksums
+    # below. Do not add a signing step that fails when the secret is missing.
+
     - name: Generate SHA256 checksums
       id: checksums
       run: |
         $ErrorActionPreference = "Continue"
         Write-Host "Generating SHA256 checksums..."
         $checksums = @()
-        
+
         Get-ChildItem -Path "release_package" -File | ForEach-Object {
           $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash
           $line = "$hash  $($_.Name)"
           $checksums += $line
           Write-Host $line
         }
-        
+
         $checksums | Out-File -FilePath "release_package\SHA256SUMS.txt" -Encoding utf8
         Write-Host "Checksums saved to SHA256SUMS.txt"
       shell: powershell
-    
+
     - name: Create ZIP archive
       id: zip
       run: |
         $ZIP_NAME = "fish_11-${{ steps.version.outputs.full_version }}-${{ matrix.target }}.zip"
         Write-Host "Creating ZIP: $ZIP_NAME"
         Compress-Archive -Path "release_package\*" -DestinationPath $ZIP_NAME -Force
-        
+
         $zipSize = (Get-Item $ZIP_NAME).Length
         Write-Host "ZIP created successfully - Size: $([math]::Round($zipSize/1KB, 2)) KB"
-        
+
         # Generate ZIP checksum
         $zipHash = (Get-FileHash -Path $ZIP_NAME -Algorithm SHA256).Hash
         Write-Host "ZIP SHA256: $zipHash"
         echo "zip_name=$ZIP_NAME" >> $env:GITHUB_OUTPUT
         echo "zip_hash=$zipHash" >> $env:GITHUB_OUTPUT
       shell: powershell
-    
+
+    # actions/upload-artifact v4.6.2
     - name: Upload complete package
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
       with:
         name: fish_11-complete-${{ steps.version.outputs.full_version }}-${{ matrix.target }}
         path: ${{ steps.zip.outputs.zip_name }}
         retention-days: 90
-    
+
     # Generate release notes summary only when pushing to main branch
     - name: Generate Release Notes Summary
       id: release_notes
       run: |
         $ErrorActionPreference = "SilentlyContinue"
-        
+
         # Récupère les tags existants qui correspondent au format spécifique
         $tags = git tag --list --sort=-v:refname 2>&1 | Out-String
         $lastTag = $null
@@ -343,7 +359,7 @@ jobs:
         $body += "- **Target**: ${{ matrix.target }}`n"
         $body += "- **Commit**: ${{ github.sha }}`n"
         $body += "- **Date**: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')`n"
-        
+
         # Add ZIP hash only if available
         if ("${{ steps.zip.outputs.zip_hash }}".Trim()) {
           $body += "- **SHA256**: ${{ steps.zip.outputs.zip_hash }}`n"
@@ -373,9 +389,6 @@ jobs:
         $body += "- ``fish_11_cli.exe`` - Command-line interface for FiSH_11`n"
         $body += "- ``fish_11.dll`` - Main FiSH encryption DLL for mIRC`n"
         $body += "- ``fish_11_inject.dll`` - Injection DLL for transparent encryption`n"
-        $body += "- ``fish_11_cli_debug.exe`` - Debug CLI binary`n"
-        $body += "- ``fish_11_debug.dll`` - Debug DLL binary`n"
-        $body += "- ``fish_11_inject_debug.dll`` - Debug injection DLL`n"
         $body += "- ``VERSION.txt`` - Detailed build information`n"
         $body += "- ``SHA256SUMS.txt`` - File checksums for verification`n`n"
 
@@ -389,15 +402,15 @@ jobs:
         $body | Out-File -FilePath "release_summary.txt" -Encoding utf8 -Force
         $bodyEncoded = $body -replace '"', '\"' -replace "`n", "%0A" -replace "`r", ""
         "body=$bodyEncoded" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append -Force
-        
+
         # Ensure we exit with success
         exit 0
       shell: powershell
 
-    # Upload to GitHub Release only when triggered by release event
+    # softprops/action-gh-release v1
     - name: Upload to GitHub Release
       if: github.event_name == 'release'
-      uses: softprops/action-gh-release@v1
+      uses: softprops/action-gh-release@26994186c0ac3ef5cae75ac16aa32e8153525f77
       with:
         files: ${{ steps.zip.outputs.zip_name }}
         name: FiSH_11 ${{ steps.version.outputs.full_version }}
