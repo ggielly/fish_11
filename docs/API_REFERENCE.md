@@ -182,6 +182,30 @@ Decrypts a message received from a user or in a channel.
 
 ---
 
+## BNC (bouncer) helpers
+
+These functions support IRC bouncers (ZNC, psyBNC, generic BNC). See [BNC_SUPPORT.md](./BNC_SUPPORT.md) for the full behaviour.
+
+### `FiSH11_BncDetect`
+
+Detects a bouncer from the server name mIRC is connected to.
+
+- **usage**: `/dll fish_11.dll FiSH11_BncDetect <server_name>`
+- **parameters**:
+  - `<server_name>`: the server host mIRC connected to (for example `znc.example.org`).
+- **returns**: `znc`, `psybnc`, `bnc` or `none`.
+
+### `FiSH11_BncNormalize`
+
+Strips bouncer playback decorations (timestamps, psyBNC wrapper) around a FiSH payload.
+
+- **usage**: `/dll fish_11.dll FiSH11_BncNormalize <line>`
+- **parameters**:
+  - `<line>`: the message text as received (for example `Thu Dec 27 20:52:38 :(nick!ident@host) +OK abcdef`).
+- **returns**: `<nick>|<payload>` where `<nick>` is empty when the wrapper does not carry the real sender, or `none` when the line does not need normalization. Plain playback lines are never rewritten.
+
+---
+
 ## Channel encryption (FCEP-1 : FiSH Channel Encryption Protocol v1)
 
 These functions manage keys for multi-user encrypted channels.
@@ -196,6 +220,18 @@ Generates a new channel key and distributes it to the specified members. This fu
   - `<nick1> <nick2> ...`: a space-separated list of member nicknames who should receive the key.
 - **pre-requisite**: a 1-to-1 symmetric key must already exist for each member (established via `FiSH11_ExchangeKey`).
 - **returns**: a series of `/notice` commands (concatenated with `|`) for the mIRC script to execute, which sends the wrapped channel key to each member. Also includes a final confirmation message.
+
+### `FiSH11_RekeyChannel`
+
+Rotates an existing channel key and redistributes it to the specified members, starting a new ratchet epoch. Cryptographically identical to `FiSH11_InitChannelKey`, but requires that a channel key already exists and is meant for membership changes or suspected key compromise.
+
+- **usage**: `/dll fish_11.dll FiSH11_RekeyChannel <#channel> <nick1> <nick2> ...`
+- **parameters**:
+  - `<#channel>`: the name of the channel.
+  - `<nick1> <nick2> ...`: a space-separated list of member nicknames who should receive the new key.
+- **pre-requisite**: a channel key must already exist for `<#channel>` (see `FiSH11_InitChannelKey`) and a 1-to-1 symmetric key must exist for each member.
+- **returns**: a series of `/notice` commands (concatenated with `|`) plus a confirmation message. On failure, the existing channel key and ratchet state are left untouched.
+- **note**: the mIRC script calls this automatically on `PART`, `QUIT` and `KICK` when `auto_rekey` is enabled, and on `JOIN` when `auto_rekey_join` is enabled.
 
 ### `FiSH11_ProcessChannelKey`
 

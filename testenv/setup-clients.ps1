@@ -1,21 +1,28 @@
 param(
-    [switch]$NoCopy
+    [switch]$NoCopy,
+    [string]$Repo = 'C:\src\FiSH\fish_11',
+    [string]$Selftest = 'selftest.mrc',
+    [string]$ReleaseDir = 'C:\src\FiSH\fish_11\target\i686-pc-windows-msvc\debug',
+    [string[]]$ClientDirs = @('C:\src\_mirc782', 'C:\src\_mirc782_clone'),
+    [string]$ServerAddr = '127.0.0.1',
+    [int]$Port = 6667
 )
 $ErrorActionPreference = 'Stop'
-$repo = 'C:\src\FiSH\fish_11'
-$dirs = @('C:\src\_mirc782', 'C:\src\_mirc782_clone')
-$rel = Join-Path $repo 'target\i686-pc-windows-msvc\release'
+$dirs = $ClientDirs
+$rel = $ReleaseDir
 
 # Stop test instances so DLLs/scripts are not locked.
-Get-Process mirc -ErrorAction SilentlyContinue | Where-Object { $_.Path -and ($_.Path -like 'C:\src\_mirc782*') } | Stop-Process -Force
+foreach ($d in $dirs) {
+    Get-Process mirc -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($d, 'OrdinalIgnoreCase') } | Stop-Process -Force
+}
 Start-Sleep -Seconds 1
 
 foreach ($d in $dirs) {
     if (-not $NoCopy) {
         Copy-Item (Join-Path $rel 'fish_11.dll') $d -Force
         Copy-Item (Join-Path $rel 'fish_11_inject.dll') $d -Force
-        Copy-Item (Join-Path $repo 'scripts\mirc\fish_11.mrc') $d -Force
-        Copy-Item (Join-Path $repo 'testenv\selftest.mrc') $d -Force
+        Copy-Item (Join-Path $Repo 'scripts\mirc\fish_11.mrc') $d -Force
+        Copy-Item (Join-Path $PSScriptRoot $Selftest) (Join-Path $d 'selftest.mrc') -Force
     }
 
     $ini = Join-Path $d 'mirc.ini'
@@ -37,5 +44,8 @@ foreach ($d in $dirs) {
     $newblock += $nl
     $text = $text.Substring(0, $m.Index) + $newblock + $text.Substring($m.Index + $m.Length)
     [System.IO.File]::WriteAllText($ini, $text)
+    # The self-test reads the server address from this file so several
+    # isolated test instances can run against different IRC servers.
+    [System.IO.File]::WriteAllText((Join-Path $d 'fish11-test-server.txt'), "$ServerAddr $Port")
     Write-Host "configured $d"
 }

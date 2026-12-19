@@ -13,7 +13,10 @@ on *:START: {
 
 alias fish11_connect {
   stlog STEP connect
-  server 127.0.0.1 6667
+  var %srvfile = $+($mircdir,fish11-test-server.txt)
+  var %srv = $iif($isfile(%srvfile), $read(%srvfile, n, 1), 127.0.0.1 6667)
+  stlog STEP server=[ $+ %srv $+ ]
+  server $gettok(%srv, 1, 32) $gettok(%srv, 2, 32)
 }
 
 on *:CONNECT: {
@@ -36,6 +39,12 @@ on *:JOIN:#fish11test: {
     .timer.fish11_delpeer 1 8 fish11_e2e_del_peer
     .timer.fish11_rmmanual 1 32 fish11_e2e_remove_manual
     .timer.fish11_rmchan 1 40 fish11_e2e_remove_channel
+    .timer.fish11_life_bsend 1 52 fish11_e2e_b_send_before
+    .timer.fish11_life_part 1 54 fish11_e2e_b_part
+    .timer.fish11_life_join 1 60 fish11_e2e_b_join
+    .timer.fish11_life_state 1 72 fish11_e2e_b_state
+    .timer.fish11_life_check 1 80 fish11_e2e_b_check
+    .timer.fish11_bnc_send 1 84 fish11_e2e_b_bnc_send
   }
   else {
     .timer.fish11_e2e 1 16 fish11_e2e_start
@@ -47,8 +56,12 @@ on *:JOIN:#fish11test: {
     .timer.fish11_rmchanA 1 42 fish11_e2e_remove_channel
     .timer.fish11_etopic 1 44 fish11_e2e_a_etopic
     .timer.fish11_f10x 1 46 fish11_e2e_a_fish10x
+    .timer.fish11_life_init 1 50 fish11_e2e_a_life_init
+    .timer.fish11_life_epoch 1 70 fish11_e2e_a_life_epoch
+    .timer.fish11_life_send 1 74 fish11_e2e_a_life_send
+    .timer.fish11_bnc_check 1 88 fish11_e2e_a_bnc_check
   }
-  .timer.fish11_exit 1 90 fish11_selftest_exit
+  .timer.fish11_exit 1 100 fish11_selftest_exit
 }
 
 alias fish11_selftest_exit {
@@ -371,6 +384,89 @@ alias fish11_e2e_a_ratchet {
   msg #fish11test %ce
 }
 
+; --- FCEP-1 member lifecycle: init, depart, rejoin, re-key, decrypt ---
+alias fish11_e2e_a_life_init {
+  stlog E2E-A-life-init
+  fish11_SetIniIntValue auto_rekey 1
+  fish11_SetIniIntValue auto_rekey_join 1
+  fish11_initchannel #fish11test TestB
+  var %st = $dll(%Fish11DllFile, FiSH11_GetRatchetState, #fish11test)
+  stcheck E2E-A-life-init $iif($regex(%st,/epoch=0/),1,0) state=[ $+ %st $+ ]
+}
+
+alias fish11_e2e_b_send_before {
+  var %ce = $fish11_encrypt(#fish11test, before rekey from B)
+  stlog E2E-B-life-send-before=[ $+ %ce $+ ]
+  msg #fish11test %ce
+}
+
+alias fish11_e2e_b_part {
+  stlog E2E-B-life-part
+  part #fish11test
+}
+
+alias fish11_e2e_b_join {
+  stlog E2E-B-life-join
+  join #fish11test
+}
+
+alias fish11_e2e_a_life_epoch {
+  var %st = $dll(%Fish11DllFile, FiSH11_GetRatchetState, #fish11test)
+  stcheck E2E-A-life-epoch-reset $iif($regex(%st,/epoch=0/),1,0) state=[ $+ %st $+ ]
+}
+
+alias fish11_e2e_b_state {
+  var %st = $dll(%Fish11DllFile, FiSH11_GetRatchetState, #fish11test)
+  stcheck E2E-B-life-epoch-reset $iif($regex(%st,/epoch=0/),1,0) state=[ $+ %st $+ ]
+}
+
+alias fish11_e2e_a_life_send {
+  var %ce = $fish11_encrypt(#fish11test, after rekey from A)
+  stlog E2E-A-life-send-after=[ $+ %ce $+ ]
+  msg #fish11test %ce
+}
+
+alias fish11_e2e_b_check {
+  var %st = $dll(%Fish11DllFile, FiSH11_GetRatchetState, #fish11test)
+  stcheck E2E-B-life-decrypted $iif($regex(%st,/epoch=1/),1,0) state=[ $+ %st $+ ]
+}
+
+; --- BNC playback normalization ---
+alias fish11_e2e_b_bnc_send {
+  var %enc = $fish11_encrypt(TestA, bnc replay hello)
+  stlog E2E-B-bnc-send=[ $+ %enc $+ ]
+  msg TestA %enc
+}
+
+alias fish11_e2e_a_bnc_check {
+  stcheck E2E-A-bnc-detect $iif($dll(%Fish11DllFile, FiSH11_BncDetect, znc.example.org) == znc,1,0)
+  stcheck E2E-A-bnc-detect-none $iif($dll(%Fish11DllFile, FiSH11_BncDetect, irc.libera.chat) == none,1,0)
+
+  var %raw = %Fish11BncPayload
+  if (%raw == $null) {
+    stcheck E2E-A-bnc-normalize 0 missing payload
+    return
+  }
+
+  ; psyBNC wrapper with a trailing timestamp
+  var %ob = $chr(91)
+  var %cb = $chr(93)
+  var %line = Thu Dec 27 20:52:38 :(TestB!ident@host) %raw %ob $+ 12:34:56 $+ %cb
+  var %norm = $dll(%Fish11DllFile, FiSH11_BncNormalize, %line)
+  stcheck E2E-A-bnc-normalize $iif($gettok(%norm, 1, 124) == TestB,1,0) [ $+ %norm $+ ]
+  var %dec = $dll(%Fish11DllFile, FiSH11_DecryptMsg, $gettok(%norm, 1, 124) $gettok(%norm, 2-, 124))
+  stcheck E2E-A-bnc-decrypt $iif(%dec == bnc replay hello,1,0) dec=[ $+ %dec $+ ]
+
+  ; generic "[timestamp] <nick> payload" form
+  var %norm2 = $dll(%Fish11DllFile, FiSH11_BncNormalize, %ob $+ 12:34:56 $+ %cb $+ $chr(32) $+ <TestB> $+ $chr(32) $+ %raw)
+  var %dec2 = $dll(%Fish11DllFile, FiSH11_DecryptMsg, $gettok(%norm2, 1, 124) $gettok(%norm2, 2-, 124))
+  stcheck E2E-A-bnc-generic $iif(%dec2 == bnc replay hello,1,0) [ $+ %norm2 $+ ]
+
+  ; plain playback must not be rewritten
+  var %plain = $dll(%Fish11DllFile, FiSH11_BncNormalize, %ob $+ 12:34:56 $+ %cb $+ $chr(32) $+ <TestB> $+ $chr(32) $+ hello)
+  stcheck E2E-A-bnc-plain $iif(%plain == none,1,0) [ $+ %plain $+ ]
+}
+
 alias fish11_e2e_a_ttl {
   var %ttl = $dll(%Fish11DllFile, FiSH11_GetKeyTTL, TestB)
   stcheck E2E-A-ttl $iif(%ttl isnum || %ttl == EXPIRED,1,0) ttl=[ $+ %ttl $+ ]
@@ -425,6 +521,13 @@ on ^*:TEXT:*:?: {
   if ($role == A && $nick == TestB) {
     stlog E2E-A-ack-raw=[ $+ $1- $+ ]
     var %dec = $dll(%Fish11DllFile, FiSH11_DecryptMsg, $nick $1-)
+    ; Keep the BNC replay payload for the normalization test instead of
+    ; treating it as the key-exchange ack.
+    if (%dec == bnc replay hello) {
+      set %Fish11BncPayload $1-
+      stlog E2E-A-bnc-raw=[ $+ $1- $+ ]
+      return
+    }
     stcheck E2E-A-ack $iif(%dec == ack from B,1,0) dec=[ $+ %dec $+ ]
   }
 }

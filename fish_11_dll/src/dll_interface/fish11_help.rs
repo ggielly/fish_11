@@ -25,6 +25,12 @@ dll_function_identifier!(FiSH11_Help, _data, {
         "  FiSH11_DecryptMsg <nick> <message> : decrypt a message".to_string(),
         "  FiSH11_ExchangeKey <nick> : start key exchange".to_string(),
         "  FiSH11_ProcessPublicKey <nick> <key> : process received key".to_string(),
+        "  FiSH11_InitChannelKey <#chan> <nick...> : create and distribute a channel key"
+            .to_string(),
+        "  FiSH11_RekeyChannel <#chan> <nick...> : rotate and redistribute a channel key"
+            .to_string(),
+        "  FiSH11_BncDetect <server> : detect a bouncer (znc/psybnc/bnc/none)".to_string(),
+        "  FiSH11_BncNormalize <line> : strip bouncer replay decorations".to_string(),
         "  FiSH11_TestCrypt <message> : test encryption".to_string(),
     ];
 

@@ -24,6 +24,10 @@ mod tests {
             mark_encrypted: "[encrypted]".to_string(),
             encryption_prefix: "".to_string(),
             fish_prefix: false,
+            auto_rekey: true,
+            auto_rekey_join: false,
+            bnc_network: String::new(),
+            bnc_strip_timestamps: true,
             no_fish10_legacy: true,
             key_ttl: Some(0),
         };

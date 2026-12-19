@@ -58,6 +58,16 @@ pub struct Fish11Section {
     pub key_ttl: Option<i64>,
     pub encryption_prefix: String,
     pub fish_prefix: bool,
+    /// Re-key the channel automatically when a member leaves (PART/QUIT/KICK).
+    pub auto_rekey: bool,
+    /// Re-key the channel automatically when a member joins.
+    pub auto_rekey_join: bool,
+    /// Network name to use instead of mIRC's `$network` when connected
+    /// through a bouncer (empty = keep `$network`).
+    pub bnc_network: String,
+    /// Strip bouncer playback decorations (timestamps, psyBNC wrapper)
+    /// before decrypting incoming messages.
+    pub bnc_strip_timestamps: bool,
 }
 
 impl Default for Fish11Section {
@@ -75,6 +85,10 @@ impl Default for Fish11Section {
             key_ttl: None, // None means use default (86400 seconds)
             encryption_prefix: "+FiSH".to_string(),
             fish_prefix: false,
+            auto_rekey: true,
+            auto_rekey_join: false,
+            bnc_network: String::new(),
+            bnc_strip_timestamps: true,
         }
     }
 }

@@ -14,10 +14,16 @@ on *:START: {
   .fish11_startup
 }
 
-; Keep the DLL's notion of the current network in sync with mIRC.
+; Keep the DLL's notion of the current network in sync with mIRC, and let a
+; bouncer connection use the real network name for key lookup.
 on *:CONNECT: {
   if (%Fish11DllFile == $null) return
-  noop $dll(%Fish11DllFile, FiSH11_SetNetwork, $network)
+  var %bnc = $dll(%Fish11DllFile, FiSH11_BncDetect, $server)
+  set %Fish11BncDetected $iif(%bnc == none, 0, 1)
+  if (%bnc != none) echo $color(Mode text) -at *** FiSH_11: bouncer detected (%bnc) on $server
+  var %net = $fish11_GetIniValue(bnc_network)
+  if (%net == $null) %net = $network
+  if (%net != $null) noop $dll(%Fish11DllFile, FiSH11_SetNetwork, %net)
 }
 
 alias fish11_startup {
@@ -986,6 +992,14 @@ alias -l fish11_try_decrypt {
   var %target = $1
   var %message = $2-
 
+  ; Bouncer replay: strip timestamps / psyBNC wrappers and recover the real
+  ; sender before looking for an encryption prefix.
+  var %bnc = $fish11_bnc_normalize(%target, %message)
+  if (%bnc != $null) {
+    %target = $gettok(%bnc, 1, 32)
+    %message = $gettok(%bnc, 2-, 32)
+  }
+
   ; Check if process_incoming is enabled
   var %process_incoming = $dll(%Fish11DllFile, INI_GetBool, process_incoming 1)
   if (%process_incoming == 0) return %message
@@ -1021,6 +1035,17 @@ alias -l fish11_try_decrypt {
 
 alias -l fish11_try_decrypt_incoming { return $fish11_try_decrypt($1, $2-) }
 alias -l fish11_try_decrypt_channel { return $fish11_try_decrypt($1, $2-) }
+
+; Normalizes bouncer playback decorations. Returns "<nick> <payload>" or
+; $null when the line has nothing to normalize.
+alias -l fish11_bnc_normalize {
+  if ($fish11_GetIniBoolValue(bnc_strip_timestamps 1) != 1) return
+  var %r = $dll(%Fish11DllFile, FiSH11_BncNormalize, $2-)
+  if ((%r == none) || ($left(%r, 6) == Error:)) return
+  var %n = $gettok(%r, 1, 124)
+  if (%n == $null) %n = $1
+  return $+($n, $chr(32), $gettok(%r, 2-, 124))
+}
 
 
 ; === INCOMING PRIVATE MESSAGES ===
@@ -1194,9 +1219,21 @@ alias fdec { fish11_decrypt_msg $1- }
 
 ; === CHANNEL JOIN HANDLING ===
 on *:JOIN:#:{
-  ; Only process our own joins
-  if ($nick != $me) return
-  
+  ; Member addition: a new member cannot read the channel until they get the
+  ; current key. Re-keying is opt-in (auto_rekey_join) to avoid re-key storms
+  ; during netsplit rejoins.
+  if ($nick != $me) {
+    if ($fish11_GetIniBoolValue(auto_rekey_join 0) != 1) return
+    if ($dll(%Fish11DllFile, FiSH11_HasRatchetChannelKey, $chan) != 1) return
+    var %peerkey = $dll(%Fish11DllFile, FiSH11_FileGetKey, $nick)
+    if (!$fish11_isvalidkey(%peerkey)) {
+      echo $color(Mode text) -at *** FiSH_11 FCEP-1: $nick joined $chan - establish a key with /fish11_X25519_INIT $nick to include them in the channel encryption
+      return
+    }
+    fish11_maybe_rekey $chan join $nick
+    return
+  }
+
   ; Get channel key if it exists
   var %theKey = $dll(%Fish11DllFile, FiSH11_FileGetKey, $chan)
   if ($fish11_isvalidkey(%theKey)) {
@@ -1296,16 +1333,24 @@ alias fish11_initchannel {
   noop $dll(%Fish11DllFile, FiSH11_SetNickname, $me)
 
   var %result = $dll(%Fish11DllFile, FiSH11_InitChannelKey, %channel %members)
-  
+
   if ($left(%result, 6) == Error:) {
     echo $color(Error) -at *** FiSH_11 FCEP-1 ERROR: %result
     return
   }
-  
+
+  fish11_exec_distribution %result
+}
+
+; Executes the distribution commands returned by the DLL.
+; Only /notice commands are ever executed: the raw DLL string is parsed
+; field by field and never run as a command.
+alias fish11_exec_distribution {
+  var %result = $1-
   var %num_parts = $numtok(%result, 124)
   var %i = 1
   var %has_commands = 0
-  
+
   while (%i <= %num_parts) {
     var %part = $gettok(%result, %i, 124)
     ; The DLL joins commands with " | ": trim the surrounding spaces
@@ -1313,8 +1358,6 @@ alias fish11_initchannel {
     %part = $gettok(%part, 1-, 32)
     if ($left(%part, 1) == /) {
       if ($gettok(%part, 1, 32) == /notice) {
-        ; Execute only the expected /notice command: the raw string from
-        ; the DLL is never run as a command.
         var %dest = $gettok(%part, 2, 32)
         var %payload = $gettok(%part, 3-, 32)
         if ($left(%payload, 1) == :) { var %payload = $right(%payload, $calc($len(%payload) - 1)) }
@@ -1330,10 +1373,147 @@ alias fish11_initchannel {
     }
     inc %i
   }
-  
+
   if (!%has_commands) {
     echo $color(Error) -at *** FiSH_11 FCEP-1 ERROR: No distribution commands generated
   }
+}
+
+; === FCEP-1 MEMBER LIFECYCLE / RE-KEYING ===
+; A channel key shared with a member who later leaves is not forward-secret:
+; the next ratchet key is derived from the current one, so a departed member
+; who still sees the traffic could follow it. FCEP-1 requires the coordinator
+; to re-key when membership changes. Departure re-keying is on by default;
+; re-keying on join is opt-in (auto_rekey_join) because netsplit rejoins can
+; otherwise cause a re-key storm.
+
+on *:PART:#:{
+  if ($nick == $me) return
+  fish11_maybe_rekey $chan part $nick
+}
+
+on *:KICK:#:{
+  if ($knick == $me) {
+    echo $color(Error) -at *** FiSH_11 FCEP-1: you were kicked from $chan - the channel key is kept locally; re-key after rejoining
+    return
+  }
+  fish11_maybe_rekey $chan kick $knick
+}
+
+on *:QUIT:{
+  if ($nick == $me) return
+  ; The quitter has already left the channels: inspect every channel we are
+  ; on and re-key those that still hold a ratchet key and where we have a
+  ; pairwise key with the quitter (the only way they could have the key).
+  var %i = 1
+  while ($chan(%i) != $null) {
+    fish11_maybe_rekey $chan(%i) quit $nick
+    inc %i
+  }
+}
+
+; Schedules a debounced re-key (one pending timer, five seconds) so a burst of
+; PART/QUIT events (netsplit) results in a single re-key per channel.
+alias fish11_maybe_rekey {
+  var %chan = $1
+  var %event = $2
+  var %who = $3
+  if (%chan == $null || %who == $null) return
+  if ($dll(%Fish11DllFile, FiSH11_HasRatchetChannelKey, %chan) != 1) return
+  if ($fish11_GetIniBoolValue(auto_rekey 1) != 1) return
+  ; If we have no pairwise key with %who, we never gave them the channel key.
+  var %peerkey = $dll(%Fish11DllFile, FiSH11_FileGetKey, %who)
+  if (!$fish11_isvalidkey(%peerkey)) return
+  if (!$hget(fish11.rekey.pending)) hmake fish11.rekey.pending 10
+  hadd fish11.rekey.pending %chan 1
+  .timer.fish11rekey 1 5 fish11_rekey_pending
+}
+
+alias fish11_rekey_pending {
+  var %chan = $hget(fish11.rekey.pending, 1).item
+  while (%chan != $null) {
+    hdel fish11.rekey.pending %chan
+    fish11_rekey_auto %chan
+    %chan = $hget(fish11.rekey.pending, 1).item
+  }
+}
+
+; Re-keys a channel with every current member we have a pairwise key with.
+alias fish11_rekey_auto {
+  var %chan = $1
+  if (%chan == $null) return
+  ; Still on the channel? (a PART/QUIT may have removed it meanwhile)
+  if ($nick(%chan, $me) == $null) return
+  if ($dll(%Fish11DllFile, FiSH11_HasRatchetChannelKey, %chan) != 1) return
+
+  var %members = $null
+  var %missing = $null
+  var %i = 1
+  while ($nick(%chan, %i) != $null) {
+    var %n = $nick(%chan, %i)
+    if (%n != $me) {
+      var %pk = $dll(%Fish11DllFile, FiSH11_FileGetKey, %n)
+      if ($fish11_isvalidkey(%pk)) {
+        %members = $iif(%members == $null, %n, %members %n)
+      }
+      else {
+        %missing = $iif(%missing == $null, %n, %missing %n)
+      }
+    }
+    inc %i
+  }
+
+  if (%members == $null) {
+    echo $color(Error) -at *** FiSH_11 FCEP-1: cannot re-key %chan - no remaining member has a pre-shared key with you
+    return
+  }
+  if (%missing != $null) {
+    echo $color(Error) -at *** FiSH_11 FCEP-1: WARNING - %missing will not receive the new key (no pre-shared key)
+  }
+  fish11_rekey_now %chan %members
+}
+
+; Rotates the channel key and distributes it. Shared by the automatic
+; handlers and the /fish11_rekey command.
+alias fish11_rekey_now {
+  var %chan = $1
+  var %members = $2-
+  if (%chan == $null || %members == $null) return
+  noop $dll(%Fish11DllFile, FiSH11_SetNickname, $me)
+  var %result = $dll(%Fish11DllFile, FiSH11_RekeyChannel, %chan %members)
+  if ($left(%result, 6) == Error:) {
+    echo $color(Error) -at *** FiSH_11 FCEP-1 ERROR: %result
+    return
+  }
+  fish11_exec_distribution %result
+}
+
+; Manual re-key. With no member list, includes every member of the channel.
+; Usage: /fish11_rekey <#channel> [nick1 nick2 ...]
+alias fish11_rekey {
+  if ($1 == $null) {
+    echo $color(Error) -at *** FiSH_11 FCEP-1: Usage: /fish11_rekey <#channel> [nick1 nick2 ...]
+    return
+  }
+  var %chan = $1
+  if (!$regex(%chan, /^[#&]/)) {
+    echo $color(Error) -at *** FiSH_11 FCEP-1 ERROR: Invalid channel name %chan (must start with # or &)
+    return
+  }
+  var %members = $2-
+  if (%members == $null) {
+    var %i = 1
+    while ($nick(%chan, %i) != $null) {
+      var %n = $nick(%chan, %i)
+      if (%n != $me) { %members = $iif(%members == $null, %n, %members %n) }
+      inc %i
+    }
+  }
+  if (%members == $null) {
+    echo $color(Error) -at *** FiSH_11 FCEP-1: no members to re-key %chan with
+    return
+  }
+  fish11_rekey_now %chan %members
 }
 
 ; Shorthand aliases for channel encryption
@@ -1406,6 +1586,8 @@ alias fish11_show_channel_key_info {
   aline @FiSH-ChannelInfo Manual Key: $iif(%hasManualKey == 1, Set, Not set)
   aline @FiSH-ChannelInfo FCEP/Ratchet Key: $iif(%hasRatchetKey == 1, Set, Not set)
   aline @FiSH-ChannelInfo Topic Encryption: $iif(%encryptTopic == 1, Enabled, Disabled)
+  aline @FiSH-ChannelInfo Auto re-key (departure): $iif($fish11_GetIniBoolValue(auto_rekey 1) == 1, Enabled, Disabled)
+  aline @FiSH-ChannelInfo Auto re-key (join): $iif($fish11_GetIniBoolValue(auto_rekey_join 0) == 1, Enabled, Disabled)
   aline @FiSH-ChannelInfo $chr(160)
 
   if (%hasManualKey == 1 || %hasRatchetKey == 1) {
@@ -1835,6 +2017,7 @@ menu channel {
   .Add a channel key encryption
   ..Manual key : fish11_set_manual_key_dialog $chan
   ..FCEP-1 key : fish11_init_fcep_dialog $chan
+  .Re-key channel (FCEP-1) : fish11_rekey $chan
   .Encrypt topic
   ..Enable topic encryption :fish11_SetChannelIniValue $chan encrypt_topic 1
   ..Disable topic encryption :fish11_SetChannelIniValue $chan encrypt_topic 0
@@ -2059,6 +2242,19 @@ menu status,channel,nicklist,query {
   ..Encrypt ACTION [Status]
   ...Enable :fish11_SetIniIntValue encrypt_action 1
   ...Disable :fish11_SetIniIntValue encrypt_action 0
+  ..Auto re-key on member departure [Status]
+  ...Enable :fish11_SetIniIntValue auto_rekey 1
+  ...Disable :fish11_SetIniIntValue auto_rekey 0
+  ..Auto re-key on member join [Status]
+  ...Enable :fish11_SetIniIntValue auto_rekey_join 1
+  ...Disable :fish11_SetIniIntValue auto_rekey_join 0
+  ..BNC network override... :{
+    var %net = $?="Network name used through a bouncer:"
+    if (%net != $null) fish11_SetIniValue bnc_network %net
+  }
+  ..Strip BNC playback timestamps [Status]
+  ...Enable :fish11_SetIniIntValue bnc_strip_timestamps 1
+  ...Disable :fish11_SetIniIntValue bnc_strip_timestamps 0
   ..No legacy FiSH 10 [Status]
   ...Enable :fish11_SetIniIntValue no_fish10_legacy 1
   ...Disable :fish11_SetIniIntValue no_fish10_legacy 0
@@ -2292,6 +2488,12 @@ alias fish11_help {
   echo $color(Mode text) -at *** FiSH_11 FCEP-1 (Channel Encryption v1) commands:
   echo $color(Mode text) -at *** /fish11_initchannel <#channel> <nick1> [nick2] ... - Initialize encrypted channel
   echo $color(Mode text) -at ***   Shorthand: /fcep or /chankey
+  echo $color(Mode text) -at *** /fish11_rekey <#channel> [nick1 ...] - Rotate the channel key (default: all members)
+  echo $color(Mode text) -at $chr(160)
+  echo $color(Mode text) -at *** FiSH_11 BNC (bouncer) support:
+  echo $color(Mode text) -at ***   Bouncers are detected on connect (ZNC, psyBNC, generic BNC).
+  echo $color(Mode text) -at ***   Network used for keys: bnc_network setting, else $network.
+  echo $color(Mode text) -at ***   Playback timestamps/psyBNC wrappers are stripped before decryption.
 
   echo $color(Mode text) -at $chr(160)
   echo $color(Mode text) -at *** FiSH_11 Incoming Decryption:

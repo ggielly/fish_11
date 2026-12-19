@@ -28,6 +28,7 @@ pub mod utils;
 #[macro_use]
 pub mod logging_macros;
 pub mod channel_encryption;
+pub mod bnc;
 #[cfg(windows)]
 pub mod engine_registration;
 pub mod unified_error;

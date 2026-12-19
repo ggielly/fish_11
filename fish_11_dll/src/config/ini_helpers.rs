@@ -101,6 +101,18 @@ pub fn load_fish11_section(ini: &Ini, sections: &HashMap<String, String>) -> Fis
         if let Some(v) = ini.get_from(Some(section), "fish_prefix") {
             fish11.fish_prefix = parse_bool(v);
         }
+        if let Some(v) = ini.get_from(Some(section), "auto_rekey") {
+            fish11.auto_rekey = parse_bool(v);
+        }
+        if let Some(v) = ini.get_from(Some(section), "auto_rekey_join") {
+            fish11.auto_rekey_join = parse_bool(v);
+        }
+        if let Some(v) = ini.get_from(Some(section), "bnc_network") {
+            fish11.bnc_network = v.to_string();
+        }
+        if let Some(v) = ini.get_from(Some(section), "bnc_strip_timestamps") {
+            fish11.bnc_strip_timestamps = parse_bool(v);
+        }
         if let Some(v) = ini.get_from(Some(section), "nickname") {
             fish11.nickname = v.to_string();
         }
@@ -126,6 +138,10 @@ pub fn save_fish11_section(ini: &mut Ini, fish11: &Fish11Section) {
     ini.with_section(Some("FiSH11"))
         .set("encryption_prefix", fish11.encryption_prefix.as_str())
         .set("fish_prefix", fish11.fish_prefix.to_string().as_str())
+        .set("auto_rekey", fish11.auto_rekey.to_string().as_str())
+        .set("auto_rekey_join", fish11.auto_rekey_join.to_string().as_str())
+        .set("bnc_network", fish11.bnc_network.as_str())
+        .set("bnc_strip_timestamps", fish11.bnc_strip_timestamps.to_string().as_str())
         .set("nickname", fish11.nickname.as_str());
 }
 

@@ -8,10 +8,10 @@ import socket
 import threading
 import time
 
-HOST = "127.0.0.1"
-PORT = 6667
+HOST = os.environ.get("FISH11_IRCD_HOST", "127.0.0.1")
+PORT = int(os.environ.get("FISH11_IRCD_PORT", "6667"))
 BASE = os.path.dirname(os.path.abspath(__file__))
-LOG = os.path.join(BASE, "ircd.log")
+LOG = os.environ.get("FISH11_IRCD_LOG", os.path.join(BASE, "ircd.log"))
 
 lock = threading.Lock()
 clients = {}   # conn -> dict(nick, user, channels:set)

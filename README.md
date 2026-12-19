@@ -21,6 +21,8 @@ FiSH_11 is an IRC encryption plugin/addon, fully written in Rust without externa
 - [x] Configuration persistence and key management (`fish_11.ini`)
 - [x] Read and write the `fish_11.ini` config file
 - [x] Topic encryption with manual password
+- [x] FCEP-1 channel member lifecycle : automatic re-keying on PART/QUIT/KICK (and optionally on JOIN), manual `/fish11_rekey` - see [docs/CHANNEL_MEMBER_LIFECYCLE.md](./docs/CHANNEL_MEMBER_LIFECYCLE.md)
+- [x] BNC (bouncer) support : bouncer detection, network override and playback normalization - see [docs/BNC_SUPPORT.md](./docs/BNC_SUPPORT.md)
 
 #### Other OS binary
 
@@ -46,7 +48,7 @@ FiSH_11 is an IRC encryption plugin/addon, fully written in Rust without externa
 - [x] cross-platform library : mature the `fish_11_core` library and provide stable C-APIs for easy integration on Linux and other systems
 - [x] WiP : refactor the logging engine for fish11_core, fish11_dll and fish11_inject
 - [x] WiP : master password : implement an option to encrypt the `fish_11.ini` key storage file with a user-provided master password 
-- [ ] irc bnc parsing/detection support
+- [x] irc bnc parsing/detection support
 
 ### Current limitations
 
@@ -76,6 +78,8 @@ This is a list of desired features and improvements. Contributions are welcome !
 - **[DLL API reference](./docs/API_REFERENCE.md)**: a detailed reference for all functions exported by the DLL.
 - **[CLI reference](./docs/CLI_REFERENCE.md)**: guide for the command-line interface tool.
 - **[FCEP-1 protocol](./docs/FCEP-1.md)**: technical details of the channel encryption protocol.
+- **[Channel member lifecycle](./docs/CHANNEL_MEMBER_LIFECYCLE.md)**: re-keying on member departure/join and its settings.
+- **[BNC support](./docs/BNC_SUPPORT.md)**: bouncer detection, network override and playback normalization.
 - **[Fuzzing guide](./fuzz/README.md)**: instructions for running security fuzz tests (requires Linux/WSL).
 
 ## Contributing

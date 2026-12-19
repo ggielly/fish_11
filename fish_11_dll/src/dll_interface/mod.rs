@@ -1,4 +1,4 @@
-pub use crate::channel_encryption::init_key::FiSH11_InitChannelKey;
+pub use crate::channel_encryption::init_key::{FiSH11_InitChannelKey, FiSH11_RekeyChannel};
 pub use crate::channel_encryption::process_key::FiSH11_ProcessChannelKey;
 pub use crate::crypto::dh1080::{
     FiSH10_DH1080_ComputeSecret, FiSH10_DH1080_GenerateKeyPair, FiSH10_DH1080_SetKey,
@@ -6,6 +6,7 @@ pub use crate::crypto::dh1080::{
 use crate::log_error;
 
 mod fish11_coreversion;
+mod fish11_bnc;
 mod fish11_decryptmsg;
 mod fish11_encryptmsg;
 mod fish11_filedelkey;
@@ -40,6 +41,7 @@ pub use fish_10::fish10_register_engine::{
 };
 pub use fish_10::fish10_setkey::FiSH10_SetKey;
 pub use fish_10::fish10_settopic::{FiSH10_GetTopic, FiSH10_RemoveTopic, FiSH10_SetTopic};
+pub use fish11_bnc::{FiSH11_BncDetect, FiSH11_BncNormalize};
 pub use fish11_getencryptionstats::FiSH11_GetEncryptionStats;
 pub use fish11_getkeyttl::FiSH11_GetKeyTTL;
 pub use fish11_getratchetstate::FiSH11_GetRatchetState;

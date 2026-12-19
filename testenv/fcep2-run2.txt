@@ -1,0 +1,58 @@
+configured C:\Users\Guillaume\AppData\Local\Temp\opencode\fish11-mirc-test\mircA
+configured C:\Users\Guillaume\AppData\Local\Temp\opencode\fish11-mirc-test\mircA_clone
+######## C:\Users\Guillaume\AppData\Local\Temp\opencode\fish11-mirc-test\mircA\selftest-A.log
+STEP start mircexe=[C:\Users\Guillaume\AppData\Local\Temp\opencode\fish11-mirc-test\mircA\mirc.exe]
+STEP connect
+===== SELFTEST START 19/12/2026 18:59:15 mIRC 7.82 =====
+PASS MasterKeyUnlock :: 1
+AFTER-UNLOCK isunlocked=[1] status=[unlocked]
+SECTION fcep2
+PASS FCEP2-InitDevice :: OK 730114166080c8160268898818d58071 89bb3943b2342e337d23bae715b8ee6d911bba670a362521842e7075bd73b48f
+PASS FCEP2-GenKP :: type=[KEYPACKAGE]
+PASS FCEP2-Pool :: POOL_FILLED count=3 ready=4
+PASS FCEP2-RequestKP :: len=[1711]
+PASS FCEP2-CreateGroup :: head=[GROUP_CREATEDW9ehoo6EIJeQvLC/70hTBg==NONENONE]
+PASS FCEP2-Encrypt :: head=[+FCEP2 A W9ehoo6EIJeQvLC_70hTBg AAEAAhBb]
+PASS FCEP2-DecryptOwnRejected :: head=[Error: processing error: MLS error: Failed to process messag]
+PASS FCEP2-ProcessMsg :: head=[CONTROL Ack from TestA]
+PASS FCEP2-State :: STATE channel=#fcep2test group_id=5bd7a1a28e84209790bcb0bfef485306 epoch=0 in_conflict=0
+PASS FCEP2-Policy :: POLICY_SET #fcep2test ALWAYS
+PASS FCEP2-Diag :: head=[DIAGNOSTICS 3 | 17:59:17 policy set to ALWAYS | 17:59:17 enc]
+PASS FCEP2-Export :: len=[283]
+PASS FCEP2-Import :: IMPORTED epoch=0 members=1
+PASS FCEP2-Sync :: head=[SYNC_REQUEST +FCEP2 S lEPXxuPfKQ-yGovurocl6Q I2ZjZ]
+PASS FCEP2-Propose :: PROPOSAL_CACHED 08b83e604a45416dffbaee1278127a18 pending=0
+PASS FCEP2-Commit :: head=[COMMIT_SENT epoch=1]
+PASS FCEP2-Trust :: OK trust updated for 00000000000000000000000000000000
+===== SELFTEST END 19/12/2026 18:59:17 =====
+E2E-got-kp from=[TestB] len=[422]
+PASS E2E-A-create :: head=[GROUP_CREATEDWAbweakU2y53Iv3UFSrfAg==+FCEP2 F RHqRwko5ZJqC]
+E2E-A-appmsg=[+FCEP2 A WAbweakU2y53Iv3UFSrfAg AAEAAhBYBvB5qRTbLn]
+===== EXIT 19/12/2026 19:00:32 =====
+######## C:\Users\Guillaume\AppData\Local\Temp\opencode\fish11-mirc-test\mircA_clone\selftest-B.log
+STEP start mircexe=[C:\Users\Guillaume\AppData\Local\Temp\opencode\fish11-mirc-test\mircA_clone\mirc.exe]
+STEP connect
+===== SELFTEST START 19/12/2026 18:59:15 mIRC 7.82 =====
+PASS MasterKeyUnlock :: 1
+AFTER-UNLOCK isunlocked=[1] status=[unlocked]
+SECTION fcep2
+PASS FCEP2-InitDevice :: OK ae8d0f447027326aa7907ec445992066 59237871cc1609f47375241a64b22ef936b76514cc5c9844adf552331a18f50d
+PASS FCEP2-GenKP :: type=[KEYPACKAGE]
+PASS FCEP2-Pool :: POOL_FILLED count=3 ready=4
+PASS FCEP2-RequestKP :: len=[1711]
+PASS FCEP2-CreateGroup :: head=[GROUP_CREATEDQllgwZ+h4R/Rp6XC1Q6NcA==NONENONE]
+PASS FCEP2-Encrypt :: head=[+FCEP2 A QllgwZ-h4R_Rp6XC1Q6NcA AAEAAhBC]
+PASS FCEP2-DecryptOwnRejected :: head=[Error: processing error: MLS error: Failed to process messag]
+PASS FCEP2-ProcessMsg :: head=[CONTROL Ack from TestA]
+PASS FCEP2-State :: STATE channel=#fcep2test group_id=425960c19fa1e11fd1a7a5c2d50e8d70 epoch=0 in_conflict=0
+PASS FCEP2-Policy :: POLICY_SET #fcep2test ALWAYS
+PASS FCEP2-Diag :: head=[DIAGNOSTICS 3 | 17:59:17 policy set to ALWAYS | 17:59:17 enc]
+PASS FCEP2-Export :: len=[283]
+PASS FCEP2-Import :: IMPORTED epoch=0 members=1
+PASS FCEP2-Sync :: head=[SYNC_REQUEST +FCEP2 S N4DvYalm8cUY0HGMVvP_GA I2ZjZ]
+PASS FCEP2-Propose :: PROPOSAL_CACHED b42900b34d60ccd6efe3f30dba2a30c3 pending=0
+PASS FCEP2-Commit :: head=[COMMIT_SENT epoch=1]
+PASS FCEP2-Trust :: OK trust updated for 00000000000000000000000000000000
+===== SELFTEST END 19/12/2026 18:59:17 =====
+E2E-B-sending-kp len=[422]
+===== EXIT 19/12/2026 19:00:32 =====
