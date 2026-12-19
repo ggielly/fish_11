@@ -165,6 +165,14 @@ pub fn compute_dh1080_shared_secret(
     dh1080::compute_dh1080_shared_secret(private_key, other_public_key)
 }
 
+/// Compute shared secret using DH1080 from zeroizing private key bytes
+pub fn compute_dh1080_shared_secret_bytes(
+    private_key_bytes: &[u8],
+    other_public_key: &str,
+) -> Result<String, DllError> {
+    dh1080::compute_dh1080_shared_secret_bytes(private_key_bytes, other_public_key)
+}
+
 /// Parse DH1080 public key
 pub fn parse_dh1080_public_key(key_str: &str) -> Result<Vec<u8>, DllError> {
     dh1080::dh1080_base64_decode(key_str)

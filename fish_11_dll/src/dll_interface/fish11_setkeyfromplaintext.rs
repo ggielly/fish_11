@@ -3,11 +3,11 @@
 use std::ffi::c_char;
 use std::os::raw::c_int;
 
-use hkdf::Hkdf;
-use sha2::Sha256;
-
 use crate::platform_types::{BOOL, HWND};
 use crate::unified_error::DllError;
+use crate::utils::key_derivation::{
+    MIN_PASSWORD_LEN, SHARED_KDF_V1_LEGACY_HKDF, derive_shared_password_key,
+};
 use crate::utils::normalize_nick;
 use crate::{buffer_utils, config, dll_function_identifier, log_debug};
 
@@ -39,11 +39,13 @@ dll_function_identifier!(FiSH11_SetKeyFromPlaintext, data, {
         return Err(DllError::MissingParameter("plaintext_key".to_string()));
     }
 
-    // Validate minimum key length for security
-    if plaintext_key.len() < 8 {
+    // Validate minimum key length for security. The derivation is a fast KDF
+    // (see utils::key_derivation), so short shared passwords are cheap to
+    // brute force.
+    if plaintext_key.len() < MIN_PASSWORD_LEN {
         return Err(DllError::InvalidInput {
             param: "plaintext_key".to_string(),
-            reason: "plaintext key must be at least 8 characters".to_string(),
+            reason: format!("plaintext key must be at least {} characters", MIN_PASSWORD_LEN),
         });
     }
 
@@ -55,13 +57,17 @@ dll_function_identifier!(FiSH11_SetKeyFromPlaintext, data, {
         plaintext_key.len()
     );
 
-    // Derive a 32-byte key from the plaintext password using HKDF-SHA256.
-    // Use network:target as salt to ensure unique keys for different contexts.
+    // Derive a 32-byte key from the plaintext password.
+    // Use network:target as context/salt to ensure unique keys for different
+    // contexts.
+    //
+    // COMPATIBILITY: V1 (HKDF-SHA256) is byte-for-byte the historical
+    // derivation and must remain the default so that other FiSH clients can
+    // interoperate. The hardened V2 (PBKDF2) helper in utils::key_derivation
+    // can only be enabled explicitly when both peers agree on it.
     let salt = format!("{}:{}", network.unwrap_or("default"), nickname);
-    let hk = Hkdf::<Sha256>::new(Some(salt.as_bytes()), plaintext_key.as_bytes());
-    let mut derived_key = [0u8; 32];
-
-    hk.expand(&[], &mut derived_key).map_err(|_| DllError::KeyDerivationFailed)?;
+    let derived_key =
+        derive_shared_password_key(plaintext_key, salt.as_bytes(), SHARED_KDF_V1_LEGACY_HKDF)?;
 
     #[cfg(debug_assertions)]
     log_debug!("Key derived successfully, storing...");

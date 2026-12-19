@@ -37,6 +37,14 @@ fn fish10_decrypt_msg_impl(input_str: &str) -> Result<String, DllError> {
         log_debug!("FiSH10: stripped +OK prefix from legacy encrypted message");
     }
 
+    // Reject empty payloads early instead of silently "decrypting" to "".
+    if encrypted_message.is_empty() {
+        return Err(DllError::InvalidInput {
+            param: "message".to_string(),
+            reason: "empty legacy ciphertext".to_string(),
+        });
+    }
+
     // Check if this is a legacy target
     if !legacy::is_legacy_target(&target) {
         return Err(DllError::LegacyError {

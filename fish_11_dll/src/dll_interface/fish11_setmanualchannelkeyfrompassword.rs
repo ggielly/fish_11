@@ -6,10 +6,16 @@ use crate::unified_error::{DllError, DllResult};
 use crate::{buffer_utils, config, dll_function_identifier, log_debug};
 
 // Sets a manual channel key from a password or short key.
-// This function accepts keys of any length and securely expands them to 32 bytes
-// using a key derivation function (HKDF with SHA-256).
+// This function expands keys of at least MIN_PASSWORD_LEN characters to 32
+// bytes using a key derivation function (HKDF with SHA-256).
 //
-// Input format: <#channel> <key_of_any_length>
+// SECURITY: HKDF is a fast KDF with a fixed salt, so it does not resist
+// offline brute force of low-entropy passwords. Argon2id is not available in
+// this crate (it lives in fish_11_core and is not re-exported); if it becomes
+// available here, this local-only path should switch to it. A minimum length
+// of 12 is enforced in the meantime.
+//
+// Input format: <#channel> <key>
 //
 // Returns: Success message or error
 
@@ -26,6 +32,17 @@ dll_function_identifier!(FiSH11_SetManualChannelKeyFromPassword, data, {
 
     let channel_name = parts[0];
     let key_material = parts[1];
+
+    // SECURITY: fast KDF -> require a minimum length. Never log the key.
+    if key_material.len() < crate::utils::key_derivation::MIN_PASSWORD_LEN {
+        return Err(DllError::InvalidInput {
+            param: "key".to_string(),
+            reason: format!(
+                "key must be at least {} characters",
+                crate::utils::key_derivation::MIN_PASSWORD_LEN
+            ),
+        });
+    }
 
     // Validate channel name format
     if !channel_name.starts_with('#') && !channel_name.starts_with('&') {
@@ -100,12 +117,21 @@ mod tests {
     }
 
     #[test]
-    fn test_set_manual_channel_key_from_password_short() {
-        let input = "#test mypassword";
+    fn test_set_manual_channel_key_from_password_valid() {
+        let input = "#test mypassword12";
         let (code, msg) = call_set_manual_channel_key_from_password(&input, 256);
 
         assert_eq!(code, crate::dll_interface::MIRC_IDENTIFIER);
         assert!(msg.to_lowercase().contains("manual channel key set"));
+    }
+
+    #[test]
+    fn test_set_manual_channel_key_from_password_rejects_short_key() {
+        let input = "#test short";
+        let (code, msg) = call_set_manual_channel_key_from_password(&input, 256);
+
+        assert_eq!(code, MIRC_COMMAND);
+        assert!(msg.to_lowercase().contains("at least"));
     }
 
     #[test]
@@ -120,7 +146,7 @@ mod tests {
 
     #[test]
     fn test_set_manual_channel_key_from_password_invalid_channel() {
-        let input = "invalid mypassword";
+        let input = "invalid mypassword12";
         let (code, msg) = call_set_manual_channel_key_from_password(&input, 256);
 
         assert_eq!(code, MIRC_COMMAND);
