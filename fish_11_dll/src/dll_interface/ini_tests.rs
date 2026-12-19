@@ -104,8 +104,8 @@ mod tests {
     fn test_ini_getbool_empty_input() {
         setup_test_config();
         let (result_code, msg) = call_dll_function(INI_GetBool as _, "");
-        // Should return error message (MIRC_COMMAND with raw error text)
-        assert_eq!(result_code, crate::dll_interface::MIRC_COMMAND);
+        // Should return error message (MIRC_IDENTIFIER with raw error text)
+        assert_eq!(result_code, crate::dll_interface::MIRC_IDENTIFIER);
         // Empty input results in "invalid input" or "null pointer" error
         assert!(
             msg.to_lowercase().contains("invalid")
@@ -191,8 +191,9 @@ mod tests {
     #[test]
     fn test_ini_setstring_unknown_key() {
         setup_test_config();
-        let (_, result) = call_dll_function(INI_SetString as _, "unknown_key some_value");
-        assert!(result.contains("set successfully"));
+        let (code, result) = call_dll_function(INI_SetString as _, "unknown_key some_value");
+        assert_eq!(code, crate::dll_interface::MIRC_IDENTIFIER);
+        assert!(result.to_lowercase().contains("unknown"));
     }
 
     // INI_SetInt Tests
@@ -222,8 +223,8 @@ mod tests {
     fn test_ini_setint_invalid_value() {
         setup_test_config();
         let (result_code, result) = call_dll_function(INI_SetInt as _, "mark_position invalid");
-        // InvalidInput is classified as non-fatal by to_mirc_response → MIRC_COMMAND (not MIRC_ERROR)
-        assert_eq!(result_code, crate::dll_interface::MIRC_COMMAND);
+        // InvalidInput is classified as non-fatal by to_mirc_response → MIRC_IDENTIFIER (not MIRC_ERROR)
+        assert_eq!(result_code, crate::dll_interface::MIRC_IDENTIFIER);
         assert!(result.to_lowercase().contains("invalid"));
     }
 }

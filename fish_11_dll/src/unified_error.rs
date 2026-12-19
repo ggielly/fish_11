@@ -12,7 +12,7 @@ use thiserror::Error;
 
 use crate::buffer_utils;
 use crate::buffer_utils::BufferError;
-use crate::dll_interface::{MIRC_COMMAND, MIRC_HALT};
+use crate::dll_interface::{MIRC_HALT, MIRC_IDENTIFIER};
 pub use crate::error::FishError;
 
 /// Unified error type for all DLL operations
@@ -292,11 +292,15 @@ impl DllError {
                 let buf_size = crate::dll_interface::get_buffer_size();
                 let _ = buffer_utils::write_cstring_to_buffer(data, buf_size, &cstring);
             }
-            return MIRC_COMMAND;
+            // MIRC_IDENTIFIER so that $dll() receives the text: returning
+            // MIRC_COMMAND would make mIRC execute "KEY_EXPIRED <nick>" as a command.
+            return MIRC_IDENTIFIER;
         }
 
-        // Write error message to mIRC buffer (using thiserror-generated Display)
-        let error_msg = self.to_string();
+        // Write error message to mIRC buffer (using thiserror-generated Display).
+        // mIRC scripts detect failures with $left(%result, 6) == Error:, so the
+        // prefix is part of the public DLL contract.
+        let error_msg = format!("Error: {}", self);
         match std::ffi::CString::new(error_msg) {
             Ok(cstring) => {
                 let buf_size = crate::dll_interface::get_buffer_size();
@@ -318,8 +322,9 @@ impl DllError {
             | DllError::Internal(_)
             | DllError::InvalidBufferSize { .. } => MIRC_HALT,
 
-            // Non-fatal errors (command executed, but with error message)
-            _ => MIRC_COMMAND,
+            // Non-fatal errors: return the message as an identifier value so
+            // the script can display it (MIRC_COMMAND would execute it).
+            _ => MIRC_IDENTIFIER,
         }
     }
 

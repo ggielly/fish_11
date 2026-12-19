@@ -184,7 +184,7 @@ mod tests {
         crate::dll_interface::restore_buffer_size_for_test(prev);
 
         // Empty input is reported as an error response, never a crash.
-        assert_eq!(code, crate::dll_interface::MIRC_COMMAND);
+        assert_eq!(code, crate::dll_interface::MIRC_IDENTIFIER);
     }
 
     #[test]

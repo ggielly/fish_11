@@ -103,7 +103,7 @@ pub fn call_set_manual_channel_key(input: &str, buffer_size: usize) -> (c_int, S
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dll_interface::MIRC_COMMAND;
+    use crate::dll_interface::MIRC_IDENTIFIER;
 
     #[test]
     fn test_set_manual_channel_key_normal() {
@@ -124,7 +124,7 @@ mod tests {
 
         let (code, msg) = call_set_manual_channel_key(&input, 256);
 
-        assert_eq!(code, MIRC_COMMAND);
+        assert_eq!(code, MIRC_IDENTIFIER);
         assert!(msg.to_lowercase().contains("channel name must start with"));
     }
 
@@ -136,7 +136,7 @@ mod tests {
 
         let (code, msg) = call_set_manual_channel_key(&input, 256);
 
-        assert_eq!(code, MIRC_COMMAND);
+        assert_eq!(code, MIRC_IDENTIFIER);
         assert!(msg.to_lowercase().contains("key must be 32 bytes"));
     }
 }

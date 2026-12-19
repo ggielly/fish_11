@@ -34,12 +34,16 @@ dll_function_identifier!(FiSH11_DecryptMsg, data, {
     let target = parsed.target;
     let mut encrypted_message = parsed.message.trim();
 
-    // Strip the "+FiSH " prefix if present.
-    if let Some(stripped) = encrypted_message.strip_prefix("+FiSH ") {
+    // Strip the configured protocol prefix (default "+FiSH ") if present.
+    let encryption_prefix = config::get_fish11_config()
+        .map(|c| c.encryption_prefix)
+        .unwrap_or_else(|_| "+FiSH".to_string());
+    let prefix_with_space = format!("{} ", encryption_prefix);
+    if let Some(stripped) = encrypted_message.strip_prefix(prefix_with_space.as_str()) {
         encrypted_message = stripped;
 
         #[cfg(debug_assertions)]
-        log_debug!("Stripped +FiSH prefix from encrypted message");
+        log_debug!("Stripped encryption prefix from encrypted message");
     }
 
     // Channel decryption logic

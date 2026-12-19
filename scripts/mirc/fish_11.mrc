@@ -55,13 +55,22 @@ alias fish11_startup {
     hmake fish10.dh 10
   }
 
+  ; Initialize hash table for per-channel script settings
+  ; (the DLL INI functions only handle the global fish_11 config keys)
+  if (!$hget(fish11.chansettings).size) {
+    hmake fish11.chansettings 20
+  }
+
   ; Set configuration path in DLL
   echo 4 -a DEBUG : calling fish_11.dll FiSH11_SetMircDir to set configuration path...
   noop $dll(%Fish11DllFile, FiSH11_SetMircDir, $mircdir)
   echo 4 -a DEBUG : MIRCDIR set to: $mircdir
 
-  ; Initialize config file path
-  %fish_config_file = $+(%exe_dir, fish_11.ini)
+  ; Initialize config file path (ask the DLL, which knows $mircdir)
+  %fish_config_file = $dll(%Fish11DllFile, FiSH11_GetConfigPath, $null)
+  if ($left(%fish_config_file, 6) == Error: || %fish_config_file == $null) {
+    %fish_config_file = $+(%exe_dir, fish_11.ini)
+  }
 
   ; Get and display inject DLL version
   var %inject_version = $dll(%Fish11InjectDllFile, FiSH11_InjectVersion, $null)
@@ -125,49 +134,82 @@ on *:NICK:{
   if (($query($newnick) == $null) || (%NickTrack != [On])) { return }
   
   var %old_nick_key = $dll(%Fish11DllFile, FiSH11_FileGetKey, $nick)
-  
+
   ; If we have a key for the old nick
-  if ($len(%old_nick_key) > 4) {
+  if ($fish11_isvalidkey(%old_nick_key)) {
     var %new_nick_key = $dll(%Fish11DllFile, FiSH11_FileGetKey, $newnick)
-    
-    ; If a key already exists for the new nick, warn user about conflict
-    if ($len(%new_nick_key) > 4) {
+
+    ; If a different key already exists for the new nick, warn user about conflict
+    if ($fish11_isvalidkey(%new_nick_key) && %new_nick_key != %old_nick_key) {
       echo $color(Error) -at *** FiSH_11: nick change conflict ! You have a key for $nick, who is now $newnick. However, you ALREADY have a different key for $newnick. No keys were changed. Please resolve this manually.
       unset %old_nick_key
       unset %new_nick_key
       return
     }
-    
+
     ; Store the key under the new nickname
-    if ($dll(%Fish11DllFile, FiSH11_SetKey, $+($network," ",$newnick," ",%old_nick_key))) {
+    var %set_result = $dll(%Fish11DllFile, FiSH11_SetKey, $+($network," ",$newnick," ",%old_nick_key))
+    if (%set_result && $left(%set_result, 6) != Error:) {
       echo $color(Mode text) -at *** FiSH_11: key for $nick has been moved to new nick $newnick.
       ; Remove the key from the old nickname to prevent reuse by another user
       noop $dll(%Fish11DllFile, FiSH11_FileDelKey, $+($network," ",$nick))
     }
+    else {
+      echo $color(Error) -at *** FiSH_11: could not move key from $nick to $newnick $+ : $iif(%set_result, %set_result, Unknown error)
+    }
     unset %new_nick_key
+    unset %set_result
   }
   unset %old_nick_key
 }
 
 
 ; === KEY MANAGEMENT FUNCTIONS ===
-; Set key with different encoding options
-alias fish11_setkey {
+; Shared key writer.
+; - a 44-char base64 key is stored verbatim through FiSH11_SetKey
+; - anything else (passphrase, UTF-8 key) is derived by FiSH11_SetKeyFromPlaintext
+alias fish11_writekey {
   if ($1 == $null || $2 == $null) {
     echo 4 -a Syntax: /fish11_setkey <nickname> <key>
     return
   }
-  ; $1 = nickname (data), $2- = key (parms)
-  var %msg = $dll(%Fish11DllFile, FiSH11_SetKey, $+($network, $chr(32), $1, $chr(32), $2-))
-  if (%msg && $left(%msg, 6) != Error:) {
-    echo -a *** FiSH_11: key set for $1 on network $network
+
+  var %target = $1
+  var %key = $2-
+  var %msg
+  var %is_base64 = $false
+  if ($len(%key) == 44 && $regex(%key, /^[A-Za-z0-9+\/=]+$/)) %is_base64 = $true
+
+  if ($left(%target, 1) == # || $left(%target, 1) == &) {
+    ; Channel keys are not stored like user keys.
+    if (%is_base64) {
+      %msg = $dll(%Fish11DllFile, FiSH11_SetManualChannelKey, $+(%target, $chr(32), %key))
+    }
+    else {
+      %msg = $dll(%Fish11DllFile, FiSH11_SetManualChannelKeyFromPassword, $+(%target, $chr(32), %key))
+    }
   }
   else {
-    var %error_msg = $iif(%msg, %msg, "Unknown error - could not set key for $1")
-    echo -a *** FiSH_11: error setting key for $1 - %error_msg
+    var %input = $+($network, $chr(32), %target, $chr(32), %key)
+    if (%is_base64) {
+      %msg = $dll(%Fish11DllFile, FiSH11_SetKey, %input)
+    }
+    else {
+      %msg = $dll(%Fish11DllFile, FiSH11_SetKeyFromPlaintext, %input)
+    }
+  }
+
+  if (%msg && $left(%msg, 6) != Error:) {
+    echo $color(Mode text) -at *** FiSH_11: key set for %target on network $network
+  }
+  else {
+    var %error_msg = $iif(%msg, %msg, Unknown error - could not set key for %target)
+    echo $color(Error) -at *** FiSH_11: error setting key for %target - %error_msg
   }
   unset %msg
 }
+
+alias fish11_setkey { fish11_writekey $1- }
 
 alias fish11_setkey_manual {
   if ($1 == $null || $2 == $null) {
@@ -206,20 +248,7 @@ alias fish11_setkey_manual {
   }
 }
 
-alias fish11_setkey_utf8 {
-  if ($1 == $null || $2 == $null) {
-    echo 4 -a Syntax: /fish11_setkey_utf8 <nickname> <raw_key>
-    return
-  }
-  var %network = $regsubex($network, /[^\w\d]/g, _)
-  var %result = $dll(%Fish11DllFile, FiSH11_SetKey, $+(%network, $chr(32), $1, $chr(32), $2-))
-  if (%result && $left(%result, 6) != Error:) {
-    echo $color(Mode text) -at *** FiSH_11: key for $1 set to *censored*
-  }
-  else {
-    echo $color(Error) -at *** FiSH_11: error setting key for $1 - $iif(%result, %result, Unknown error)
-  }
-}
+alias fish11_setkey_utf8 { fish11_writekey $1- }
 
 
 ; === KEY EXCHANGE INIT ===
@@ -242,14 +271,14 @@ alias fish11_X25519_INIT {
   if ($regex(%pub, /^X25519_INIT:[A-Za-z0-9+\/=]+$/)) {
     .notice %cur_contact X25519_INIT %pub
     echo $color(Mode text) -tm %cur_contact *** FiSH_11: sent X25519_INIT to %cur_contact $+ , waiting for reply...
+    ; Start a timer to cancel the exchange if no response is received
+    .timer.fish11_x25519_ $+ %cur_contact 1 %KEY_EXCHANGE_TIMEOUT_SECONDS fish11_timeout_keyexchange %cur_contact
   }
   else {
     ; Fallback: show what we got (safely)
+    hdel fish11.dh %cur_contact
     echo $color(Mode text) -at *** FiSH_11: ERROR - key exchange initiation failed. DLL returned: $qt(%pub)
   }
-
-  ; Start a timer to cancel the exchange if no response is received
-  .timer.fish11_x25519_ $+ %cur_contact 1 %KEY_EXCHANGE_TIMEOUT_SECONDS fish11_timeout_keyexchange %cur_contact
 }
 
 ; Process received public key
@@ -280,30 +309,45 @@ alias keyx { fish11_X25519_INIT $1 }
 
 ; === USE KEY FROM ANOTHER CHANNEL/USER ===
 alias fish11_usechankey {
+  if ($1 == $null || $2 == $null) {
+    echo 4 -a Syntax: /fish11_usechankey <target> <source_channel>
+    return
+  }
   if ($server == $null) {
     echo $color(Mode text) -at *** FiSH_11: ERROR - not connected to a server.
     return
   }
   var %theKey = $dll(%Fish11DllFile, FiSH11_FileGetKey, $2)
-  if (%theKey == $null) {
+  if (!$fish11_isvalidkey(%theKey)) {
     echo $color(Mode text) -at *** FiSH_11: no valid key for $2 found
   }
   else {
-    if ($dll(%Fish11DllFile, FiSH11_SetKey, $+($network," ",$1," ",%theKey))) {
+    var %result
+    if ($left($1, 1) == # || $left($1, 1) == &) {
+      %result = $dll(%Fish11DllFile, FiSH11_SetManualChannelKey, $+($1," ",%theKey))
+    }
+    else {
+      %result = $dll(%Fish11DllFile, FiSH11_SetKey, $+($network," ",$1," ",%theKey))
+    }
+    if (%result && $left(%result, 6) != Error:) {
       echo $color(Mode text) -at *** FiSH_11: using same key as $2 for $1
     }
+    else {
+      echo $color(Error) -at *** FiSH_11: could not set key for $1 - $iif(%result, %result, Unknown error)
+    }
     unset %theKey
+    unset %result
   }
 }
 
 
 ; === SHOW KEY ===
 alias fish11_showkey {
-  if ($1 == /query) var %cur_contact = $active
+  if ($1 == /query || $1 == $null) var %cur_contact = $active
   else var %cur_contact = $1
 
   var %theKey = $dll(%Fish11DllFile, FiSH11_FileGetKey, %cur_contact)
-  if (%theKey != $null) {
+  if ($fish11_isvalidkey(%theKey)) {
     window -dCo +l @FiSH-Key -1 -1 500 120
     aline @FiSH-Key Key for %cur_contact :
     aline -p @FiSH-Key %theKey
@@ -332,7 +376,7 @@ alias fish11_showkey {
 
 ; === REMOVE KEY ===
 alias fish11_removekey {
-  if ($1 == /query) var %cur_contact = $active
+  if ($1 == /query || $1 == $null) var %cur_contact = $active
   else var %cur_contact = $1
   
   ; Get result message from DLL
@@ -353,8 +397,8 @@ alias fish11_removekey {
 alias fish11_setkey_safe {
   var %target = $1
   var %existing_key = $dll(%Fish11DllFile, FiSH11_FileGetKey, %target)
-  
-  if ($len(%existing_key) > 1) {
+
+  if ($fish11_isvalidkey(%existing_key)) {
     if ($?!="Key already exists for %target $+ . Overwrite? (Yes/No)") {
       fish11_setkey %target $2-
     }
@@ -403,34 +447,51 @@ alias fkeyttl { fish11_keyttl $1 }
 alias fish11_file_list_keys {
   ; Check the DLL exists before trying to call it
   if (!$isfile(%Fish11DllFile)) {
-    echo $color(Mode text) -at *** FiSH ERROR- DLL not found: %Fish11DllFile
+    echo $color(Error) -at *** FiSH ERROR - DLL not found: %Fish11DllFile
     return
   }
-  ; Log that we're about to call the function
-  echo $color(Mode text) -at *** FiSH: listing keys...
   ; Ensure MIRCDIR is set (should already be set at startup, but be safe)
   noop $dll(%Fish11DllFile, FiSH11_SetMircDir, $mircdir)
-  
-  ; Call DLL function using proper syntax for data return
-  echo $color(Mode text) -at *** FiSH: about to call FiSH11_FileListKeys...
-  var %keys = $dll(%Fish11DllFile, FiSH11_FileListKeys, $null)
-  echo $color(Mode text) -at *** FiSH: DLL call completed, result length: $len(%keys)
-  
-  ; Check for errors (DLL returns "Error: ..." for errors)
-  if ($left(%keys, 6) == Error:) {
-    echo $color(Error) -at *** FiSH ERROR: %keys
-    return
+
+  ; Fetch keys one by one: FiSH11_FileListKeys writes everything in the
+  ; mIRC buffer at once and can be truncated when many keys are stored.
+  echo $color(Mode text) -at --- FiSH Keys ---
+  var %i = 0
+  while (%i < 500) {
+    var %line = $dll(%Fish11DllFile, FiSH11_FileListKeysItem, %i)
+    if ($left(%line, 6) == Error:) {
+      echo $color(Error) -at *** FiSH ERROR: %line
+      return
+    }
+    if (%line == === End of keys list ===) {
+      if (%i == 0) echo $color(Mode text) -at No keys stored.
+      else echo $color(Mode text) -at --- %i key(s) ---
+      return
+    }
+    echo $color(Mode text) -at %line
+    inc %i
   }
-  
-  ; If the function returns data, display it line by line
-  if (%keys != $null && $len(%keys) > 0) {
-    fish11_display_multiline_result %keys
-  }
-  else {
-    echo $color(Mode text) -at *** FiSH: no keys found
-  }
+  echo $color(Error) -at *** FiSH: key list truncated after 500 entries.
 }
 
+
+; Returns $true when a value returned by the DLL is an actual key
+; (and not an error/message string).
+alias -l fish11_isvalidkey {
+  if ($1 == $null) return $false
+  if ($left($1, 6) == Error:) return $false
+  if ($len($1) < 4) return $false
+  return $true
+}
+
+; Detect the "KEY_EXPIRED <nick>" identifier returned by the DLL
+; and warn the user. Returns $true when handled.
+alias -l fish11_check_keyexpired {
+  if ($left($1, 12) != KEY_EXPIRED) return $false
+  var %nick = $gettok($1, 2, 32)
+  echo $color(Error) -at *** FiSH_11: key for %nick has EXPIRED - use /fish11_X25519_INIT %nick to renew it
+  return $true
+}
 
 ; Helper function to safely display multi-line text from DLL
 alias -l fish11_display_multiline_result {
@@ -495,20 +556,21 @@ alias -l fish11_GetColoredFingerprint {
     return $null
   }
   
-  ; Format each group with a different color
-  var %group1 = $gettok(%fp_only, 1, 32)
-  var %group2 = $gettok(%fp_only, 2, 32) 
-  var %group3 = $gettok(%fp_only, 3, 32)
-  var %group4 = $gettok(%fp_only, 4, 32)
-  
   ; Validate that we have at least 4 groups
-  if (%group1 == $null || %group2 == $null || %group3 == $null || %group4 == $null) {
+  if ($numtok(%fp_only, 32) < 4) {
     return $null
   }
-  
-  ; Create colored version using mIRC color codes
+
+  ; Color every group (a fingerprint has more than 4 groups):
   ; 04=red, 12=blue, 03=green, 07=orange
-  var %colored_fp = 04 $+ %group1 $+  12 $+ %group2 $+  03 $+ %group3 $+  07 $+ %group4
+  var %colors = 04 12 03 07
+  var %colored_fp = $null
+  var %i = 1
+  while (%i <= $numtok(%fp_only, 32)) {
+    var %color = $gettok(%colors, (($i - 1) % 4) + 1, 32)
+    var %colored_fp = %colored_fp $+ %color $+ $gettok(%fp_only, %i, 32)
+    inc %i
+  }
   
   ; Cache the result
   set %fish11.lastfingerprint. $+ [ %target ] %colored_fp
@@ -518,7 +580,7 @@ alias -l fish11_GetColoredFingerprint {
 
 ; Display key fingerprint with color for a target
 alias fish11_showfingerprint {
-  if ($1 == /query) {
+  if ($1 == /query || $1 == $null) {
     var %target = $active
   }
   else {
@@ -527,8 +589,8 @@ alias fish11_showfingerprint {
   
   ; Check if we have a key for this target
   var %key = $dll(%Fish11DllFile, FiSH11_FileGetKey, %target)
-  
-  if ($len(%key) > 1) {
+
+  if ($fish11_isvalidkey(%key)) {
     var %colored_fp = $fish11_GetColoredFingerprint(%target)
     
     if (%colored_fp != $null) {
@@ -584,7 +646,7 @@ on *:OPEN:?:{
   
   ; Check for error messages or empty result
   ; Only initiate exchange if truly no key exists
-  if (%tmp1 == $null || $left(%tmp1, 2) == no || $left(%tmp1, 5) == Error) {
+  if (!$fish11_isvalidkey(%tmp1)) {
     ; No FiSH 11 key found - check for legacy key
     var %has_legacy = $dll(%Fish11DllFile, FiSH10_HasKey, $nick)
     if (%has_legacy != 1) {
@@ -642,7 +704,7 @@ on ^*:NOTICE:X25519_FINISH*:?:{
   ; This event triggers when a peer responds to our key exchange initiation.
   ; $1 = X25519_FINISH, $2- = public key token from peer
   ; Ensure an exchange is in progress with this user by checking the hash table.
-  if ($hget(fish11.dh, $nick).item != 1) {
+  if ($hget(fish11.dh, $nick) != 1) {
     echo -at *** FiSH_11: received a FINISH notice, but no key exchange was in progress with $nick $+ .
     halt
   }
@@ -705,6 +767,9 @@ alias fish11_timeout_keyexchange {
 
 ; === OUTGOING MESSAGE HANDLING ===
 on *:INPUT:*: {
+  ; Ignore custom windows (@debug, ...) unless an explicit IRC command is used.
+  if (($1 != /msg) && ($1 != /notice) && ($window($active).type !isin channel query)) return
+
   ; Check if message should be processed
   var %process_outgoing = $dll(%Fish11DllFile, INI_GetBool, process_outgoing 1)
   if (%process_outgoing == 0) return
@@ -735,6 +800,11 @@ on *:INPUT:*: {
   
   ; Extract target for /msg and /notice
   if ($1 == /msg || $1 == /notice) {
+    ; Honour the encrypt_notice setting for notices
+    if ($1 == /notice) {
+      var %encrypt_notice = $dll(%Fish11DllFile, INI_GetBool, encrypt_notice 1)
+      if (%encrypt_notice == 0) return
+    }
     %target = $2
     %message = $3-
   }
@@ -743,7 +813,7 @@ on *:INPUT:*: {
     ; Check if actions should be encrypted
     var %encrypt_action = $dll(%Fish11DllFile, INI_GetBool, encrypt_action 0)
     if (%encrypt_action == 0) return
-    
+
     %message = $2-
   }
   
@@ -762,13 +832,17 @@ on *:INPUT:*: {
     %is_channel = $true
   }
 
+  ; Honour the "no legacy FiSH 10" setting
+  var %no_legacy = $dll(%Fish11DllFile, INI_GetBool, no_fish10_legacy 0)
+
   if (%is_channel) {
     ; Channel target - always try FiSH 11 encryption (handles manual and FCEP-1 keys)
     %encrypted = $dll(%Fish11DllFile, FiSH11_EncryptMsg, %target %message)
 
     ; If FiSH11 failed (no channel key found), try legacy as fallback
     if ($left(%encrypted, 5) == Error || $left(%encrypted, 6) == Legacy || %encrypted == $null) {
-      var %has_legacy_key = $dll(%Fish11DllFile, FiSH10_HasKey, %target)
+      var %has_legacy_key = 0
+      if (%no_legacy != 1) %has_legacy_key = $dll(%Fish11DllFile, FiSH10_HasKey, %target)
       if (%has_legacy_key == 1) {
         %encrypted = $dll(%Fish11DllFile, FiSH10_EncryptMsg, %target %message)
       }
@@ -776,7 +850,8 @@ on *:INPUT:*: {
   }
   else {
     ; Private message - check for legacy key first
-    var %has_legacy_key = $dll(%Fish11DllFile, FiSH10_HasKey, %target)
+    var %has_legacy_key = 0
+    if (%no_legacy != 1) %has_legacy_key = $dll(%Fish11DllFile, FiSH10_HasKey, %target)
 
     if (%has_legacy_key == 1) {
       ; Use FiSH 10 legacy encryption (Blowfish)
@@ -790,7 +865,7 @@ on *:INPUT:*: {
   
   ; Only process if encryption was successful
   ; Check for various error indicators: "Error", "no encryption", empty result, or legacy errors
-  if (%encrypted != $null && $left(%encrypted, 5) != Error && $left(%encrypted, 13) != no encryption && $left(%encrypted, 6) != Legacy) {
+  if (%encrypted != $null && $left(%encrypted, 5) != Error && $left(%encrypted, 13) != no encryption && $left(%encrypted, 6) != Legacy && $left(%encrypted, 12) != KEY_EXPIRED) {
     ; Add encryption mark if configured
     ; Save active window for display (echo needs the actual window, not the target)
     var %display_win = $active
@@ -834,11 +909,13 @@ on *:INPUT:*: {
   }
   else {
     ; Encryption failed - display error and prevent sending to server
-    if (%encrypted != $null) {
-      echo $color(Error) -at *** FiSH ERROR: %encrypted
-    }
-    else {
-      echo $color(Error) -at *** FiSH ERROR: Encryption failed (no key available)
+    if (!$fish11_check_keyexpired(%encrypted)) {
+      if (%encrypted != $null) {
+        echo $color(Error) -at *** FiSH ERROR: %encrypted
+      }
+      else {
+        echo $color(Error) -at *** FiSH ERROR: Encryption failed (no key available)
+      }
     }
     haltdef
     halt
@@ -863,10 +940,14 @@ alias fish11_decrypt {
   
   ; FiSH11_DecryptMsg expects one data string: "<target> <message>"
   var %decrypted = $dll(%Fish11DllFile, FiSH11_DecryptMsg, $+(%cur_contact,$chr(32),$2-))
+  if ($left(%decrypted, 12) == KEY_EXPIRED) {
+    noop $fish11_check_keyexpired(%decrypted)
+    return $null
+  }
   if (%decrypted != $null && $left(%decrypted, 6) != Error:) {
     return %decrypted
   }
-  echo $color(Mode text) -at *** FiSH: decryption failed for %cur_contact
+  echo $color(Mode text) -at *** FiSH: decryption failed for %cur_contact $iif($left(%decrypted, 6) == Error:,$crlf $+ %decrypted)
   return $null
 }
 
@@ -876,9 +957,9 @@ alias fish11_test_crypt {
   if ($1 == $null) var %msg = Test message for encryption
   else var %msg = $1-
 
+  var %result = $dll(%Fish11DllFile, FiSH11_TestCrypt, %msg)
   echo -s *** FiSH_11 :: TestCrypt -> call DLL with $qt(%msg)
-  .dll %Fish11DllFile FiSH11_TestCrypt %msg
-  echo -s *** FiSH_11 :: TestCrypt -> DLL returned
+  echo -s *** FiSH_11 :: TestCrypt -> DLL returned: %result
 }
 
 
@@ -890,73 +971,47 @@ alias fish11_test_crypt {
 ; transparently by hooking SSL_Read. These handlers provide a
 ; fallback for cases where the injection DLL is not loaded.
 
-; === HELPER: Decrypt incoming message ===
-alias -l fish11_try_decrypt_incoming {
-  var %sender = $1
+; === HELPER: Decrypt an incoming message ===
+; $1 = sender or channel, $2- = raw message
+alias -l fish11_try_decrypt {
+  var %target = $1
   var %message = $2-
-  
+
   ; Check if process_incoming is enabled
   var %process_incoming = $dll(%Fish11DllFile, INI_GetBool, process_incoming 1)
   if (%process_incoming == 0) return %message
-  
-  ; Get the encryption prefix (default: +FiSH)
+
+  ; --- FiSH 11 (configured prefix, default +FiSH) ---
   var %prefix = $dll(%Fish11DllFile, INI_GetString, encryption_prefix +FiSH)
-  
-  ; Check if message starts with the encryption prefix
-  if ($left(%message, $len(%prefix)) != %prefix) return %message
-  
-  ; Extract the encrypted data (after prefix + space)
-  var %encrypted_data = $mid(%message, $calc($len(%prefix) + 2))
-  
-  ; Try FiSH 11 decryption first
-  var %decrypted = $dll(%Fish11DllFile, FiSH11_DecryptMsg, $+(%sender, $chr(32), %prefix, $chr(32), %encrypted_data))
-  
-  ; Check if decryption was successful (no error message)
-  if (%decrypted != $null && $left(%decrypted, 6) != Error:) {
-    return %decrypted
+  if (%prefix == $null) %prefix = +FiSH
+
+  if ($left(%message, $len(%prefix)) == %prefix) {
+    ; The DLL strips the prefix itself.
+    var %decrypted = $dll(%Fish11DllFile, FiSH11_DecryptMsg, $+(%target, $chr(32), %message))
+
+    ; Key expired: warn and keep the original message
+    if ($left(%decrypted, 12) == KEY_EXPIRED) {
+      noop $fish11_check_keyexpired(%decrypted)
+      return %message
+    }
+
+    if (%decrypted != $null && $left(%decrypted, 6) != Error:) return %decrypted
+    return %message
   }
-  
-  ; Try FiSH 10 legacy decryption
-  var %decrypted = $dll(%Fish11DllFile, FiSH10_DecryptMsg, $+(%sender, $chr(32), %prefix, $chr(32), %encrypted_data))
-  
-  ; Check if decryption was successful
-  if (%decrypted != $null && $left(%decrypted, 6) != Error:) {
-    return %decrypted
+
+  ; --- FiSH 10 legacy ("+OK") ---
+  var %no_legacy = $dll(%Fish11DllFile, INI_GetBool, no_fish10_legacy 0)
+  if (%no_legacy != 1 && $left(%message, 3) == +OK) {
+    var %decrypted = $dll(%Fish11DllFile, FiSH10_DecryptMsg, $+(%target, $chr(32), %message))
+    if (%decrypted != $null && $left(%decrypted, 6) != Error:) return %decrypted
   }
-  
+
   ; Decryption failed, return original message
   return %message
 }
 
-; === HELPER: Decrypt channel message ===
-alias -l fish11_try_decrypt_channel {
-  var %channel = $1
-  var %message = $2-
-  
-  ; Check if process_incoming is enabled
-  var %process_incoming = $dll(%Fish11DllFile, INI_GetBool, process_incoming 1)
-  if (%process_incoming == 0) return %message
-  
-  ; Get the encryption prefix (default: +FiSH)
-  var %prefix = $dll(%Fish11DllFile, INI_GetString, encryption_prefix +FiSH)
-  
-  ; Check if message starts with the encryption prefix
-  if ($left(%message, $len(%prefix)) != %prefix) return %message
-  
-  ; Extract the encrypted data (after prefix + space)
-  var %encrypted_data = $mid(%message, $calc($len(%prefix) + 2))
-  
-  ; Try FiSH 11 channel decryption
-  var %decrypted = $dll(%Fish11DllFile, FiSH11_DecryptMsg, $+(%channel, $chr(32), %prefix, $chr(32), %encrypted_data))
-  
-  ; Check if decryption was successful (no error message)
-  if (%decrypted != $null && $left(%decrypted, 6) != Error:) {
-    return %decrypted
-  }
-  
-  ; Decryption failed, return original message
-  return %message
-}
+alias -l fish11_try_decrypt_incoming { return $fish11_try_decrypt($1, $2-) }
+alias -l fish11_try_decrypt_channel { return $fish11_try_decrypt($1, $2-) }
 
 
 ; === INCOMING PRIVATE MESSAGES ===
@@ -1159,7 +1214,7 @@ on *:JOIN:#:{
   
   ; Get channel key if it exists
   var %theKey = $dll(%Fish11DllFile, FiSH11_FileGetKey, $chan)
-  if (%theKey != $null) {
+  if ($fish11_isvalidkey(%theKey)) {
     echo $color(Mode text) -at *** FiSH_11: found encryption key for $chan
 
     ; Check if topic encryption is enabled for this channel
@@ -1261,6 +1316,9 @@ alias fish11_initchannel {
   
   while (%i <= %num_parts) {
     var %part = $gettok(%result, %i, 124)
+    ; The DLL joins commands with " | ": trim the surrounding spaces
+    ; before checking/executing each part.
+    %part = $gettok(%part, 1-, 32)
     if ($left(%part, 1) == /) {
       if ($left(%part, 8) == /notice ) {
         %part
@@ -1294,7 +1352,7 @@ alias fish11_channel_settings {
     return
   }
   
-  var %choice = $input(Add Channel Key Encryption for $active $+ :, pvq, FiSH_11 Add Channel Key)
+  var %choice = $input(Add Channel Key Encryption for $active $+ : $crlf $crlf 1 = Manual key $crlf 2 = FCEP-1 key, eq, FiSH_11 Add Channel Key)
   if (%choice == $null) return
   
   if (%choice == 1) {
@@ -1316,7 +1374,7 @@ alias fish11_set_manual_key_dialog {
   var %channel = $active
   var %key = $input(Enter 44-character base64 manual key for %channel $+ :, pvq, FiSH_11 Manual Channel Key)
 
-  if (%key != $null) {
+  if (%key != $null && %key != $cancel) {
     fish11_setkey_manual %channel %key
   }
 }
@@ -1328,9 +1386,9 @@ alias fish11_init_fcep_dialog {
   }
   
   var %channel = $active
-  var %members = $input(Enter members to invite (space-separated) for %channel $+ :, pvq, FiSH_11 FCEP-1 Channel Setup)
+  var %members = $input(Enter members to invite (space-separated) for %channel $+ :, eq, FiSH_11 FCEP-1 Channel Setup)
 
-  if (%members != $null) {
+  if (%members != $null && %members != $cancel) {
     fish11_initchannel %channel %members
   }
 }
@@ -1399,6 +1457,11 @@ alias fish11_remove_channel_key {
 alias fish11_check_masterkey {
   var %is_unlocked = $dll(%Fish11DllFile, FiSH11_MasterKeyIsUnlocked, $null)
 
+  if ($left(%is_unlocked, 6) == Error:) {
+    echo $color(Error) -at *** FiSH_11: could not query master key status - %is_unlocked
+    return
+  }
+
   if (%is_unlocked != 1) {
     echo $color(Mode text) -at *** FiSH_11: master key is locked. Configuration and logs are NOT encrypted.
     echo $color(Mode text) -at *** FiSH_11: use /fish11_unlock to unlock the master key.
@@ -1415,17 +1478,20 @@ alias fish11_unlock {
     %password = $input(Enter master key password:, pvq, FiSH_11 Master Key, )
   }
   
-  if (%password == $null) {
+  if (%password == $null || %password == $cancel) {
     echo $color(Error) -at *** FiSH_11: master key unlock cancelled.
     return
   }
   
   var %result = $dll(%Fish11DllFile, FiSH11_MasterKeyUnlock, %password)
-  
+
   unset %password
-  
-  if (%result) {
-    echo $color(Mode text) -at *** FiSH_11: %result
+
+  if ($left(%result, 6) == Error:) {
+    echo $color(Error) -at *** FiSH_11: %result
+  }
+  else if (%result) {
+    echo $color(Mode text) -at *** FiSH_11: master key unlocked
   }
   else {
     echo $color(Error) -at *** FiSH_11: failed to unlock master key
@@ -1434,12 +1500,15 @@ alias fish11_unlock {
 
 alias fish11_lock {
   var %result = $dll(%Fish11DllFile, FiSH11_MasterKeyLock, $null)
-  
-  if (%result) {
-    echo $color(Mode text) -at *** FiSH_11: %result
+
+  if ($left(%result, 6) == Error:) {
+    echo $color(Error) -at *** FiSH_11: %result
+  }
+  else if (%result) {
+    echo $color(Mode text) -at *** FiSH_11: master key locked
   }
   else {
-    echo $color(Error) -at *** FiSH_11: Failed to lock master key
+    echo $color(Error) -at *** FiSH_11: failed to lock master key
   }
 }
 
@@ -1460,18 +1529,21 @@ alias fish11_require_masterkey {
   while (%is_unlocked != 1) {
     var %password = $input(Master key is locked. Enter password to unlock :, pvq, FiSH_11 Master Key Required, )
     
-    if (%password == $null) {
+    if (%password == $null || %password == $cancel) {
       echo $color(Error) -at *** FiSH_11: master key unlock is required. Cancelling operation.
       return
     }
     
     var %result = $dll(%Fish11DllFile, FiSH11_MasterKeyUnlock, %password)
     unset %password
-    
+
     %is_unlocked = $dll(%Fish11DllFile, FiSH11_MasterKeyIsUnlocked, $null)
-    
-    if (%is_unlocked == yes) {
+
+    if (%is_unlocked == 1) {
       echo $color(Mode text) -at *** FiSH_11: master key unlocked successfully
+    }
+    else if ($left(%result, 6) == Error:) {
+      echo $color(Error) -at *** FiSH_11: %result
     }
     else {
       echo $color(Error) -at *** FiSH_11: incorrect password. Try again.
@@ -1537,8 +1609,8 @@ alias fish10_usechankey {
   var %source = $2
   
   var %key = $dll(%Fish11DllFile, FiSH11_FileGetKey, %source)
-  
-  if (%key == $null || $len(%key) < 4) {
+
+  if (!$fish11_isvalidkey(%key)) {
     echo $color(Error) -at *** FiSH_10: no valid key found for %source
     return
   }
@@ -1557,8 +1629,8 @@ alias fish10_keyx {
   hadd -m fish10.dh %target 1
   
   var %pub = $dll(%Fish11DllFile, FiSH10_DH1080_GenerateKeyPair, %target)
-  
-  if ($len(%pub) > 100 && $right(%pub, 1) == A) {
+
+  if ($left(%pub, 6) != Error: && $len(%pub) > 100 && $right(%pub, 1) == A) {
     .notice %target DH1080_INIT %pub
     echo $color(Mode text) -tm %target *** FiSH_10: sent DH1080_INIT to %target $+ , waiting for reply...
     
@@ -1900,7 +1972,7 @@ menu status,channel,nicklist,query {
       return
     }
     ; Open a dialog to choose encryption method
-    var %choice = $input(Add Channel Key Encryption for $active $+ :, pvq, FiSH_11 Add Channel Key)
+    var %choice = $input(Add Channel Key Encryption for $active $+ : $crlf $crlf 1 = Manual key $crlf 2 = FCEP-1 key, eq, FiSH_11 Add Channel Key)
     if (%choice == $null) return
     
     if (%choice == 1) {
@@ -2072,8 +2144,8 @@ alias fish11_UpdateStatusIndicator {
   if (!$window(%active).type) || ($window(%active).type !isin query channel) return
   
   var %key = $dll(%Fish11DllFile, FiSH11_FileGetKey, %active)
-  
-  if ($len(%key) > 1) {
+
+  if ($fish11_isvalidkey(%key)) {
     var %colored_fp = $fish11_GetColoredFingerprint(%active)
     
     if (%colored_fp != $null) {
@@ -2112,6 +2184,10 @@ alias fish11_GetIniBoolValue {
   return $dll(%Fish11DllFile, INI_GetBool, $1 $2-)
 }
 
+alias fish11_GetIniIntValue {
+  return $dll(%Fish11DllFile, INI_GetInt, $1 $2-)
+}
+
 alias fish11_SetIniIntValue {
   var %result = $dll(%Fish11DllFile, INI_SetInt, $1 $2-)
   if ($left(%result, 6) == Error:) {
@@ -2122,25 +2198,22 @@ alias fish11_SetIniIntValue {
   }
 }
 
+; Per-channel settings are kept in a hash table: the DLL INI functions
+; only know the global fish_11 keys (plain_prefix, mark_*, process_*, ...).
 alias fish11_GetChannelIniValue {
-  return $dll(%Fish11DllFile, INI_GetString, channel_ $+ $1 $+ _ $+ $2 $3-)
+  return $hget(fish11.chansettings, $1 $+ . $+ $2)
 }
 
 alias fish11_SetChannelIniValue {
-  var %result = $dll(%Fish11DllFile, INI_SetString, channel_ $+ $1 $+ _ $+ $2 $3-)
-  if ($left(%result, 6) == Error:) {
-    echo $color(Error) -at *** FiSH_11: failed to set $2 for $1 $+ : %result
-  }
-  else {
-    echo $color(Mode text) -at *** FiSH_11: $2 set to $3- for $1
-  }
+  hadd fish11.chansettings $1 $+ . $+ $2 $3-
+  echo $color(Mode text) -at *** FiSH_11: $2 set to $3- for $1
 }
 
 
 ; === PLAIN PREFIX ===
 alias fish11_prefix {
   if ($1 != $null) {
-    var %value = " $+ $1- $+ "
+    var %value = $1-
     fish11_SetIniValue plain_prefix %value
     echo $color(Mode text) -at *** FiSH: plain-prefix set to $1-
   }
@@ -2156,9 +2229,9 @@ alias fish11_ScheduleBackup {
 
 ; === HELP AND VERSION ===
 alias fish11_help {
-  var %helpText
-  if ($dll(%Fish11DllFile, FiSH11_Help, &%helpText)) {
-    echo $color(Mode text) -at *** FiSH help: %helpText
+  var %helpText = $dll(%Fish11DllFile, FiSH11_Help, $null)
+  if (%helpText && $left(%helpText, 6) != Error:) {
+    fish11_display_multiline_result %helpText
   }
   else {
     echo $color(Mode text) -at *** FiSH: help information unavailable
@@ -2222,8 +2295,10 @@ alias fish11_debug {
 
   var %f1 = fishdebug
   var %f2 = $rand(0,9999)
-  var %test_key = SGVsbG9Xb3JsZDEyMzQ1Njc4OTAxMjM0NTY=
-  noop $iif($isfile(%Fish11DllFile),$dll(%Fish11DllFile,FiSH11_SetKey,$+($network," ",%f1,%f2," ",%test_key)))
+  var %ftarget = %f1 $+ %f2
+  var %test_key = FiSH11DebugTestKey
+  ; No network prefix: FileGetKey/FileDelKey below use the default network.
+  noop $iif($isfile(%Fish11DllFile),$dll(%Fish11DllFile,FiSH11_SetKeyFromPlaintext,$+(%ftarget," ",%test_key)))
 
   if (!$window(%w)) {
     window -a %w -1 -1 550 300 Courier New 12
@@ -2249,17 +2324,17 @@ alias fish11_debug {
   %a $cr
   %a ::Files
   %a fish_11.dll: %Fish11DllFile - $isfile(%Fish11DllFile)
-  %a version string: $iif($isfile(%Fish11DllFile),$dll(%Fish11DllFile,FiSH11_GetVersion),NotFound)
-  %a fish_11.toml: %fish_config_file - $isfile(%fish_config_file)
+  %a version string: $iif($isfile(%Fish11DllFile),$dll(%Fish11DllFile,FiSH11_GetVersion,$null),NotFound)
+  %a fish_11.ini: %fish_config_file - $isfile(%fish_config_file)
   %a $cr
   %a ::INI Configuration
-  %a Process incoming: $fish11_GetIniValue(process_incoming)
-  %a Process outgoing: $fish11_GetIniValue(process_outgoing)
+  %a Process incoming: $fish11_GetIniBoolValue(process_incoming)
+  %a Process outgoing: $fish11_GetIniBoolValue(process_outgoing)
   %a Plain prefix: $fish11_GetIniValue(plain_prefix)
-  %a Mark position: $fish11_GetIniValue(mark_position)
-  %a Encrypt notice: $fish11_GetIniValue(encrypt_notice)
-  %a Encrypt action: $fish11_GetIniValue(encrypt_action)
-  %a No fish10 legacy: $fish11_GetIniValue(no_fish10_legacy)
+  %a Mark position: $fish11_GetIniIntValue(mark_position)
+  %a Encrypt notice: $fish11_GetIniBoolValue(encrypt_notice)
+  %a Encrypt action: $fish11_GetIniBoolValue(encrypt_action)
+  %a No fish10 legacy: $fish11_GetIniBoolValue(no_fish10_legacy)
   %a $cr
   %a ::Variables
   %a fish_config_file: %fish_config_file
@@ -2267,10 +2342,10 @@ alias fish11_debug {
   %a $cr
   %a ::Testing
   %a >> Writing key to config
-  %a << Reading back key, you should see a 'HelloWorld' on the next line.
-  %a !! FileGetKey: $iif($dll(%Fish11DllFile,FiSH11_FileGetKey, $+($network," ",%f1," ",%f2)),$v1,NotFound)
+  %a << Reading back key, you should see a key on the next line.
+  %a !! FileGetKey: $iif($dll(%Fish11DllFile,FiSH11_FileGetKey,%ftarget),$v1,NotFound)
   %a << Deleting key from config
-  noop $dll(%Fish11DllFile,FiSH11_FileDelKey,$+($network," ",%f1," ",%f2))
+  noop $dll(%Fish11DllFile,FiSH11_FileDelKey,%ftarget)
 }
 
 
@@ -2349,7 +2424,7 @@ alias etopic {
   }
 
   var %channelKey = $dll(%Fish11DllFile, FiSH11_FileGetKey, $active)
-  if ($left(%channelKey, 6) == Error: || $left(%channelKey, 3) == no ) { set %channelKey $null }
+  if (!$fish11_isvalidkey(%channelKey)) { set %channelKey $null }
 
   var %hasLegacyKey = $dll(%Fish11DllFile, FiSH10_HasKey, $active)
 
