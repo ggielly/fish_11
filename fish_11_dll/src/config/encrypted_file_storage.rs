@@ -1,16 +1,18 @@
 //! Encrypted file storage operations for configuration
 use std::fs;
 use std::io::Cursor;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use base64::engine::general_purpose;
 use fish_11_core::master_key::{EncryptedBlob, decrypt_data, derive_config_kek, encrypt_data};
 use ini::Ini;
+use zeroize::Zeroizing;
 
+use crate::config::file_storage::atomic_write_private;
 use crate::config::ini_helpers;
 use crate::config::models::FishConfig;
-use crate::dll_interface::fish11_masterkey::is_master_key_unlocked;
+use crate::dll_interface::fish11_masterkey::{get_master_key_from_memory, is_master_key_unlocked};
 use crate::error::{FishError, Result};
 use crate::log_debug;
 
@@ -32,26 +34,26 @@ pub fn init_encrypted_config_file() -> Result<()> {
         .set("encryption_prefix", "+FiSH")
         .set("fish_prefix", "0");
 
-    if let Some(parent) = config_path.parent() {
-        fs::create_dir_all(parent)?;
-    }
+    let mut buffer = Cursor::new(Vec::new());
+    ini.write_to(&mut buffer)
+        .map_err(|e| FishError::ConfigError(format!("Failed to serialize config: {}", e)))?;
 
-    ini.write_to_file(&config_path)?;
+    atomic_write_private(&config_path, &buffer.into_inner())?;
 
     Ok(())
 }
 
-/// Check if the config file is encrypted
-fn is_encrypted_config(config_path: &PathBuf) -> Result<bool> {
+/// Check if the config file is encrypted (header present).
+pub(crate) fn is_encrypted_config(config_path: &Path) -> Result<bool> {
     if !config_path.exists() {
         return Ok(false);
     }
 
-    let content = fs::read_to_string(config_path)
+    // Read as bytes: a plaintext file is not guaranteed to be valid UTF-8.
+    let content = fs::read(config_path)
         .map_err(|e| FishError::ConfigError(format!("Failed to read config file: {}", e)))?;
 
-    // Check if the file starts with our encrypted header
-    Ok(content.starts_with(ENCRYPTED_CONFIG_HEADER))
+    Ok(content.starts_with(ENCRYPTED_CONFIG_HEADER.as_bytes()))
 }
 
 /// Load the configuration from an encrypted file or regular INI file
@@ -79,13 +81,16 @@ pub fn load_encrypted_config(path_override: Option<PathBuf>) -> Result<FishConfi
     } else {
         log_debug!("load_encrypted_config: detected regular config file");
 
-        // Fall back to regular loading
-        crate::config::file_storage::load_config(path_override)
+        // Use the inner plaintext loader: calling load_config here would recurse.
+        crate::config::file_storage::load_plaintext_config(path_override)
     }
 }
 
-/// Load configuration from an encrypted file
-fn load_encrypted_config_from_file(config_path: &PathBuf) -> Result<FishConfig> {
+/// Load configuration from an encrypted file.
+///
+/// The header is authoritative: if it is present but the data cannot be
+/// decrypted, an error is returned. There is no plaintext fallback.
+pub(crate) fn load_encrypted_config_from_file(config_path: &Path) -> Result<FishConfig> {
     let content = fs::read_to_string(config_path)
         .map_err(|e| FishError::ConfigError(format!("Failed to read encrypted config: {}", e)))?;
 
@@ -115,17 +120,17 @@ fn load_encrypted_config_from_file(config_path: &PathBuf) -> Result<FishConfig> 
         ));
     }
 
-    let master_key = crate::dll_interface::fish11_masterkey::get_master_key_from_memory()
+    let master_key = get_master_key_from_memory()
         .ok_or_else(|| FishError::ConfigError("Master key not available in memory".to_string()))?;
 
-    let config_kek = derive_config_kek(&master_key);
+    let config_kek = Zeroizing::new(derive_config_kek(&master_key));
 
     let decrypted_bytes = decrypt_data(&encrypted_blob, &config_kek)
         .map_err(|e| FishError::ConfigError(format!("Failed to decrypt config: {}", e)))?;
 
-    let decrypted_content = String::from_utf8(decrypted_bytes).map_err(|e| {
+    let decrypted_content = Zeroizing::new(String::from_utf8(decrypted_bytes).map_err(|e| {
         FishError::ConfigError(format!("Failed to convert decrypted data to string: {}", e))
-    })?;
+    })?);
 
     let ini = Ini::load_from_str(&decrypted_content).map_err(|e| {
         FishError::ConfigError(format!("Failed to parse decrypted INI content: {}", e))
@@ -154,18 +159,21 @@ pub fn save_encrypted_config(config: &FishConfig, path_override: Option<PathBuf>
 
     let mut buffer = Cursor::new(Vec::new());
     ini.write_to(&mut buffer)?;
-    let ini_string = String::from_utf8(buffer.into_inner())
-        .map_err(|e| FishError::ConfigError(format!("Failed to convert INI to string: {}", e)))?;
+    let ini_string =
+        Zeroizing::new(String::from_utf8(buffer.into_inner()).map_err(|e| {
+            FishError::ConfigError(format!("Failed to convert INI to string: {}", e))
+        })?);
 
     if !is_master_key_available() {
         return Err(FishError::ConfigError("Cannot save encrypted config: master key not unlocked. Use FiSH11_MasterKeyUnlock first.".to_string()));
     }
 
-    let master_key = crate::dll_interface::fish11_masterkey::get_master_key_from_memory()
+    let master_key = get_master_key_from_memory()
         .ok_or_else(|| FishError::ConfigError("Master key not available in memory".to_string()))?;
 
-    let config_kek = derive_config_kek(&master_key);
+    let config_kek = Zeroizing::new(derive_config_kek(&master_key));
 
+    // encrypt_data uses a fresh OS-random nonce for every call (v2 blob).
     let encrypted_blob = encrypt_data(ini_string.as_bytes(), &config_kek, "config", 0)
         .map_err(|e| FishError::ConfigError(format!("Encryption failed: {}", e)))?;
 
@@ -174,14 +182,7 @@ pub fn save_encrypted_config(config: &FishConfig, path_override: Option<PathBuf>
 
     let content = format!("{}\n{}\n", ENCRYPTED_CONFIG_HEADER, encrypted_b64);
 
-    if let Some(parent) = config_path.parent() {
-        if !parent.exists() {
-            std::fs::create_dir_all(parent)?;
-        }
-    }
-
-    std::fs::write(&config_path, content)
-        .map_err(|e| FishError::ConfigError(format!("Failed to write encrypted config: {}", e)))?;
+    atomic_write_private(&config_path, content.as_bytes())?;
 
     Ok(())
 }
