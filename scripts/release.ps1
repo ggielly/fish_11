@@ -249,7 +249,31 @@ rustc=$rustcVersion
         exit 0
     }
 
-    $gh = Get-Command gh -ErrorAction SilentlyContinue
+        # GitHub only accepts a target that exists on the remote (a branch or an
+    # already pushed commit). A local-only commit gives HTTP 422
+    # "target_commitish is invalid".
+    $Branch = (& git rev-parse --abbrev-ref HEAD 2>$null)
+    $TargetRef = $Branch
+    $RemoteRef = "origin/$Branch"
+    & git rev-parse --verify --quiet $RemoteRef *> $null
+    $Pushed = $false
+    if ($LASTEXITCODE -eq 0) {
+        & git merge-base --is-ancestor HEAD $RemoteRef
+        $Pushed = ($LASTEXITCODE -eq 0)
+    }
+    if ($Branch -eq 'HEAD') {
+        # Detached HEAD: the commit must be reachable from a remote branch.
+        $OnRemote = (& git branch -r --contains HEAD 2>$null)
+        $Pushed = [bool]$OnRemote
+        $TargetRef = $Commit
+    }
+    if (-not $Pushed) {
+        if (-not $Force) {
+            Fail "commit $Commit is not on any remote branch : push first (git push origin $Branch) or pass -Force"
+        }
+        Write-Warn "commit $Commit is not on the remote : GitHub may reject the release target"
+    }
+$gh = Get-Command gh -ErrorAction SilentlyContinue
     $ghReady = $false
     if ($gh) {
         & gh auth status *> $null
@@ -264,7 +288,7 @@ rustc=$rustcVersion
         if ($DryRun) {
             Write-Host "    [dry-run] gh release view $Tag --repo $RepoOwner/$RepoName"
             $draftFlag = if ($Publish) { '' } else { ' --draft' }
-            Write-Host "    [dry-run] gh release create $Tag --title `"FiSH_11 $Version`" --notes `"build $Build`" --target $Commit$draftFlag --repo $RepoOwner/$RepoName"
+            Write-Host "    [dry-run] gh release create $Tag --title `"FiSH_11 $Version`" --notes `"build $Build`" --target $TargetRef$draftFlag --repo $RepoOwner/$RepoName"
             Write-Host "    [dry-run] gh release upload $Tag `"$ZipPath`" `"$ShaPath`" --repo $RepoOwner/$RepoName --clobber"
         } else {
             & gh release view $Tag --repo "$RepoOwner/$RepoName" *> $null
@@ -274,7 +298,7 @@ rustc=$rustcVersion
                     '--repo', "$RepoOwner/$RepoName",
                     '--title', "FiSH_11 $Version",
                     '--notes', "FiSH_11 $Version - build $Build ($Commit)",
-                    '--target', $Commit
+                    '--target', $TargetRef
                 )
                 if (-not $Publish) { $createArgs += '--draft' }
                 & gh @createArgs
@@ -307,7 +331,7 @@ rustc=$rustcVersion
             if (-not $release) {
                 $body = @{
                     tag_name         = $Tag
-                    target_commitish = $Commit
+                    target_commitish = $TargetRef
                     name             = "FiSH_11 $Version"
                     body             = "FiSH_11 $Version - build $Build ($Commit)"
                     draft            = (-not $Publish)
