@@ -12,8 +12,9 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use num_bigint::{BigUint, RandomBits};
 use num_traits::Num;
 use rand::Rng;
+use rand::rngs::OsRng;
 use sha2::{Digest, Sha256};
-use zeroize::Zeroize;
+use zeroize::Zeroizing;
 
 use crate::platform_types::{BOOL, HWND, c_char, c_int};
 use crate::unified_error::DllError;
@@ -42,6 +43,12 @@ const DH1080_KEY_BYTES: usize = 135;
 #[allow(dead_code)]
 const DH1080_PUBKEY_B64_LEN: usize = 181;
 
+/// Hard cap for attacker-controlled key material (base64 public keys or hex
+/// private keys). A real DH1080 key is 135 bytes (181 base64 chars / 270 hex
+/// chars); 4096 leaves generous headroom for other implementations while
+/// preventing unbounded allocation from malformed input.
+const DH1080_MAX_KEY_INPUT_LEN: usize = 4096;
+
 // Generate DH1080 key pair
 // Returns: public_key
 dll_function_identifier!(FiSH10_DH1080_GenerateKeyPair, data, {
@@ -56,7 +63,7 @@ dll_function_identifier!(FiSH10_DH1080_GenerateKeyPair, data, {
     let config = legacy::LEGACY_CONFIG.write();
     let mut dh_keys = config.dh1080_keys.write();
 
-    dh_keys.insert(target.to_string(), keypair.private_key());
+    dh_keys.insert(target.to_string(), keypair.private_key_zeroizing());
 
     #[cfg(debug_assertions)]
     log_debug!("FiSH10: generated DH1080 key pair for '{}'", target);
@@ -81,16 +88,20 @@ dll_function_identifier!(FiSH10_DH1080_ComputeSecret, data, {
     let target = crate::utils::normalize_target_lowercase(parts[0]);
     let other_public_key = parts[1].trim();
 
-    // Get our private key
+    // Get our private key, copying it into a zeroizing buffer and releasing the
+    // lock before doing the expensive modular exponentiation.
     let config = legacy::LEGACY_CONFIG.read();
-    let dh_keys = config.dh1080_keys.read();
-    let private_key = dh_keys.get(&target as &str).ok_or_else(|| DllError::LegacyError {
-        context: format!("DH1080 secret computation for '{}'", target),
-        cause: "No private key found for this target".to_string(),
-    })?;
+    let private_key = {
+        let dh_keys = config.dh1080_keys.read();
+        let stored = dh_keys.get(&target as &str).ok_or_else(|| DllError::LegacyError {
+            context: format!("DH1080 secret computation for '{}'", target),
+            cause: "No private key found for this target".to_string(),
+        })?;
+        Zeroizing::new(stored.to_vec())
+    };
 
     // Compute shared secret (returns base64-encoded SHA256 hash)
-    let shared_secret = compute_dh1080_shared_secret(private_key, other_public_key)?;
+    let shared_secret = compute_dh1080_shared_secret_bytes(&private_key, other_public_key)?;
 
     #[cfg(debug_assertions)]
     log_debug!("FiSH10: computed DH1080 shared secret for '{}'", target);
@@ -101,7 +112,6 @@ dll_function_identifier!(FiSH10_DH1080_ComputeSecret, data, {
     let secret_bytes = shared_secret.as_bytes().to_vec();
 
     // Store the secret string bytes as a Blowfish key for this target
-    drop(dh_keys); // Release the read lock before acquiring write lock
     let mut keys = config.legacy_keys.write();
     keys.insert(target.to_string(), secret_bytes);
 
@@ -132,16 +142,11 @@ dll_function_identifier!(FiSH10_DH1080_SetKey, data, {
     let target = crate::utils::normalize_target_lowercase(parts[0]);
     let private_key_hex = parts[1].trim();
 
-    // Decode the hex private key
-    let private_key_bytes = hex::decode(private_key_hex).map_err(|e| DllError::LegacyError {
-        context: "DH1080 key decoding".to_string(),
-        cause: format!("Invalid hex key: {}", e),
-    })?;
+    // Decode and validate the hex private key (never panics).
+    let private_key = parse_dh1080_private_key_hex(private_key_hex)?;
 
-    // Convert bytes to BigUint
-    let private_key = num_bigint::BigUint::from_bytes_be(&private_key_bytes);
-
-    // Store the private key
+    // Store the private key as zeroizing bytes. The range check [2, p-2] is
+    // enforced when the key is used to compute a shared secret.
     let config = legacy::LEGACY_CONFIG.write();
     let mut dh_keys = config.dh1080_keys.write();
     dh_keys.insert(target.to_string(), private_key);
@@ -176,6 +181,16 @@ pub fn dh1080_base64_decode(b64: &str) -> Result<Vec<u8>, DllError> {
             cause: "Empty input".to_string(),
         });
     }
+    if b64.len() > DH1080_MAX_KEY_INPUT_LEN {
+        return Err(DllError::LegacyError {
+            context: "DH1080 Decoding".to_string(),
+            cause: format!(
+                "Input too long: {} chars (max {})",
+                b64.len(),
+                DH1080_MAX_KEY_INPUT_LEN
+            ),
+        });
+    }
 
     let mut s = b64.to_string();
 
@@ -196,35 +211,76 @@ pub fn dh1080_base64_decode(b64: &str) -> Result<Vec<u8>, DllError> {
     })
 }
 
+/// Parse a hex-encoded DH1080 private exponent into a zeroizing buffer.
+///
+/// Rejects empty, oversized and non-hex input with an error instead of
+/// panicking. The numeric range [2, p-2] is enforced when the key is used.
+fn parse_dh1080_private_key_hex(private_key_hex: &str) -> Result<Zeroizing<Vec<u8>>, DllError> {
+    if private_key_hex.len() > DH1080_MAX_KEY_INPUT_LEN {
+        return Err(DllError::LegacyError {
+            context: "DH1080 key decoding".to_string(),
+            cause: format!(
+                "Private key too long: {} chars (max {})",
+                private_key_hex.len(),
+                DH1080_MAX_KEY_INPUT_LEN
+            ),
+        });
+    }
+
+    let bytes = hex::decode(private_key_hex).map_err(|e| DllError::LegacyError {
+        context: "DH1080 key decoding".to_string(),
+        cause: format!("Invalid hex key: {}", e),
+    })?;
+
+    if bytes.is_empty() {
+        return Err(DllError::LegacyError {
+            context: "DH1080 key decoding".to_string(),
+            cause: "Empty private key".to_string(),
+        });
+    }
+
+    Ok(Zeroizing::new(bytes))
+}
+
 /// DH1080 key pair
 ///
-/// SECURITY: The private key is stored as bytes that will be zeroized
-/// when the keypair is dropped. This prevents the private key from
-/// lingering in memory after use.
+/// SECURITY: The private exponent is kept as a byte buffer wrapped in
+/// [`Zeroizing`], so it is wiped when the key pair (or a clone of its bytes)
+/// is dropped.
+///
+/// LIMITATION: Arbitrary-precision arithmetic (`BigUint`) allocates heap
+/// buffers that cannot be zeroized, so any `BigUint` created from these bytes
+/// for modular exponentiation leaves transient copies behind. The bytes are
+/// still the canonical storage, which limits how long the secret lives in
+/// memory.
 pub struct DH1080KeyPair {
-    /// Private key bytes (zeroized on drop)
-    private_key_bytes: ZeroizingVec,
+    /// Private exponent bytes (zeroized on drop)
+    private_key_bytes: Zeroizing<Vec<u8>>,
     /// Public key in FiSH 10 base64 format
     pub public_key: String,
 }
 
-/// Wrapper around Vec<u8> that zeroizes on drop
-struct ZeroizingVec(Vec<u8>);
-
-impl Drop for ZeroizingVec {
-    fn drop(&mut self) {
-        self.0.zeroize();
-    }
-}
-
 impl DH1080KeyPair {
     fn new(private_key: BigUint, public_key: String) -> Self {
-        Self { private_key_bytes: ZeroizingVec(private_key.to_bytes_be()), public_key }
+        Self { private_key_bytes: Zeroizing::new(private_key.to_bytes_be()), public_key }
     }
 
-    /// Get the private key as a BigUint for computation
+    /// Get the private key as a `BigUint` for computation.
+    ///
+    /// The returned value is a transient copy that cannot be zeroized; prefer
+    /// [`Self::private_key_bytes`] or [`Self::private_key_zeroizing`].
     pub fn private_key(&self) -> BigUint {
-        BigUint::from_bytes_be(&self.private_key_bytes.0)
+        BigUint::from_bytes_be(&self.private_key_bytes)
+    }
+
+    /// Borrow the private exponent bytes.
+    pub fn private_key_bytes(&self) -> &[u8] {
+        &self.private_key_bytes
+    }
+
+    /// Clone the private exponent into a zeroizing buffer (e.g. for storage).
+    pub fn private_key_zeroizing(&self) -> Zeroizing<Vec<u8>> {
+        Zeroizing::new(self.private_key_bytes.to_vec())
     }
 }
 
@@ -236,8 +292,16 @@ pub fn generate_dh1080_keypair() -> Result<DH1080KeyPair, DllError> {
     })?;
     let g = BigUint::from(DH1080_GENERATOR);
 
-    let mut rng = rand::thread_rng();
-    let priv_key: BigUint = rng.sample(RandomBits::new(1080));
+    // SECURITY: use the OS CSPRNG (not a userspace PRNG) and keep the private
+    // exponent in the valid range [2, p-2].
+    let mut rng = OsRng;
+    let p_minus_two = &p - BigUint::from(2u32);
+    let priv_key: BigUint = loop {
+        let candidate: BigUint = rng.sample(RandomBits::new(1080));
+        if candidate >= BigUint::from(2u32) && candidate <= p_minus_two {
+            break candidate;
+        }
+    };
 
     // pub = g^priv mod p
     let pub_key_bn = g.modpow(&priv_key, &p);
@@ -255,18 +319,57 @@ pub fn generate_dh1080_keypair() -> Result<DH1080KeyPair, DllError> {
     Ok(DH1080KeyPair::new(priv_key, public_key))
 }
 
-/// Compute shared secret using DH1080
+/// Compute shared secret using DH1080 from a `BigUint` private key.
 ///
-/// SECURITY: Validates that the other party's public key is in the valid range [2, p-2]
-/// to prevent small subgroup attacks.
+/// Convenience wrapper for callers that still hold a `BigUint`. Prefer
+/// [`compute_dh1080_shared_secret_bytes`] when the private exponent is stored
+/// in a zeroizing buffer.
 pub fn compute_dh1080_shared_secret(
     private_key: &BigUint,
     other_public_key: &str,
 ) -> Result<String, DllError> {
+    let private_bytes = Zeroizing::new(private_key.to_bytes_be());
+    compute_dh1080_shared_secret_bytes(&private_bytes, other_public_key)
+}
+
+/// Compute shared secret using DH1080 from raw private exponent bytes.
+///
+/// SECURITY:
+/// - Rejects peer public keys outside [2, p-2].
+/// - Rejects private exponents outside [2, p-2].
+/// - Rejects a shared secret of 1 or p-1 (small-subgroup outcome).
+/// - Returns an error (never panics) on malformed base64 input.
+///
+/// LIMITATION: `BigUint` temporaries used for the modular exponentiation are
+/// heap-allocated and cannot be zeroized; only the caller's byte buffer is
+/// under zeroizing control.
+pub fn compute_dh1080_shared_secret_bytes(
+    private_key_bytes: &[u8],
+    other_public_key: &str,
+) -> Result<String, DllError> {
+    if private_key_bytes.is_empty() {
+        return Err(DllError::LegacyError {
+            context: "DH1080 Security".to_string(),
+            cause: "Empty private key".to_string(),
+        });
+    }
+
     let p = BigUint::from_str_radix(DH1080_PRIME_HEX, 16).map_err(|e| DllError::LegacyError {
         context: "DH1080 Init".to_string(),
         cause: format!("Failed to parse prime: {}", e),
     })?;
+
+    let two = BigUint::from(2u32);
+    let p_minus_one = &p - BigUint::from(1u32);
+    let p_minus_two = &p - BigUint::from(2u32);
+
+    let private_key_bn = BigUint::from_bytes_be(private_key_bytes);
+    if private_key_bn < two || private_key_bn > p_minus_two {
+        return Err(DllError::LegacyError {
+            context: "DH1080 Security".to_string(),
+            cause: "Invalid private key: must be in range [2, p-2]".to_string(),
+        });
+    }
 
     let other_pub_bytes = dh1080_base64_decode(other_public_key)?;
     let other_pub_bn = BigUint::from_bytes_be(&other_pub_bytes);
@@ -276,10 +379,7 @@ pub fn compute_dh1080_shared_secret(
     // - 0: shared_secret = 0
     // - 1: shared_secret = 1
     // - p-1: shared_secret = 1 or p-1
-    let two = BigUint::from(2u32);
-    let p_minus_one = &p - BigUint::from(1u32);
-
-    if other_pub_bn < two || other_pub_bn >= p_minus_one {
+    if other_pub_bn < two || other_pub_bn > p_minus_two {
         return Err(DllError::LegacyError {
             context: "DH1080 Security".to_string(),
             cause: "Invalid public key: must be in range [2, p-2]".to_string(),
@@ -287,13 +387,22 @@ pub fn compute_dh1080_shared_secret(
     }
 
     // shared = other_pub^private mod p
-    let shared_secret_bn = other_pub_bn.modpow(private_key, &p);
+    let shared_secret_bn = other_pub_bn.modpow(&private_key_bn, &p);
+
+    // SECURITY: even with a valid peer key, a malicious peer can force the
+    // shared secret into a small subgroup (1 or p-1). Reject those outcomes.
+    if shared_secret_bn == BigUint::from(1u32) || shared_secret_bn == p_minus_one {
+        return Err(DllError::LegacyError {
+            context: "DH1080 Security".to_string(),
+            cause: "Invalid shared secret (small subgroup outcome)".to_string(),
+        });
+    }
 
     let mut shared_bytes = shared_secret_bn.to_bytes_be();
     // Ensure it's exactly 135 bytes
     if shared_bytes.len() < 135 {
         let mut padded = vec![0u8; 135 - shared_bytes.len()];
-        padded.extend(shared_bytes);
+        padded.extend_from_slice(&shared_bytes);
         shared_bytes = padded;
     }
 
@@ -359,6 +468,43 @@ mod tests {
         assert!(result.is_err());
     }
 
+    #[test]
+    fn test_dh1080_base64_decode_rejects_malformed_input() {
+        assert!(dh1080_base64_decode("").is_err());
+        assert!(dh1080_base64_decode("not valid base64!").is_err());
+        assert!(dh1080_base64_decode("@@@").is_err());
+
+        let oversized = "A".repeat(DH1080_MAX_KEY_INPUT_LEN + 1);
+        assert!(dh1080_base64_decode(&oversized).is_err());
+    }
+
+    #[test]
+    fn test_dh1080_compute_rejects_malformed_inputs() {
+        let kp = generate_dh1080_keypair().unwrap();
+
+        // "A" decodes to an empty byte string -> public key 0 -> rejected.
+        assert!(compute_dh1080_shared_secret_bytes(kp.private_key_bytes(), "A").is_err());
+        assert!(compute_dh1080_shared_secret_bytes(kp.private_key_bytes(), "!!!!").is_err());
+        assert!(compute_dh1080_shared_secret_bytes(kp.private_key_bytes(), "").is_err());
+
+        // Invalid private exponents (empty, zero, one) are rejected.
+        assert!(compute_dh1080_shared_secret_bytes(&[], &kp.public_key).is_err());
+        assert!(compute_dh1080_shared_secret_bytes(&[0], &kp.public_key).is_err());
+        assert!(compute_dh1080_shared_secret_bytes(&[1], &kp.public_key).is_err());
+    }
+
+    #[test]
+    fn test_dh1080_private_key_hex_validation() {
+        assert!(parse_dh1080_private_key_hex("").is_err());
+        assert!(parse_dh1080_private_key_hex("zz").is_err());
+        assert!(parse_dh1080_private_key_hex("abc").is_err()); // odd length
+
+        let oversized = "a".repeat(DH1080_MAX_KEY_INPUT_LEN + 2);
+        assert!(parse_dh1080_private_key_hex(&oversized).is_err());
+
+        assert!(parse_dh1080_private_key_hex("0102").is_ok());
+    }
+
     use super::*;
     use crate::legacy::test_utils::clear_test_dh1080_keys;
 
@@ -399,7 +545,7 @@ fn fish10_dh1080_generate_keypair_impl(input: &str) -> Result<String, DllError> 
     // Store the private key for this target
     let config = legacy::LEGACY_CONFIG.write();
     let mut dh_keys = config.dh1080_keys.write();
-    dh_keys.insert(target.to_string(), keypair.private_key());
+    dh_keys.insert(target.to_string(), keypair.private_key_zeroizing());
 
     #[cfg(debug_assertions)]
     log_debug!("FiSH10 (test helper): generated DH1080 key pair for '{}'", target);
@@ -417,23 +563,26 @@ fn fish10_dh1080_compute_secret_impl(input: &str) -> Result<String, DllError> {
     #[cfg(debug_assertions)]
     log_debug!("FiSH10 (test helper): computing DH1080 shared secret for '{}'", target);
 
-    // Get our private key
+    // Get our private key, copying it into a zeroizing buffer and releasing the
+    // lock before doing the expensive modular exponentiation.
     let config = legacy::LEGACY_CONFIG.read();
-    let dh_keys = config.dh1080_keys.read();
-    let private_key = dh_keys.get(&target as &str).ok_or_else(|| DllError::LegacyError {
-        context: format!("DH1080 secret computation for '{}'", target),
-        cause: "No private key found for this target".to_string(),
-    })?;
+    let private_key = {
+        let dh_keys = config.dh1080_keys.read();
+        let stored = dh_keys.get(&target as &str).ok_or_else(|| DllError::LegacyError {
+            context: format!("DH1080 secret computation for '{}'", target),
+            cause: "No private key found for this target".to_string(),
+        })?;
+        Zeroizing::new(stored.to_vec())
+    };
 
     // Compute shared secret (returns base64-encoded SHA256 hash)
-    let shared_secret = compute_dh1080_shared_secret(private_key, other_public_key)?;
+    let shared_secret = compute_dh1080_shared_secret_bytes(&private_key, other_public_key)?;
 
     // FiSH 10 uses the base64-encoded SHA256 hash STRING directly as the Blowfish key.
     // The 43 ASCII bytes of the base64 string become the key bytes, NOT the decoded 32 bytes.
     let secret_bytes = shared_secret.as_bytes().to_vec();
 
     // Store the secret as a Blowfish key for this target
-    drop(dh_keys); // Release the read lock before acquiring write lock
     let mut keys = config.legacy_keys.write();
     keys.insert(target.to_string(), secret_bytes);
 

@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::legacy::fish10_encryption::{is_legacy_message, legacy_decrypt, legacy_encrypt};
 use crate::legacy::fish10_key_management::{
-    compute_dh1080_shared_secret, generate_dh1080_keypair, set_legacy_key,
+    compute_dh1080_shared_secret_bytes, generate_dh1080_keypair, set_legacy_key,
 };
 use crate::legacy::fish10_message_detection::{
     extract_dh1080_public_key, is_dh1080_message, parse_dh1080_message_type,
@@ -410,11 +410,13 @@ fn handle_dh1080_message(line: &str) -> Option<String> {
                     // Store our private key for later use
                     let config = super::LEGACY_CONFIG.write();
                     let mut dh1080_keys = config.dh1080_keys.write();
-                    dh1080_keys.insert(target.to_string(), keypair.private_key());
+                    dh1080_keys.insert(target.to_string(), keypair.private_key_zeroizing());
 
                     // Compute shared secret
-                    let shared_secret =
-                        compute_dh1080_shared_secret(&keypair.private_key(), &public_key);
+                    let shared_secret = compute_dh1080_shared_secret_bytes(
+                        keypair.private_key_bytes(),
+                        &public_key,
+                    );
 
                     match shared_secret {
                         Ok(secret) => {
@@ -472,8 +474,9 @@ fn handle_dh1080_message(line: &str) -> Option<String> {
             let config = super::LEGACY_CONFIG.read();
             let dh1080_keys = config.dh1080_keys.read();
 
-            if let Some(private_key_bn) = dh1080_keys.get(target) {
-                let shared_secret = compute_dh1080_shared_secret(private_key_bn, &public_key);
+            if let Some(private_key_bytes) = dh1080_keys.get(target) {
+                let shared_secret =
+                    compute_dh1080_shared_secret_bytes(private_key_bytes, &public_key);
 
                 match shared_secret {
                     Ok(secret) => {

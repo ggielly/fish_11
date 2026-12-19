@@ -15,15 +15,21 @@ use std::sync::Arc;
 
 use once_cell::sync::Lazy;
 use parking_lot::RwLock;
+use zeroize::Zeroizing;
 
 use crate::unified_error::DllError;
 
 /// Legacy configuration structure
+///
+/// SECURITY: DH1080 private exponents are stored as zeroizing byte buffers so
+/// that removing or replacing an entry wipes the previous value. `BigUint`
+/// values created from these bytes for modular exponentiation are transient
+/// temporaries that cannot be zeroized (see `crypto::dh1080` docs).
 #[derive(Debug, Clone)]
 pub struct LegacyConfig {
     pub blowfish_ini_path: Option<String>,
     pub legacy_keys: Arc<RwLock<std::collections::HashMap<String, Vec<u8>>>>,
-    pub dh1080_keys: Arc<RwLock<std::collections::HashMap<String, num_bigint::BigUint>>>,
+    pub dh1080_keys: Arc<RwLock<std::collections::HashMap<String, Zeroizing<Vec<u8>>>>>,
 }
 
 impl Default for LegacyConfig {
@@ -132,7 +138,7 @@ pub mod test_utils {
     pub fn setup_test_dh1080_key(target: &str, private_key: num_bigint::BigUint) {
         let mut config = LEGACY_CONFIG.write();
         let mut keys = config.dh1080_keys.write();
-        keys.insert(target.to_string(), private_key);
+        keys.insert(target.to_string(), Zeroizing::new(private_key.to_bytes_be()));
     }
 
     /// Clear all test DH1080 keys

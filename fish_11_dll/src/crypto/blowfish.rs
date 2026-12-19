@@ -13,6 +13,16 @@ use crate::unified_error::DllError;
 /// FiSH 10 specific Base64 alphabet for encrypted messages
 const FISH10_B64_ABC: &[u8] = b"./0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
+/// Maximum accepted size of a decoded FiSH 10 message (64 KiB).
+///
+/// This is far above any real IRC line or topic but bounds allocation for
+/// attacker-controlled ciphertext. Base64 expands 8 bytes to 12 characters,
+/// hence the encoded limit below.
+const MAX_FISH10_MESSAGE_BYTES: usize = 64 * 1024;
+
+/// Maximum accepted encoded (FiSH 10 base64) length.
+const MAX_FISH10_ENCODED_LEN: usize = MAX_FISH10_MESSAGE_BYTES / 8 * 12;
+
 /// Encode into FiSH 10 specific Base64
 /// SAFETY: Input data MUST have length that is a multiple of 8 bytes
 fn fish10_b64_encode(data: &[u8]) -> Result<String, DllError> {
@@ -21,6 +31,17 @@ fn fish10_b64_encode(data: &[u8]) -> Result<String, DllError> {
         return Err(DllError::LegacyError {
             context: "FiSH 10 Encoding".to_string(),
             cause: format!("Data length must be multiple of 8 (got {})", data.len()),
+        });
+    }
+
+    if data.len() > MAX_FISH10_MESSAGE_BYTES {
+        return Err(DllError::LegacyError {
+            context: "FiSH 10 Encoding".to_string(),
+            cause: format!(
+                "Data too long: {} bytes (max {})",
+                data.len(),
+                MAX_FISH10_MESSAGE_BYTES
+            ),
         });
     }
 
@@ -66,6 +87,17 @@ fn fish10_b64_decode(s: &str) -> Result<Vec<u8>, DllError> {
         });
     }
 
+    if s.len() > MAX_FISH10_ENCODED_LEN {
+        return Err(DllError::LegacyError {
+            context: "FiSH 10 Decoding".to_string(),
+            cause: format!(
+                "Encoded message too long: {} chars (max {})",
+                s.len(),
+                MAX_FISH10_ENCODED_LEN
+            ),
+        });
+    }
+
     let mut result = Vec::with_capacity(s.len() / 12 * 8);
     let bytes = s.as_bytes();
     let mut i = 0;
@@ -101,7 +133,11 @@ fn fish10_b64_decode(s: &str) -> Result<Vec<u8>, DllError> {
     Ok(result)
 }
 
-/// Encrypt a message using Blowfish in ECB mode (FiSH 10 style)
+/// Encrypt a message using Blowfish in ECB mode (FiSH 10 style).
+///
+/// SECURITY: this is unauthenticated ECB with null padding, kept only for
+/// FiSH 10 interoperability. It is malleable, leaks block-level structure and
+/// must not be used for new designs. The wire format must not be changed.
 pub fn encrypt_message(
     key: &[u8],
     plaintext: &str,
@@ -129,7 +165,11 @@ pub fn encrypt_message(
     fish10_b64_encode(&ciphertext)
 }
 
-/// Decrypt a message using Blowfish in ECB mode (FiSH 10 style)
+/// Decrypt a message using Blowfish in ECB mode (FiSH 10 style).
+///
+/// SECURITY: unauthenticated ECB, legacy-only for FiSH 10 interoperability.
+/// Never panics on malformed input: invalid base64, oversized payloads and
+/// truncated ciphertext all return an error.
 pub fn decrypt_message(
     key: &[u8],
     ciphertext_b64: &str,
@@ -143,6 +183,15 @@ pub fn decrypt_message(
     })?;
 
     let ciphertext = fish10_b64_decode(ciphertext_b64)?;
+
+    // SECURITY: reject truncated/corrupt ciphertext instead of silently
+    // ignoring a trailing partial block.
+    if ciphertext.len() % 8 != 0 {
+        return Err(DllError::LegacyError {
+            context: "FiSH 10 Decoding".to_string(),
+            cause: format!("Ciphertext length must be a multiple of 8 (got {})", ciphertext.len()),
+        });
+    }
 
     let mut plaintext = Vec::with_capacity(ciphertext.len());
     for chunk in ciphertext.chunks_exact(8) {
@@ -171,7 +220,13 @@ pub fn decrypt_message(
     }
 }
 
-/// Encrypt a message using Blowfish in CBC mode (FiSH 10 style)
+/// Encrypt a message using Blowfish in CBC mode (FiSH 10 style).
+///
+/// SECURITY: legacy-only, kept for FiSH 10 compatibility. This is
+/// unauthenticated CBC with a STATIC IV equal to the first 8 bytes of the key,
+/// so identical plaintexts under the same key produce identical ciphertexts
+/// and the first block leaks equality with the key prefix. It is malleable and
+/// must not be used for new designs. The wire format must not be changed.
 pub fn encrypt_message_cbc(
     key: &[u8],
     plaintext: &str,
@@ -206,9 +261,9 @@ pub fn encrypt_message_cbc(
     let mut ciphertext = Vec::with_capacity(bytes.len());
     let block_size = 8; // Blowfish block size
 
-    // Simple CBC encryption (for demonstration only)
+    // Simple CBC encryption (legacy FiSH 10 compatibility only)
     let mut prev_block_array = iv;
-    for chunk in bytes.chunks(block_size) {
+    for chunk in bytes.chunks_exact(block_size) {
         let mut block = chunk.to_vec();
         // Pad with zeros if needed
         if block.len() < block_size {
@@ -232,7 +287,10 @@ pub fn encrypt_message_cbc(
     fish10_b64_encode(&ciphertext)
 }
 
-/// Decrypt a message using Blowfish in CBC mode (FiSH 10 style)
+/// Decrypt a message using Blowfish in CBC mode (FiSH 10 style).
+///
+/// SECURITY: legacy-only, unauthenticated CBC with a STATIC IV derived from
+/// the key (see [`encrypt_message_cbc`]). Never panics on malformed input.
 pub fn decrypt_message_cbc(
     key: &[u8],
     ciphertext_b64: &str,
@@ -240,6 +298,15 @@ pub fn decrypt_message_cbc(
 ) -> Result<String, DllError> {
     // Decode the base64 ciphertext
     let ciphertext = fish10_b64_decode(ciphertext_b64)?;
+
+    // SECURITY: reject truncated ciphertext instead of silently ignoring the
+    // remainder (which would also panic in block processing).
+    if ciphertext.len() % 8 != 0 {
+        return Err(DllError::LegacyError {
+            context: "FiSH 10 Decoding".to_string(),
+            cause: format!("Ciphertext length must be a multiple of 8 (got {})", ciphertext.len()),
+        });
+    }
 
     // Use first 8 bytes of key as IV (this is how FiSH-10 CBC typically works)
     let iv: [u8; 8] = if key.len() >= 8 {
@@ -259,12 +326,12 @@ pub fn decrypt_message_cbc(
         cause: format!("Invalid key: {}", e),
     })?;
 
-    // Simple CBC decryption (for demonstration only)
+    // Simple CBC decryption (legacy FiSH 10 compatibility only)
     let mut plaintext = Vec::with_capacity(ciphertext.len());
     let block_size = 8; // Blowfish block size
 
     let mut prev_block_array = iv;
-    for chunk in ciphertext.chunks(block_size) {
+    for chunk in ciphertext.chunks_exact(block_size) {
         let original_block = chunk.to_vec();
 
         // Decrypt the block
@@ -358,6 +425,30 @@ mod cbc_tests {
         let result = decrypt_message_cbc(key, invalid_ciphertext, &[]);
         assert!(result.is_err());
     }
+
+    #[test]
+    fn test_blowfish_cbc_truncated_ciphertext() {
+        let key = b"secretkey1234567";
+        let encrypted = encrypt_message_cbc(key, "Hello FiSH CBC!", &[]).unwrap();
+        let truncated = &encrypted[..encrypted.len() - 6];
+        assert!(decrypt_message_cbc(key, truncated, &[]).is_err());
+    }
+
+    #[test]
+    fn test_blowfish_cbc_wrong_key_does_not_panic() {
+        let key = b"secretkey1234567";
+        let encrypted = encrypt_message_cbc(key, "Hello FiSH CBC!", &[]).unwrap();
+        let result = decrypt_message_cbc(b"differentkey1234", &encrypted, &[]);
+        assert!(result.map_or(true, |s| s != "Hello FiSH CBC!"));
+    }
+
+    #[test]
+    fn test_blowfish_cbc_empty_input() {
+        let key = b"secretkey1234567";
+        let encrypted = encrypt_message_cbc(key, "", &[]).unwrap();
+        assert!(encrypted.is_empty());
+        assert!(decrypt_message_cbc(key, "", &[]).unwrap().is_empty());
+    }
 }
 
 #[cfg(test)]
@@ -413,6 +504,36 @@ mod tests {
         let invalid_ciphertext = "invalid_ciphertext";
         let result = decrypt_message(key, invalid_ciphertext, &[]);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_blowfish_decrypt_wrong_key_does_not_panic() {
+        let encrypted = encrypt_message(b"secretkey", "Hello FiSH!", &[]).unwrap();
+        let result = decrypt_message(b"wrongkey", &encrypted, &[]);
+        // Wrong key must not panic; it either errors or yields garbage text.
+        assert!(result.map_or(true, |s| s != "Hello FiSH!"));
+    }
+
+    #[test]
+    fn test_blowfish_decrypt_truncated_ciphertext() {
+        let key = b"secretkey";
+        let encrypted = encrypt_message(key, "Hello FiSH!", &[]).unwrap();
+        let truncated = &encrypted[..encrypted.len() - 6];
+        assert!(decrypt_message(key, truncated, &[]).is_err());
+
+        // Oversized payloads are rejected by the input cap.
+        let oversized = ".".repeat(MAX_FISH10_ENCODED_LEN + 12);
+        assert!(decrypt_message(key, &oversized, &[]).is_err());
+    }
+
+    #[test]
+    fn test_blowfish_empty_input() {
+        let key = b"secretkey";
+        let encrypted = encrypt_message(key, "", &[]).unwrap();
+        assert!(encrypted.is_empty());
+        let decrypted = decrypt_message(key, "", &[]).unwrap();
+        assert!(decrypted.is_empty());
+        assert!(decrypt_message_cbc(key, "", &[]).unwrap().is_empty());
     }
 
     #[test]
