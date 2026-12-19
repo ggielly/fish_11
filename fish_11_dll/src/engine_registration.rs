@@ -1010,7 +1010,8 @@ pub fn unregister_engine() {
         };
 
         let unregister_fn_name = CString::new("UnregisterEngine").unwrap();
-        let unregister_fn = GetProcAddress(h_module, PCSTR(unregister_fn_name.as_ptr() as *const u8));
+        let unregister_fn =
+            GetProcAddress(h_module, PCSTR(unregister_fn_name.as_ptr() as *const u8));
         let Some(unregister_fn) = unregister_fn else {
             log_error!("UnregisterEngine function not found in fish_11_inject.dll.");
             return;

@@ -117,14 +117,23 @@ async fn process_fcep2_line(
             Some(payload) => {
                 let payload_b64 = URL_SAFE_NO_PAD.encode(&payload);
                 handle_standard_envelope(
-                    client, store, config, source_nick, target, kind,
-                    String::new(), payload_b64, payload,
+                    client,
+                    store,
+                    config,
+                    source_nick,
+                    target,
+                    kind,
+                    String::new(),
+                    payload_b64,
+                    payload,
                 )
                 .await?;
             }
             None => trace!(
                 "Fragment {}/{} from {} buffered for reassembly",
-                index + 1, count, source_nick
+                index + 1,
+                count,
+                source_nick
             ),
         }
         return Ok(());
@@ -135,8 +144,15 @@ async fn process_fcep2_line(
     let payload_b64 = URL_SAFE_NO_PAD.encode(&envelope.payload);
 
     handle_standard_envelope(
-        client, store, config, source_nick, target, envelope.kind,
-        target_b64, payload_b64, envelope.payload,
+        client,
+        store,
+        config,
+        source_nick,
+        target,
+        envelope.kind,
+        target_b64,
+        payload_b64,
+        envelope.payload,
     )
     .await?;
 

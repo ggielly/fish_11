@@ -227,10 +227,7 @@ async fn run_relay_bot(bridge: &DllBridge, config_path: &Path, insecure_cli: boo
 /// Connect to IRC using `Client::from_config()` with the `dangerously_accept_invalid_certs`
 /// option set when `insecure` is true. The `irc` crate v1.1.0 handles TLS internally
 /// via `native_tls` on Windows (SChannel) and respects this config field.
-async fn connect_to_irc(
-    app_config: &AppConfig,
-    insecure: bool,
-) -> Result<irc::client::Client> {
+async fn connect_to_irc(app_config: &AppConfig, insecure: bool) -> Result<irc::client::Client> {
     let mut config = app_config.to_irc_config();
     config.dangerously_accept_invalid_certs = Some(insecure);
     Client::from_config(config).await.map_err(|e| {
@@ -242,11 +239,11 @@ async fn connect_to_irc(
 /// Normalize Unicode punctuation commonly found in localized OS error messages
 /// to plain ASCII equivalents for reliable string matching.
 fn normalize_error_msg(msg: &str) -> String {
-    msg.replace('\u{2019}', "'")  // RIGHT SINGLE QUOTATION MARK -> ASCII apostrophe
-        .replace('\u{2018}', "'")  // LEFT SINGLE QUOTATION MARK -> ASCII apostrophe
+    msg.replace('\u{2019}', "'") // RIGHT SINGLE QUOTATION MARK -> ASCII apostrophe
+        .replace('\u{2018}', "'") // LEFT SINGLE QUOTATION MARK -> ASCII apostrophe
         .replace('\u{201C}', "\"") // LEFT DOUBLE QUOTATION MARK -> ASCII double quote
         .replace('\u{201D}', "\"") // RIGHT DOUBLE QUOTATION MARK -> ASCII double quote
-        .replace('\u{2013}', "-")  // EN DASH -> ASCII hyphen
+        .replace('\u{2013}', "-") // EN DASH -> ASCII hyphen
         .replace('\u{2014}', "--") // EM DASH -> double hyphen
 }
 

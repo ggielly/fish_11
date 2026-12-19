@@ -84,7 +84,6 @@ dll_function_identifier!(FiSH11_DecryptMsg, data, {
             return Ok(decrypted);
         }
 
-
         if let Ok(key) = config::get_channel_key(target) {
             let key = Zeroizing::new(key);
 

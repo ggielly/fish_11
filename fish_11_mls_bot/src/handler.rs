@@ -358,10 +358,8 @@ async fn handle_request(
                     .map(|arr| arr.iter().filter_map(|n| n.as_u64().map(|n| n as u8)).collect())
                     .unwrap_or_default();
 
-                let known_epoch: u64 = json
-                    .get("last_known_epoch")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(0);
+                let known_epoch: u64 =
+                    json.get("last_known_epoch").and_then(|v| v.as_u64()).unwrap_or(0);
 
                 let group_id_b64 = URL_SAFE_NO_PAD.encode(&group_id_bytes);
 
@@ -470,8 +468,7 @@ async fn handle_kp_request(
     }
 
     // NACK
-    let nack =
-        format!("+FCEP2 X {} {}", target_id, URL_SAFE_NO_PAD.encode(b"ERR_KP_UNAVAILABLE"));
+    let nack = format!("+FCEP2 X {} {}", target_id, URL_SAFE_NO_PAD.encode(b"ERR_KP_UNAVAILABLE"));
     client.send_notice(source_nick, &nack)?;
     Ok(())
 }

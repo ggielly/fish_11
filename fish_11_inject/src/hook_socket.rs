@@ -151,8 +151,7 @@ pub unsafe extern "system" fn hooked_recv(
             }
 
             // Check for IRC protocol markers
-            if text.contains(CMD_PRIVMSG) || text.contains(CMD_NOTICE) || text.contains(CMD_JOIN)
-            {
+            if text.contains(CMD_PRIVMSG) || text.contains(CMD_NOTICE) || text.contains(CMD_JOIN) {
                 debug!("[RECV DEBUG] socket {}: detected IRC protocol command", s.0);
             }
 
@@ -514,10 +513,7 @@ unsafe fn drop_one_winsock_hook<T: Copy + Function>(
     if let Some(hook) = guard.take() {
         std::mem::forget(hook);
         if drained {
-            info!(
-                "  - {}() hook disabled and retained for the process lifetime",
-                hook_label
-            );
+            info!("  - {}() hook disabled and retained for the process lifetime", hook_label);
         } else {
             warn!(
                 "  - {}() hook retained: in-flight calls did not drain, dropping it would risk use-after-free",
@@ -536,10 +532,8 @@ pub fn uninstall_socket_hooks() {
         disable_one_winsock_hook("recv", &RECV_HOOK);
 
         // Phase 2: bounded wait for threads already inside a hook.
-        let drained = wait_for_in_flight(
-            &SOCKET_HOOKS_IN_FLIGHT,
-            crate::lock_utils::IN_FLIGHT_DRAIN_TIMEOUT,
-        );
+        let drained =
+            wait_for_in_flight(&SOCKET_HOOKS_IN_FLIGHT, crate::lock_utils::IN_FLIGHT_DRAIN_TIMEOUT);
         if !drained {
             warn!(
                 "uninstall_socket_hooks: {} hook call(s) still in flight after timeout",

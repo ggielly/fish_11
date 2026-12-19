@@ -51,7 +51,7 @@ dll_function_identifier!(FiSH11_EncryptMsg, data, {
                     cause: e.to_string(),
                 })?,
             )
-    } else {
+        } else {
             match config::get_channel_key(target) {
                 Ok(key) => {
                     let key = Zeroizing::new(key);

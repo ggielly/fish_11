@@ -154,8 +154,7 @@ impl SocketInfo {
 /// command / numeric, or with a known client command (`NICK`, `PRIVMSG`, ...).
 /// Binary payloads (DCC file transfers) and HTTP requests fail this test.
 pub fn looks_like_irc(data: &[u8]) -> bool {
-    let line_end =
-        data.iter().position(|&b| b == b'\r' || b == b'\n').unwrap_or(data.len());
+    let line_end = data.iter().position(|&b| b == b'\r' || b == b'\n').unwrap_or(data.len());
     let line = &data[..std::cmp::min(line_end, 512)];
 
     let line = match std::str::from_utf8(line) {

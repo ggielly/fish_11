@@ -6,7 +6,7 @@
 //! (a copy made elsewhere, e.g. by the allocator, cannot be reached).
 
 use std::collections::VecDeque;
-use std::sync::atomic::{compiler_fence, Ordering};
+use std::sync::atomic::{Ordering, compiler_fence};
 
 /// Overwrite a byte slice with zeroes using volatile writes.
 pub fn zeroize_bytes(bytes: &mut [u8]) {

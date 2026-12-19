@@ -497,5 +497,4 @@ mod tests {
             unwrap_key_with_context(&legacy_wrapped, &shared_key, "#chan", "Coord").unwrap();
         assert_eq!(unwrapped, channel_key);
     }
-
 }

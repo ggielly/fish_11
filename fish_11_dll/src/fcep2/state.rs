@@ -58,14 +58,18 @@ impl GroupSession {
 /// OpenMLS provider backed by the master-key-encrypted SQLite store.
 pub static PROVIDER: Lazy<Mutex<Option<SqliteOpenMlsProvider>>> = Lazy::new(|| Mutex::new(None));
 pub static DEVICE: Lazy<Mutex<Option<DeviceSession>>> = Lazy::new(|| Mutex::new(None));
-pub static GROUPS: Lazy<Mutex<HashMap<String, GroupSession>>> = Lazy::new(|| Mutex::new(HashMap::new()));
-pub static TRUST: Lazy<Mutex<HashMap<[u8; 16], TrustState>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+pub static GROUPS: Lazy<Mutex<HashMap<String, GroupSession>>> =
+    Lazy::new(|| Mutex::new(HashMap::new()));
+pub static TRUST: Lazy<Mutex<HashMap<[u8; 16], TrustState>>> =
+    Lazy::new(|| Mutex::new(HashMap::new()));
 pub static KEYPOOL: Lazy<Mutex<Vec<TrackedKeyPackage>>> = Lazy::new(|| Mutex::new(Vec::new()));
 pub static REMOTE_KEYPACKAGES: Lazy<Mutex<Vec<String>>> = Lazy::new(|| Mutex::new(Vec::new()));
 
 pub fn mirc_dir() -> Result<PathBuf, DllError> {
     std::env::var_os("MIRCDIR").map(PathBuf::from).ok_or_else(|| {
-        DllError::ConfigError("MIRCDIR not set (FiSH11_SetMircDir must be called first)".to_string())
+        DllError::ConfigError(
+            "MIRCDIR not set (FiSH11_SetMircDir must be called first)".to_string(),
+        )
     })
 }
 
@@ -144,12 +148,12 @@ fn seal(master: &[u8; 32], plaintext: &[u8]) -> Result<Vec<u8>, DllError> {
 
     let nonce_bytes = crate::utils::generate_random_bytes(DEVICE_NONCE);
     let cipher = ChaCha20Poly1305::new(Key::from_slice(master));
-    let ciphertext = cipher
-        .encrypt(Nonce::from_slice(&nonce_bytes), plaintext)
-        .map_err(|_| DllError::EncryptionFailed {
+    let ciphertext = cipher.encrypt(Nonce::from_slice(&nonce_bytes), plaintext).map_err(|_| {
+        DllError::EncryptionFailed {
             context: "FCEP-2 device file".to_string(),
             cause: "AEAD encryption failed".to_string(),
-        })?;
+        }
+    })?;
     let mut out = DEVICE_MAGIC.to_vec();
     out.extend_from_slice(&nonce_bytes);
     out.extend_from_slice(&ciphertext);
@@ -160,7 +164,8 @@ fn open_sealed(master: &[u8; 32], data: &[u8]) -> Result<Vec<u8>, DllError> {
     use chacha20poly1305::aead::{Aead, KeyInit};
     use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 
-    if data.len() < DEVICE_MAGIC.len() + DEVICE_NONCE || &data[..DEVICE_MAGIC.len()] != DEVICE_MAGIC {
+    if data.len() < DEVICE_MAGIC.len() + DEVICE_NONCE || &data[..DEVICE_MAGIC.len()] != DEVICE_MAGIC
+    {
         return Err(DllError::ConfigMalformed("invalid FCEP-2 device file".to_string()));
     }
     let nonce = &data[DEVICE_MAGIC.len()..DEVICE_MAGIC.len() + DEVICE_NONCE];
@@ -190,16 +195,10 @@ fn load_or_create_device(
         let device_id = identity::generate_device_id();
         let network_id = identity::generate_network_id();
         let cred_label = format!("{}|{}", label, hex16(&device_id));
-        let (_cred, signer) =
-            identity::generate_identity(provider, &cred_label).map_err(to_dll)?;
+        let (_cred, signer) = identity::generate_identity(provider, &cred_label).map_err(to_dll)?;
         let fingerprint = identity::fingerprint_from_key(&signer.to_public_vec());
-        let file = DeviceFile {
-            device_id,
-            fingerprint,
-            label: label.to_string(),
-            network_id,
-            signer,
-        };
+        let file =
+            DeviceFile { device_id, fingerprint, label: label.to_string(), network_id, signer };
         let json = serde_json::to_vec(&file)
             .map_err(|e| DllError::ProcessingError(format!("device serialize: {e}")))?;
         let sealed = seal(&master, &json)?;
@@ -226,8 +225,10 @@ pub fn hex16(id: &[u8; 16]) -> String {
 }
 
 pub fn parse_hex16(s: &str) -> Result<[u8; 16], DllError> {
-    let raw = hex::decode(s.trim())
-        .map_err(|e| DllError::InvalidInput { param: "device_id".to_string(), reason: e.to_string() })?;
+    let raw = hex::decode(s.trim()).map_err(|e| DllError::InvalidInput {
+        param: "device_id".to_string(),
+        reason: e.to_string(),
+    })?;
     raw.as_slice().try_into().map_err(|_| DllError::InvalidInput {
         param: "device_id".to_string(),
         reason: "expected 16 bytes (32 hex chars)".to_string(),

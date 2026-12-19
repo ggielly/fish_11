@@ -105,7 +105,6 @@ impl Default for StartupSection {
     }
 }
 
-
 /// Metrics for tracking encryption operations
 #[derive(PartialEq, Debug, Clone, Default)]
 pub struct EncryptionMetrics {

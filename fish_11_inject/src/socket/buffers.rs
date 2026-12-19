@@ -209,7 +209,10 @@ fn last_crlf_boundary(first: &[u8], second: &[u8], limit: usize) -> Option<usize
         return None;
     }
 
-    if !first.is_empty() && first[first.len() - 1] == b'\r' && !second.is_empty() && second[0] == b'\n'
+    if !first.is_empty()
+        && first[first.len() - 1] == b'\r'
+        && !second.is_empty()
+        && second[0] == b'\n'
     {
         return Some(first.len() + 1);
     }

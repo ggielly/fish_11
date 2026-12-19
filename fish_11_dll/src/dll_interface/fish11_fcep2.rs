@@ -20,9 +20,9 @@ use fish_11_mls::provider::build_group_config;
 use once_cell::sync::Lazy;
 use openmls::prelude::*;
 use openmls_traits::OpenMlsProvider;
-use tls_codec::Deserialize as TlsDeserialize;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use tls_codec::Deserialize as TlsDeserialize;
 
 use crate::fcep2::state::{
     GROUPS, GroupSession, KEYPOOL, PROVIDER, REMOTE_KEYPACKAGES, TRUST, casemapping,
@@ -33,7 +33,8 @@ use crate::platform_types::{BOOL, HWND};
 use crate::unified_error::DllError;
 use crate::{buffer_utils, dll_function_identifier};
 
-static ASSEMBLER: Lazy<Mutex<FragmentAssembler>> = Lazy::new(|| Mutex::new(FragmentAssembler::new()));
+static ASSEMBLER: Lazy<Mutex<FragmentAssembler>> =
+    Lazy::new(|| Mutex::new(FragmentAssembler::new()));
 static DEDUP: Lazy<Mutex<VecDeque<String>>> = Lazy::new(|| Mutex::new(VecDeque::new()));
 
 // ============================================================
@@ -69,9 +70,10 @@ fn seen(key: &str) -> bool {
 }
 
 fn parse_keypackage(provider: &impl OpenMlsProvider, b64: &str) -> Result<KeyPackage, DllError> {
-    let raw = URL_SAFE_NO_PAD
-        .decode(b64.trim())
-        .map_err(|e| DllError::InvalidInput { param: "keypackage".into(), reason: e.to_string() })?;
+    let raw = URL_SAFE_NO_PAD.decode(b64.trim()).map_err(|e| DllError::InvalidInput {
+        param: "keypackage".into(),
+        reason: e.to_string(),
+    })?;
     let kp_in = KeyPackageIn::tls_deserialize(&mut raw.as_slice())
         .map_err(|e| DllError::TlsCodec(format!("KeyPackage: {e}")))?;
     kp_in
@@ -231,13 +233,22 @@ dll_function_identifier!(FiSH11_FCEP2_CreateGroup, data, {
         };
 
         let (mut group, welcome_raw, commit_raw) = if keypackages.is_empty() {
-            let group = MlsGroup::new(provider, &device.signer, &build_group_config(), device.credential.clone())
-                .map_err(|e| DllError::ProcessingError(format!("create group: {e}")))?;
+            let group = MlsGroup::new(
+                provider,
+                &device.signer,
+                &build_group_config(),
+                device.credential.clone(),
+            )
+            .map_err(|e| DllError::ProcessingError(format!("create group: {e}")))?;
             (group, None, None)
         } else {
-            let (mut group, welcome, commit, _mode) =
-                group::create_group(provider, &device.signer, device.credential.clone(), &keypackages)
-                    .map_err(to_dll)?;
+            let (mut group, welcome, commit, _mode) = group::create_group(
+                provider,
+                &device.signer,
+                device.credential.clone(),
+                &keypackages,
+            )
+            .map_err(to_dll)?;
             group::merge_pending_commit(&mut group, provider).map_err(to_dll)?;
             (
                 group,
@@ -289,7 +300,13 @@ dll_function_identifier!(FiSH11_FCEP2_CreateGroup, data, {
         session.diag("group created");
         GROUPS.lock().insert(channel.to_string(), session);
 
-        Ok(format!("GROUP_CREATED{0}{1}{0}{2}{0}{3}", '\u{1}', b64e(&gid), welcome_line, commit_line))
+        Ok(format!(
+            "GROUP_CREATED{0}{1}{0}{2}{0}{3}",
+            '\u{1}',
+            b64e(&gid),
+            welcome_line,
+            commit_line
+        ))
     })
 });
 
@@ -353,7 +370,7 @@ dll_function_identifier!(FiSH11_FCEP2_SetTrust, data, {
             return Err(DllError::InvalidInput {
                 param: "trust_state".to_string(),
                 reason: format!("unknown trust state {other}"),
-            })
+            });
         }
     };
     TRUST.lock().insert(device_id, trust);
@@ -397,7 +414,7 @@ dll_function_identifier!(FiSH11_FCEP2_SubmitProposal, data, {
                 return Err(DllError::InvalidInput {
                     param: "op".to_string(),
                     reason: format!("expected ADD, REMOVE or UPDATE, got {other}"),
-                })
+                });
             }
         }
         Ok(())
@@ -444,18 +461,30 @@ dll_function_identifier!(FiSH11_FCEP2_SendCommit, data, {
             }
         } else if gs.pending_update {
             gs.pending_update = false;
-            let (proposal, _) =
-                group::propose_self_update(&mut gs.group, &GroupMode::Active, provider, &device.signer)
-                    .map_err(to_dll)?;
+            let (proposal, _) = group::propose_self_update(
+                &mut gs.group,
+                &GroupMode::Active,
+                provider,
+                &device.signer,
+            )
+            .map_err(to_dll)?;
             let _ = proposal;
-            let (commit, _mode) =
-                group::commit_pending_proposals(&mut gs.group, &GroupMode::Active, provider, &device.signer)
-                    .map_err(to_dll)?;
+            let (commit, _mode) = group::commit_pending_proposals(
+                &mut gs.group,
+                &GroupMode::Active,
+                provider,
+                &device.signer,
+            )
+            .map_err(to_dll)?;
             commit
         } else {
-            let (commit, _mode) =
-                group::commit_pending_proposals(&mut gs.group, &GroupMode::Active, provider, &device.signer)
-                    .map_err(to_dll)?;
+            let (commit, _mode) = group::commit_pending_proposals(
+                &mut gs.group,
+                &GroupMode::Active,
+                provider,
+                &device.signer,
+            )
+            .map_err(to_dll)?;
             commit
         };
 
@@ -463,7 +492,8 @@ dll_function_identifier!(FiSH11_FCEP2_SendCommit, data, {
         gs.mode = GroupMode::Active;
         let epoch = gs.group.epoch().as_u64();
         let raw = keypackage::serialize_mls_message(&commit).map_err(to_dll)?;
-        let lines = build_lines(Fcep2Type::Commit, group_target(&gs.group), raw, "PRIVMSG", channel)?;
+        let lines =
+            build_lines(Fcep2Type::Commit, group_target(&gs.group), raw, "PRIVMSG", channel)?;
         gs.diag(format!("commit sent epoch={}", epoch));
         Ok(format!("COMMIT_SENT epoch={} {}", epoch, lines))
     })
@@ -483,13 +513,19 @@ dll_function_identifier!(FiSH11_FCEP2_RemoveDevice, data, {
         let index = find_member_by_device(&gs.group, &device_id).ok_or_else(|| {
             DllError::KeyNotFound(format!("device {} not in group", hex16(&device_id)))
         })?;
-        let (commit, _mode) =
-            group::remove_member(&mut gs.group, &GroupMode::Active, provider, &device.signer, index)
-                .map_err(to_dll)?;
+        let (commit, _mode) = group::remove_member(
+            &mut gs.group,
+            &GroupMode::Active,
+            provider,
+            &device.signer,
+            index,
+        )
+        .map_err(to_dll)?;
         group::merge_pending_commit(&mut gs.group, provider).map_err(to_dll)?;
         let epoch = gs.group.epoch().as_u64();
         let raw = keypackage::serialize_mls_message(&commit).map_err(to_dll)?;
-        let lines = build_lines(Fcep2Type::Commit, group_target(&gs.group), raw, "PRIVMSG", channel)?;
+        let lines =
+            build_lines(Fcep2Type::Commit, group_target(&gs.group), raw, "PRIVMSG", channel)?;
         gs.diag(format!("device removed epoch={}", epoch));
         Ok(format!("REMOVAL_COMMITTED epoch={} {}", epoch, lines))
     })
@@ -649,7 +685,8 @@ dll_function_identifier!(FiSH11_FCEP2_EncryptMsg, data, {
         )
         .map_err(to_dll)?;
         let raw = keypackage::serialize_mls_message(&msg).map_err(to_dll)?;
-        let lines = build_lines(Fcep2Type::Application, group_target(&gs.group), raw, "PRIVMSG", channel)?;
+        let lines =
+            build_lines(Fcep2Type::Application, group_target(&gs.group), raw, "PRIVMSG", channel)?;
         gs.diag(format!("encrypted {} bytes", plaintext.len()));
         Ok(lines)
     })
@@ -677,7 +714,9 @@ dll_function_identifier!(FiSH11_FCEP2_DecryptMsg, data, {
         match group::process_message(&mut gs.group, provider, mls_in, &envelope.payload)
             .map_err(to_dll)?
         {
-            ProcessedFcep2Message::Application(text) => Ok(String::from_utf8_lossy(&text).to_string()),
+            ProcessedFcep2Message::Application(text) => {
+                Ok(String::from_utf8_lossy(&text).to_string())
+            }
             _ => Err(DllError::ProcessingError("unexpected MLS message type".to_string())),
         }
     })
@@ -759,20 +798,21 @@ dll_function_identifier!(FiSH11_FCEP2_ExportState, data, {
     let gs = groups
         .get(channel)
         .ok_or_else(|| DllError::KeyNotFound(format!("no group for {channel}")))?;
-    let devices = member_devices(&gs.group)
-        .iter()
-        .map(|(id, _)| hex16(id))
-        .collect::<Vec<_>>();
+    let devices = member_devices(&gs.group).iter().map(|(id, _)| hex16(id)).collect::<Vec<_>>();
     let data = ExportData {
         channel: channel.to_string(),
         group_id_hex: gs.binding.mls_group_id.iter().map(|b| format!("{:02x}", b)).collect(),
         epoch: gs.group.epoch().as_u64(),
-        members: gs.group.members().map(|m| String::from_utf8_lossy(m.credential.serialized_content()).to_string()).collect(),
+        members: gs
+            .group
+            .members()
+            .map(|m| String::from_utf8_lossy(m.credential.serialized_content()).to_string())
+            .collect(),
         devices,
         policy: gs.policy.clone(),
     };
-    let json = serde_json::to_vec(&data)
-        .map_err(|e| DllError::ProcessingError(format!("export: {e}")))?;
+    let json =
+        serde_json::to_vec(&data).map_err(|e| DllError::ProcessingError(format!("export: {e}")))?;
     Ok(format!("EXPORT {}", b64e(&json)))
 });
 
@@ -785,10 +825,9 @@ dll_function_identifier!(FiSH11_FCEP2_ImportState, data, {
         return Err(DllError::MissingParameter("data".to_string()));
     }
     let channel = parts[0];
-    let raw = STANDARD.decode(parts[1].trim()).map_err(|e| DllError::InvalidInput {
-        param: "data".to_string(),
-        reason: e.to_string(),
-    })?;
+    let raw = STANDARD
+        .decode(parts[1].trim())
+        .map_err(|e| DllError::InvalidInput { param: "data".to_string(), reason: e.to_string() })?;
     let imported: ExportData = serde_json::from_slice(&raw)
         .map_err(|e| DllError::InvalidInput { param: "data".to_string(), reason: e.to_string() })?;
     let mut groups = GROUPS.lock();
@@ -797,10 +836,7 @@ dll_function_identifier!(FiSH11_FCEP2_ImportState, data, {
         .ok_or_else(|| DllError::KeyNotFound(format!("no group for {channel}")))?;
     let local_gid: String = gs.binding.mls_group_id.iter().map(|b| format!("{:02x}", b)).collect();
     if local_gid != imported.group_id_hex {
-        return Err(DllError::ProtocolMismatch {
-            expected: local_gid,
-            got: imported.group_id_hex,
-        });
+        return Err(DllError::ProtocolMismatch { expected: local_gid, got: imported.group_id_hex });
     }
     gs.policy = imported.policy;
     Ok(format!("IMPORTED epoch={} members={}", gs.group.epoch().as_u64(), imported.members.len()))

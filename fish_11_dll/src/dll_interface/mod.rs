@@ -4,8 +4,8 @@ pub use crate::crypto::dh1080::{
 };
 use crate::log_error;
 
-mod fish11_coreversion;
 mod fish11_bnc;
+mod fish11_coreversion;
 mod fish11_decryptmsg;
 mod fish11_encryptmsg;
 mod fish11_filedelkey;

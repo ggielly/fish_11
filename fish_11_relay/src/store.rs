@@ -341,8 +341,8 @@ fn encrypt_data(data: &[u8], key: &[u8; 32]) -> Result<Vec<u8>> {
     let mut nonce_bytes = [0u8; 12];
     rand::thread_rng().fill_bytes(&mut nonce_bytes);
     let nonce = Nonce::from_slice(&nonce_bytes);
-    let ciphertext = cipher.encrypt(nonce, data)
-        .map_err(|e| anyhow::anyhow!("Encryption failed: {}", e))?;
+    let ciphertext =
+        cipher.encrypt(nonce, data).map_err(|e| anyhow::anyhow!("Encryption failed: {}", e))?;
     let mut result = Vec::with_capacity(12 + ciphertext.len());
     result.extend_from_slice(&nonce_bytes);
     result.extend_from_slice(&ciphertext);
@@ -356,8 +356,7 @@ fn decrypt_data(encrypted: &[u8], key: &[u8; 32]) -> Result<Vec<u8>> {
     let cipher = ChaCha20Poly1305::new(chacha20poly1305::Key::from_slice(key));
     let (nonce_bytes, ciphertext) = encrypted.split_at(12);
     let nonce = Nonce::from_slice(nonce_bytes);
-    cipher.decrypt(nonce, ciphertext)
-        .map_err(|e| anyhow::anyhow!("Decryption failed: {}", e))
+    cipher.decrypt(nonce, ciphertext).map_err(|e| anyhow::anyhow!("Decryption failed: {}", e))
 }
 
 fn decrypt_and_parse(content: &str, key: &[u8; 32]) -> Option<StoreInner> {

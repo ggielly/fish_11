@@ -67,10 +67,8 @@ impl BufferPool {
 
         // Find the first pooled buffer that meets our capacity requirements.
         if let Some(index) = inner.pool.iter().position(|buf| buf.capacity() >= min_capacity) {
-            let buffer = inner
-                .pool
-                .remove(index)
-                .expect("index comes from a successful position() search");
+            let buffer =
+                inner.pool.remove(index).expect("index comes from a successful position() search");
             inner.stats.current_pool_size = inner.stats.current_pool_size.saturating_sub(1);
             inner.stats.reuses += 1;
 

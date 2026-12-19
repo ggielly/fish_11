@@ -87,9 +87,8 @@ impl SslSocketMapping {
 
         let ssl_entry = SslEntry { socket_id, generation };
         if let Some(previous) = SSL_TO_SOCKET.insert(ssl as usize, ssl_entry) {
-            SOCKET_TO_SSL.remove_if(&previous.socket_id, |_, entry| {
-                entry.generation == previous.generation
-            });
+            SOCKET_TO_SSL
+                .remove_if(&previous.socket_id, |_, entry| entry.generation == previous.generation);
         }
 
         let socket_entry = SocketEntry { ssl, generation };
@@ -179,9 +178,8 @@ impl SslSocketMapping {
         let removed = SSL_TO_SOCKET.remove(&(ssl as usize))?;
         let (_, entry) = removed;
 
-        SOCKET_TO_SSL.remove_if(&entry.socket_id, |_, socket| {
-            socket.generation == entry.generation
-        });
+        SOCKET_TO_SSL
+            .remove_if(&entry.socket_id, |_, socket| socket.generation == entry.generation);
 
         #[cfg(debug_assertions)]
         debug!(
@@ -200,9 +198,7 @@ impl SslSocketMapping {
         let removed = SOCKET_TO_SSL.remove(&socket_id)?;
         let (_, entry) = removed;
 
-        SSL_TO_SOCKET.remove_if(&(entry.ssl as usize), |_, ssl| {
-            ssl.generation == entry.generation
-        });
+        SSL_TO_SOCKET.remove_if(&(entry.ssl as usize), |_, ssl| ssl.generation == entry.generation);
 
         #[cfg(debug_assertions)]
         debug!(
@@ -269,11 +265,9 @@ impl SslSocketMapping {
 
         let stale_ssl: Vec<(usize, u64)> = ssl_snapshot
             .into_iter()
-            .filter_map(|(ssl_key, ssl_entry)| {
-                match SOCKET_TO_SSL.get(&ssl_entry.socket_id) {
-                    Some(socket) if socket.generation == ssl_entry.generation => None,
-                    _ => Some((ssl_key, ssl_entry.generation)),
-                }
+            .filter_map(|(ssl_key, ssl_entry)| match SOCKET_TO_SSL.get(&ssl_entry.socket_id) {
+                Some(socket) if socket.generation == ssl_entry.generation => None,
+                _ => Some((ssl_key, ssl_entry.generation)),
             })
             .collect();
 
@@ -305,10 +299,7 @@ impl SslSocketMapping {
                 .remove_if(&socket_id, |_, entry| entry.generation == generation)
                 .is_some()
             {
-                warn!(
-                    "SslSocketMapping: repaired orphaned socket entry {}",
-                    socket_id
-                );
+                warn!("SslSocketMapping: repaired orphaned socket entry {}", socket_id);
                 repaired += 1;
             }
         }

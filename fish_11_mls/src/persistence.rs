@@ -158,22 +158,27 @@ impl PersistedGroup {
                         .truncate(true)
                         .mode(0o600)
                         .open(&temp_path)
-                        .map_err(|e| Fcep2Error::Persistence(format!("Create temp failed: {}", e)))?
+                        .map_err(|e| {
+                            Fcep2Error::Persistence(format!("Create temp failed: {}", e))
+                        })?
                 }
                 #[cfg(not(unix))]
                 {
-                    let f = fs::File::create(&temp_path)
-                        .map_err(|e| Fcep2Error::Persistence(format!("Create temp failed: {}", e)))?;
+                    let f = fs::File::create(&temp_path).map_err(|e| {
+                        Fcep2Error::Persistence(format!("Create temp failed: {}", e))
+                    })?;
                     f
                 }
             };
             let mut writer = std::io::BufWriter::new(file);
-            writer.write_all(&json)
+            writer
+                .write_all(&json)
                 .map_err(|e| Fcep2Error::Persistence(format!("Write failed: {}", e)))?;
-            writer.flush()
-                .map_err(|e| Fcep2Error::Persistence(format!("Flush failed: {}", e)))?;
+            writer.flush().map_err(|e| Fcep2Error::Persistence(format!("Flush failed: {}", e)))?;
             // fsync to force data to disk before rename (§19.3)
-            writer.get_ref().sync_all()
+            writer
+                .get_ref()
+                .sync_all()
                 .map_err(|e| Fcep2Error::Persistence(format!("Sync temp failed: {}", e)))?;
         }
 
@@ -207,7 +212,9 @@ impl PersistedGroup {
         if loaded.schema_version >= 2 {
             if let Some(key) = decryption_key {
                 if loaded.serialized_mls_group.len() < 13 {
-                    return Err(Fcep2Error::Persistence("Encrypted group data too short".to_string()));
+                    return Err(Fcep2Error::Persistence(
+                        "Encrypted group data too short".to_string(),
+                    ));
                 }
                 let cipher = ChaCha20Poly1305::new(Key::from_slice(key));
                 let (nonce_bytes, ciphertext) = loaded.serialized_mls_group.split_at(12);
@@ -218,7 +225,7 @@ impl PersistedGroup {
                 loaded.serialized_mls_group = plaintext;
             } else {
                 return Err(Fcep2Error::Persistence(
-                    "Group is encrypted but no decryption key provided".to_string()
+                    "Group is encrypted but no decryption key provided".to_string(),
                 ));
             }
         }

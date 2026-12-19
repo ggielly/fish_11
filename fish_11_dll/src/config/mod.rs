@@ -210,7 +210,6 @@ pub fn has_manual_channel_key(channel_name: &str) -> bool {
     get_manual_channel_key(channel_name).is_ok()
 }
 
-
 pub fn remove_manual_channel_key(channel_name: &str) -> Result<(), crate::error::FishError> {
     let normalized_channel = channel_name.to_lowercase();
     let safe_channel_name = normalized_channel.replace('#', "hash_");
@@ -221,7 +220,6 @@ pub fn remove_manual_channel_key(channel_name: &str) -> Result<(), crate::error:
         Ok(())
     })
 }
-
 
 /// Get the count of stored keys
 pub fn count_keys() -> Result<usize, crate::error::FishError> {

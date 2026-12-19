@@ -1,6 +1,6 @@
 use std::ffi::{CString, c_int, c_void};
-use std::sync::atomic::AtomicUsize;
 use std::sync::Mutex as StdMutex;
+use std::sync::atomic::AtomicUsize;
 
 use log::{debug, error, info, trace, warn};
 use once_cell::sync::Lazy;
@@ -176,9 +176,7 @@ pub fn find_ssl_function(function_name: &str) -> FARPROC {
                                 "Found {} ({}) in {}",
                                 function_name,
                                 variant,
-                                String::from_utf8_lossy(
-                                    lib_name.trim_end_matches('\0').as_bytes()
-                                )
+                                String::from_utf8_lossy(lib_name.trim_end_matches('\0').as_bytes())
                             );
                             return func_ptr;
                         }
@@ -257,11 +255,7 @@ pub unsafe extern "C" fn hooked_ssl_read(ssl: *mut SSL, buf: *mut u8, num: c_int
     if bytes_read > 0 {
         // Metadata only: decrypted content is sensitive and never logged here.
         #[cfg(debug_assertions)]
-        trace!(
-            "[h00k] hooked_ssl_read(): socket {} decrypted {} bytes",
-            socket_id,
-            bytes_read
-        );
+        trace!("[h00k] hooked_ssl_read(): socket {} decrypted {} bytes", socket_id, bytes_read);
     }
 
     let ssl_init_fn = match crate::lock_utils::try_lock_timeout(
@@ -538,9 +532,7 @@ pub unsafe fn install_ssl_hooks(
     };
 
     let enable_read = match ssl_read_hook.as_mut() {
-        Some(hook) => {
-            hook.enable().map_err(|e| format!("Failed to enable SSL_read hook: {}", e))
-        }
+        Some(hook) => hook.enable().map_err(|e| format!("Failed to enable SSL_read hook: {}", e)),
         None => Err("SSL_read hook vanished before enable".to_string()),
     };
     if let Err(e) = enable_read {
@@ -554,9 +546,7 @@ pub unsafe fn install_ssl_hooks(
     }
 
     let enable_write = match ssl_write_hook.as_mut() {
-        Some(hook) => {
-            hook.enable().map_err(|e| format!("Failed to enable SSL_write hook: {}", e))
-        }
+        Some(hook) => hook.enable().map_err(|e| format!("Failed to enable SSL_write hook: {}", e)),
         None => Err("SSL_write hook vanished before enable".to_string()),
     };
     if let Err(e) = enable_write {
@@ -659,10 +649,8 @@ pub fn uninstall_ssl_hooks() {
         disable_one_ssl_detour("SSL_free", &*SSL_FREE_HOOK);
 
         // Phase 2: bounded wait for threads already inside a hook.
-        let drained = wait_for_in_flight(
-            &SSL_HOOKS_IN_FLIGHT,
-            crate::lock_utils::IN_FLIGHT_DRAIN_TIMEOUT,
-        );
+        let drained =
+            wait_for_in_flight(&SSL_HOOKS_IN_FLIGHT, crate::lock_utils::IN_FLIGHT_DRAIN_TIMEOUT);
         if !drained {
             warn!(
                 "uninstall_ssl_hooks: {} hook call(s) still in flight after timeout",

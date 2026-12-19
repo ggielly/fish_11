@@ -56,7 +56,6 @@ pub fn set_channel_key(channel_name: &str, key: &[u8; 32]) -> Result<()> {
     })
 }
 
-
 /// Gets a channel key from the configuration.
 ///
 /// # Arguments
