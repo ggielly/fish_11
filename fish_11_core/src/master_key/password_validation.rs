@@ -173,24 +173,18 @@ impl PasswordValidator {
     fn has_sequential_pattern(password: &str) -> bool {
         let chars: Vec<char> = password.chars().collect();
 
-        // Check for increasing sequences (e.g., "abc", "123")
-        for i in 0..chars.len().saturating_sub(2) {
-            let c1 = chars[i] as u32;
-            let c2 = chars[i + 1] as u32;
-            let c3 = chars[i + 2] as u32;
+        // Check for increasing and decreasing sequences (e.g., "abc", "123", "cba", "321").
+        // `checked_*` avoids overflow/underflow around NUL and max code points.
+        for window in chars.windows(3) {
+            let c1 = window[0] as u32;
+            let c2 = window[1] as u32;
+            let c3 = window[2] as u32;
 
-            if c2 == c1 + 1 && c3 == c2 + 1 {
+            if c1.checked_add(1) == Some(c2) && c2.checked_add(1) == Some(c3) {
                 return true;
             }
-        }
 
-        // Check for decreasing sequences (e.g., "cba", "321")
-        for i in 0..chars.len().saturating_sub(2) {
-            let c1 = chars[i] as u32;
-            let c2 = chars[i + 1] as u32;
-            let c3 = chars[i + 2] as u32;
-
-            if c2 == c1 - 1 && c3 == c2 - 1 {
+            if c1.checked_sub(1) == Some(c2) && c2.checked_sub(1) == Some(c3) {
                 return true;
             }
         }
@@ -203,20 +197,19 @@ impl PasswordValidator {
         let chars: Vec<char> = password.chars().collect();
 
         // Check for repeated characters (e.g., "aaa", "111")
-        for i in 0..chars.len().saturating_sub(2) {
-            if chars[i] == chars[i + 1] && chars[i] == chars[i + 2] {
+        for window in chars.windows(3) {
+            if window[0] == window[1] && window[0] == window[2] {
                 return true;
             }
         }
 
-        // Check for repeated substrings (e.g., "abcabc")
-        if password.len() >= 6 {
-            for len in 2..=(password.len() / 2) {
-                for i in 0..=(password.len() - 2 * len) {
-                    let substring = &password[i..i + len];
-                    let next_substring = &password[i + len..i + 2 * len];
-
-                    if substring == next_substring {
+        // Check for repeated substrings (e.g., "abcabc").
+        // Compare char slices, never byte offsets into the &str, so multibyte
+        // UTF-8 passwords cannot cause a slicing panic.
+        if chars.len() >= 6 {
+            for len in 2..=(chars.len() / 2) {
+                for i in 0..=(chars.len() - 2 * len) {
+                    if chars[i..i + len] == chars[i + len..i + 2 * len] {
                         return true;
                     }
                 }
@@ -345,5 +338,31 @@ mod tests {
             "Expected Fair, Good or Strong, got: {}",
             rating
         );
+    }
+
+    #[test]
+    fn test_multibyte_passwords_do_not_panic() {
+        // Three repeated multibyte chars are caught by the repeated-char check.
+        assert!(PasswordValidator::has_repeated_pattern("ééé"));
+        // Mixed multibyte input must not panic on char boundaries.
+        assert!(!PasswordValidator::has_repeated_pattern("aébcabc"));
+        // Long enough to exercise the repeated-substring loop.
+        assert!(PasswordValidator::has_repeated_pattern("éééééé"));
+        assert!(!PasswordValidator::has_repeated_pattern("aébcéabc"));
+        // Full validation path with multibyte input.
+        assert!(PasswordValidator::validate_password_strength("éééééééééééé").is_err());
+    }
+
+    #[test]
+    fn test_nul_bytes_do_not_panic() {
+        // '\0' is the minimum code point: no underflow when checking sequences.
+        assert!(!PasswordValidator::has_sequential_pattern("\0\0\0"));
+        assert!(PasswordValidator::has_sequential_pattern("\0\u{1}\u{2}"));
+        assert!(!PasswordValidator::has_sequential_pattern("\0x"));
+
+        // Full validation path with embedded NULs.
+        let password_with_nuls = "Aa1!\0\0\0\0\0\0\0\0";
+        let _ = PasswordValidator::validate_password_strength(password_with_nuls);
+        let _ = PasswordValidator::calculate_strength_score(password_with_nuls);
     }
 }
