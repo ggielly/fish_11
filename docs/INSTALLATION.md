@@ -196,26 +196,18 @@ Parameters: `-Profile release|debug`, `-SkipLinux`, `-SkipMac`, `-SkipFreeBsd`,
 `-SkipTests`. Note: if `-SkipBuild` is used, the cross artifacts must already
 exist under `target/<target>/<release|debug>/` (or `$env:CARGO_TARGET_DIR`).
 
-### GitLab upload
+### Per-architecture archives
 
-The same script builds one zip per platform in `dist/per-arch/`
-(`windows-i686-mirc`, `linux-x86_64`, `linux-x86_64-musl`, `macos-x86_64`,
-`freebsd-x86_64`, with a `-debug` suffix for the debug profile) and uploads them
-to the GitLab generic package registry when a project id and token are set:
+The release script also builds one zip per platform in `dist/per-arch/`:
 
-```powershell
-$env:GITLAB_PROJECT_ID = 'mygroup/fish_11'   # or the numeric project id
-$env:GITLAB_TOKEN = 'glpat-...'              # token with api scope
-.\scripts\release.ps1
+- `FiSH_11-v<version>-build<build>-windows-i686-mirc.zip` (mIRC package: DLLs,
+  scripts, Windows bot and legacy FiSH 10 files)
+- `...-linux-x86_64.zip` (`libfish_11.so`, `fish_11_cli`, `fish_11_bot`)
+- `...-linux-x86_64-musl.zip` (static musl CLI and bot)
+- `...-macos-x86_64.zip` (`libfish_11.dylib`, CLI, bot)
+- `...-freebsd-x86_64.zip` (`libfish_11.so`, CLI, bot)
 
-# GitLab only (no GitHub upload)
-.\scripts\release.ps1 -SkipGitHub
-
-# Self-hosted GitLab
-.\scripts\release.ps1 -GitLabUrl https://gitlab.example.com -GitLabProjectId 42
-```
-
-Files are stored as package `fish_11`, version `<version>-build<build>[-debug]`
-in the project Package Registry. The combined all-platforms zip is still
-uploaded to GitHub (when credentials are available); use `-SkipGitLab` or
-`-SkipGitHub` to disable one side, and `-NoUpload` to only build locally.
+The debug profile adds a `-debug` suffix. All of them are uploaded to the
+GitHub release together with the combined all-platforms zip and its SHA-256
+checksum (`gh release upload` or the REST API with `$env:GITHUB_TOKEN`). Use
+`-NoUpload` to only build them locally.
