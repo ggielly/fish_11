@@ -51,9 +51,7 @@ impl ChannelState {
     }
 
     fn is_op(&self, nick: &str) -> bool {
-        self.members
-            .iter()
-            .any(|m| m.nick.eq_ignore_ascii_case(nick) && m.op)
+        self.members.iter().any(|m| m.nick.eq_ignore_ascii_case(nick) && m.op)
     }
 }
 
@@ -138,8 +136,7 @@ impl Bot {
             b.password.as_deref(),
         )
         .await?;
-        self.logger
-            .system(format!("connected to {}:{} as {}", b.server, b.port, client.nick));
+        self.logger.system(format!("connected to {}:{} as {}", b.server, b.port, client.nick));
         self.client = Some(client);
         let channels = self.cfg.bot.channels.clone();
         for ch in &channels {
@@ -203,7 +200,10 @@ impl Bot {
     }
 
     fn my_nick(&self) -> String {
-        self.client.as_ref().map(|c| c.nick.clone()).unwrap_or_else(|| self.cfg.bot.nickname.clone())
+        self.client
+            .as_ref()
+            .map(|c| c.nick.clone())
+            .unwrap_or_else(|| self.cfg.bot.nickname.clone())
     }
 
     fn is_owner(&self, prefix: &str) -> bool {
@@ -272,7 +272,9 @@ impl Bot {
                     }
                 }
                 for ch in self.channels.values_mut() {
-                    if let Some(m) = ch.members.iter_mut().find(|m| m.nick.eq_ignore_ascii_case(&nick)) {
+                    if let Some(m) =
+                        ch.members.iter_mut().find(|m| m.nick.eq_ignore_ascii_case(&nick))
+                    {
                         m.nick = new_nick.clone();
                     }
                 }
@@ -301,13 +303,29 @@ impl Bot {
                     let arg = msg.params.get(2).cloned().unwrap_or_default();
                     if !arg.is_empty() {
                         if modes.contains("+o") {
-                            self.channels.entry(target.clone()).or_default().set_flag(&arg, Some(true), None);
+                            self.channels.entry(target.clone()).or_default().set_flag(
+                                &arg,
+                                Some(true),
+                                None,
+                            );
                         } else if modes.contains("-o") {
-                            self.channels.entry(target.clone()).or_default().set_flag(&arg, Some(false), None);
+                            self.channels.entry(target.clone()).or_default().set_flag(
+                                &arg,
+                                Some(false),
+                                None,
+                            );
                         } else if modes.contains("+v") {
-                            self.channels.entry(target.clone()).or_default().set_flag(&arg, None, Some(true));
+                            self.channels.entry(target.clone()).or_default().set_flag(
+                                &arg,
+                                None,
+                                Some(true),
+                            );
                         } else if modes.contains("-v") {
-                            self.channels.entry(target.clone()).or_default().set_flag(&arg, None, Some(false));
+                            self.channels.entry(target.clone()).or_default().set_flag(
+                                &arg,
+                                None,
+                                Some(false),
+                            );
                         }
                     }
                 }
@@ -357,7 +375,14 @@ impl Bot {
         }
     }
 
-    async fn handle_text(&mut self, command: &str, prefix: &str, nick: &str, target: &str, text: &str) {
+    async fn handle_text(
+        &mut self,
+        command: &str,
+        prefix: &str,
+        nick: &str,
+        target: &str,
+        text: &str,
+    ) {
         if nick.is_empty() || nick.eq_ignore_ascii_case(&self.my_nick()) {
             return;
         }
@@ -387,7 +412,11 @@ impl Bot {
                             let auto = self.cfg.fcep2.auto_channels.clone();
                             for ch in auto {
                                 if self.joined.iter().any(|j| j.eq_ignore_ascii_case(&ch)) {
-                                    let has_group = self.mls.as_ref().map(|m| m.has_group(&ch)).unwrap_or(false);
+                                    let has_group = self
+                                        .mls
+                                        .as_ref()
+                                        .map(|m| m.has_group(&ch))
+                                        .unwrap_or(false);
                                     if !has_group {
                                         self.send_keypackage(&ch).await;
                                     }
@@ -418,7 +447,8 @@ impl Bot {
                         }
                     }
                 }
-                let auto = self.cfg.fcep2.auto_channels.iter().any(|c| c.eq_ignore_ascii_case(target));
+                let auto =
+                    self.cfg.fcep2.auto_channels.iter().any(|c| c.eq_ignore_ascii_case(target));
                 let my = self.my_nick().to_lowercase();
                 let peer = nick.to_lowercase();
                 let has_group = self.mls.as_ref().map(|m| m.has_group(target)).unwrap_or(false);
@@ -426,8 +456,9 @@ impl Bot {
                     if let Some(mls) = self.mls.as_mut() {
                         match mls.create_group_with_kps(target, &[kp_b64]) {
                             Ok((welcome_lines, _commit)) => {
-                                self.logger
-                                    .system(format!("created FCEP-2 group for {target} with {nick}"));
+                                self.logger.system(format!(
+                                    "created FCEP-2 group for {target} with {nick}"
+                                ));
                                 for line in welcome_lines {
                                     self.notice(target, &line).await;
                                 }
@@ -456,7 +487,14 @@ impl Bot {
                                     let cp = self.cmd_prefix().to_string();
                                     if !cp.is_empty() && text.starts_with(&cp) {
                                         let full_prefix = prefix.to_string();
-                                        self.dispatch_command(&full_prefix, &sender, &channel, Some(&channel), &text[cp.len()..]).await;
+                                        self.dispatch_command(
+                                            &full_prefix,
+                                            &sender,
+                                            &channel,
+                                            Some(&channel),
+                                            &text[cp.len()..],
+                                        )
+                                        .await;
                                     }
                                 }
                                 MlsEvent::Joined { channel, group_id_hex } => {
@@ -465,12 +503,18 @@ impl Bot {
                                     ));
                                 }
                                 MlsEvent::Commit { channel, epoch } => {
-                                    self.logger.system(format!("FCEP-2 commit applied in {channel}: epoch {epoch}"));
+                                    self.logger.system(format!(
+                                        "FCEP-2 commit applied in {channel}: epoch {epoch}"
+                                    ));
                                 }
                                 MlsEvent::Proposal { channel, sender } => {
-                                    self.logger.system(format!("FCEP-2 proposal from {sender} in {channel}"));
+                                    self.logger.system(format!(
+                                        "FCEP-2 proposal from {sender} in {channel}"
+                                    ));
                                 }
-                                MlsEvent::FragmentWait { .. } | MlsEvent::Control { .. } | MlsEvent::Duplicate => {}
+                                MlsEvent::FragmentWait { .. }
+                                | MlsEvent::Control { .. }
+                                | MlsEvent::Duplicate => {}
                             }
                         }
                     }
@@ -517,10 +561,7 @@ impl Bot {
             }
         }
         let owner = self.is_owner(prefix);
-        let op = channel
-            .and_then(|c| self.channels.get(c))
-            .map(|s| s.is_op(nick))
-            .unwrap_or(false);
+        let op = channel.and_then(|c| self.channels.get(c)).map(|s| s.is_op(nick)).unwrap_or(false);
         if !owner && !op {
             // Silent for non-privileged users in public channels, except harmless info.
             if cmd == "help" {
@@ -546,7 +587,8 @@ impl Bot {
                 self.notify_many(reply_target, &lines).await;
             }
             "status" => {
-                let chans = if self.joined.is_empty() { "-".to_string() } else { self.joined.join(" ") };
+                let chans =
+                    if self.joined.is_empty() { "-".to_string() } else { self.joined.join(" ") };
                 let peers = self.cluster.peer_nicks();
                 let peer_txt = if peers.is_empty() { "-".to_string() } else { peers.join(" ") };
                 let fcep = if self.mls.is_some() { "enabled" } else { "disabled" };
@@ -621,7 +663,13 @@ impl Bot {
         }
     }
 
-    async fn channel_command(&mut self, cmd: &str, args: &str, reply_target: &str, channel: Option<&str>) {
+    async fn channel_command(
+        &mut self,
+        cmd: &str,
+        args: &str,
+        reply_target: &str,
+        channel: Option<&str>,
+    ) {
         match cmd {
             "kick" => {
                 let Some(chan) = channel else {
@@ -744,7 +792,9 @@ impl Bot {
                 };
                 let state = self.mls.as_ref().and_then(|m| m.group_state(&chan));
                 let msg = match state {
-                    Some((gid, epoch)) => format!("FCEP-2 group in {chan}: epoch={epoch} gid={gid}"),
+                    Some((gid, epoch)) => {
+                        format!("FCEP-2 group in {chan}: epoch={epoch} gid={gid}")
+                    }
                     None => format!("no FCEP-2 group in {chan}"),
                 };
                 self.notify(reply_target, &msg).await;
@@ -785,7 +835,9 @@ impl Bot {
                     };
                     let res = self.mls.as_mut().unwrap().create_solo_group(&chan);
                     match res {
-                        Ok(gid) => self.notify(reply_target, &format!("group created gid={gid}")).await,
+                        Ok(gid) => {
+                            self.notify(reply_target, &format!("group created gid={gid}")).await
+                        }
                         Err(e) => self.notify(reply_target, &e).await,
                     }
                     return;

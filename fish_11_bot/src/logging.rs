@@ -82,10 +82,15 @@ mod tests {
         let logger = Logger::new(tmp.path().join("log"), false).unwrap();
         logger.system("bot started");
         logger.channel("#test", "<bob> hello");
-        let sys = tail(&tmp.path().join("log").join(format!("bot-{}.log", Local::now().format("%Y%m%d"))), 5);
+        let sys = tail(
+            &tmp.path().join("log").join(format!("bot-{}.log", Local::now().format("%Y%m%d"))),
+            5,
+        );
         assert!(sys.iter().any(|l| l.contains("bot started")));
         let chan = tail(
-            &tmp.path().join("log").join(format!("channel-test-{}.log", Local::now().format("%Y%m%d"))),
+            &tmp.path()
+                .join("log")
+                .join(format!("channel-test-{}.log", Local::now().format("%Y%m%d"))),
             5,
         );
         assert!(chan.iter().any(|l| l.contains("<bob> hello")));

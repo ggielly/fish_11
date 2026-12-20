@@ -54,6 +54,7 @@ on *:JOIN:#fish11test: {
     .timer.fish11_hkxcheckA 1 85 fish11_e2e_a_hkx_check
   }
   .timer.fish11_exit 1 120 fish11_selftest_exit
+  .timer.fish11_mkops 1 95 fish11_masterkey_ops
 }
 
 alias fish11_selftest_exit {
@@ -388,7 +389,12 @@ alias fish11_selftest_run {
   fish11_version
   fish11_help
 
-  ; ---------- master key operations (last: they alter the keystore) ----------
+  stlog ===== SELFTEST END $date $time =====
+}
+
+; Master key operations are destructive for the keystore: run them after the
+; end-to-end tests (timer at 95s) instead of in the middle of the suite.
+alias fish11_masterkey_ops {
   stlog SECTION masterkey-ops
   var %mi = $dll(%Fish11DllFile, FiSH11_MasterKeyInit, Zq7mVp2Lr9Wt4xKd8Hs3)
   stcheck MasterKeyInit $iif(%mi == 1,1,0) %mi
@@ -397,8 +403,6 @@ alias fish11_selftest_run {
   var %mw = $dll(%Fish11DllFile, FiSH11_MasterKeyUnlock, Xw9Qm2Lp7Rt5Vk1Zd6Nf)
   stcheck MasterKeyWrongPw $iif($left(%mw,6) == Error:,1,0) %mw
   fish11_lock
-
-  stlog ===== SELFTEST END $date $time =====
 }
 
 ; ============================================================

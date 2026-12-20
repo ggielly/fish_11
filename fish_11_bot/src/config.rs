@@ -156,9 +156,8 @@ impl Config {
             return Err("bot.server must not be empty".to_string());
         }
         if self.cluster.enabled && (self.cluster.secret.len() < 8 || self.cluster.name.is_empty()) {
-            return Err(
-                "cluster.secret must be at least 8 characters and cluster.name non-empty".to_string(),
-            );
+            return Err("cluster.secret must be at least 8 characters and cluster.name non-empty"
+                .to_string());
         }
         if self.fcep2.enabled && self.fcep2.data_key.len() < 16 {
             return Err("fcep2.data_key must be at least 16 characters".to_string());
@@ -183,11 +182,7 @@ pub fn exe_dir() -> PathBuf {
 /// Resolve a path from the config relative to the executable directory.
 pub fn resolve_dir(base: &Path, value: &str) -> PathBuf {
     let p = Path::new(value);
-    if p.is_absolute() {
-        p.to_path_buf()
-    } else {
-        base.join(p)
-    }
+    if p.is_absolute() { p.to_path_buf() } else { base.join(p) }
 }
 
 #[cfg(test)]

@@ -143,10 +143,7 @@ impl std::fmt::Debug for FishConfig {
             .field("nick_networks", &self.nick_networks)
             .field("our_private_key", &self.our_private_key.as_ref().map(|_| "<redacted>"))
             .field("our_public_key", &self.our_public_key)
-            .field(
-                "our_public_representative",
-                &self.our_public_representative,
-            )
+            .field("our_public_representative", &self.our_public_representative)
             .field("fish11", &self.fish11)
             .field("startup_data", &self.startup_data)
             .field("entries", &self.entries)

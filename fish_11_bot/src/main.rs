@@ -94,7 +94,11 @@ fn main() {
         }
     };
 
-    let base_dir = path.parent().map(|p| p.to_path_buf()).filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(config::exe_dir);
+    let base_dir = path
+        .parent()
+        .map(|p| p.to_path_buf())
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(config::exe_dir);
     let log_dir = config::resolve_dir(&base_dir, &cfg.logger.dir);
     let logger = match Logger::new(log_dir, cfg.logger.console) {
         Ok(l) => l,

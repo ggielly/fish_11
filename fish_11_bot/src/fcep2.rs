@@ -87,7 +87,8 @@ fn seal(key: &[u8; 32], plaintext: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 fn open(key: &[u8; 32], data: &[u8]) -> Result<Vec<u8>, String> {
-    if data.len() < DEVICE_MAGIC.len() + DEVICE_NONCE || &data[..DEVICE_MAGIC.len()] != DEVICE_MAGIC {
+    if data.len() < DEVICE_MAGIC.len() + DEVICE_NONCE || &data[..DEVICE_MAGIC.len()] != DEVICE_MAGIC
+    {
         return Err("invalid device file".to_string());
     }
     let nonce = &data[DEVICE_MAGIC.len()..DEVICE_MAGIC.len() + DEVICE_NONCE];
@@ -154,7 +155,12 @@ fn split_lines(joined: Vec<String>) -> Vec<String> {
 
 impl MlsManager {
     /// Open or create the encrypted MLS state for this bot.
-    pub fn open(data_dir: &Path, data_key: &str, label: &str, keypackages: usize) -> Result<Self, String> {
+    pub fn open(
+        data_dir: &Path,
+        data_key: &str,
+        label: &str,
+        keypackages: usize,
+    ) -> Result<Self, String> {
         fs::create_dir_all(data_dir).map_err(|e| format!("create data dir: {e}"))?;
         let storage_key = key_from_secret(data_key);
         let keys = StorageKeys::derive_from_master_key(&storage_key);
@@ -172,12 +178,7 @@ impl MlsManager {
             let (_cred, signer) =
                 identity::generate_identity(&provider, &cred_label).map_err(|e| e.to_string())?;
             let fingerprint = identity::fingerprint_from_key(&signer.to_public_vec());
-            let file = DeviceFile {
-                device_id,
-                fingerprint,
-                label: label.to_string(),
-                signer,
-            };
+            let file = DeviceFile { device_id, fingerprint, label: label.to_string(), signer };
             let json = serde_json::to_vec(&file).map_err(|e| format!("device json: {e}"))?;
             let sealed = seal(&storage_key, &json)?;
             fs::write(&device_path, sealed).map_err(|e| format!("write device: {e}"))?;
@@ -191,9 +192,14 @@ impl MlsManager {
         };
 
         let count = keypackages.max(1);
-        let generated =
-            keypackage::generate_keypackages(&provider, &device.signer, &credential, device.device_id, count)
-                .map_err(|e| format!("generate keypackages: {e}"))?;
+        let generated = keypackage::generate_keypackages(
+            &provider,
+            &device.signer,
+            &credential,
+            device.device_id,
+            count,
+        )
+        .map_err(|e| format!("generate keypackages: {e}"))?;
         let pool: Vec<TrackedKeyPackage> = generated.into_iter().map(|(_, t)| t).collect();
 
         let bindings_path = data_dir.join("bindings.json");
@@ -254,10 +260,7 @@ impl MlsManager {
 
     /// Return an available KeyPackage (base64url) marked as published.
     pub fn next_keypackage(&mut self) -> Option<String> {
-        let kp = self
-            .pool
-            .iter_mut()
-            .find(|kp| kp.status == KeyPackageStatus::Available)?;
+        let kp = self.pool.iter_mut().find(|kp| kp.status == KeyPackageStatus::Available)?;
         kp.status = KeyPackageStatus::Published;
         Some(kp.b64.clone())
     }
@@ -273,18 +276,14 @@ impl MlsManager {
         let cred = kp.leaf_node().credential().serialized_content().to_vec();
         let identity = String::from_utf8_lossy(&cred).to_string();
         let device_hex = identity.rsplit('|').next().unwrap_or("").to_string();
-        self.remote_kps
-            .entry(channel.to_string())
-            .or_default()
-            .push(b64.to_string());
+        self.remote_kps.entry(channel.to_string()).or_default().push(b64.to_string());
         let _ = sender;
         Ok(device_hex)
     }
 
     fn parse_keypackage(&self, b64: &str) -> Result<KeyPackage, String> {
-        let raw = URL_SAFE_NO_PAD
-            .decode(b64.trim())
-            .map_err(|e| format!("keypackage base64: {e}"))?;
+        let raw =
+            URL_SAFE_NO_PAD.decode(b64.trim()).map_err(|e| format!("keypackage base64: {e}"))?;
         let kp_in = KeyPackageIn::tls_deserialize(&mut raw.as_slice())
             .map_err(|e| format!("keypackage decode: {e}"))?;
         kp_in
@@ -297,7 +296,9 @@ impl MlsManager {
     }
 
     pub fn group_state(&self, channel: &str) -> Option<(String, u64)> {
-        self.groups.get(channel).map(|g| (hex::encode(g.group.group_id().as_slice()), g.group.epoch().as_u64()))
+        self.groups
+            .get(channel)
+            .map(|g| (hex::encode(g.group.group_id().as_slice()), g.group.epoch().as_u64()))
     }
 
     /// Create a solo group for `channel` (no members to invite).
@@ -310,11 +311,16 @@ impl MlsManager {
         )
         .map_err(|e| format!("create group: {e}"))?;
         let gid = group.group_id().as_slice().to_vec();
-        let binding =
-            GroupBinding::new_with_canonical([0u8; 32], channel.to_string(), gid.clone(), self.fingerprint);
+        let binding = GroupBinding::new_with_canonical(
+            [0u8; 32],
+            channel.to_string(),
+            gid.clone(),
+            self.fingerprint,
+        );
         self.bindings.insert(channel.to_string(), gid.clone());
         self.save_bindings()?;
-        self.groups.insert(channel.to_string(), BotGroup { group, mode: GroupMode::Active, binding });
+        self.groups
+            .insert(channel.to_string(), BotGroup { group, mode: GroupMode::Active, binding });
         Ok(hex::encode(gid))
     }
 
@@ -358,32 +364,34 @@ impl MlsManager {
             "PRIVMSG",
             channel,
         )?;
-        let binding =
-            GroupBinding::new_with_canonical([0u8; 32], channel.to_string(), gid.clone(), self.fingerprint);
+        let binding = GroupBinding::new_with_canonical(
+            [0u8; 32],
+            channel.to_string(),
+            gid.clone(),
+            self.fingerprint,
+        );
         self.bindings.insert(channel.to_string(), gid);
         self.save_bindings()?;
-        self.groups.insert(channel.to_string(), BotGroup { group, mode: GroupMode::Active, binding });
+        self.groups
+            .insert(channel.to_string(), BotGroup { group, mode: GroupMode::Active, binding });
         self.remote_kps.remove(channel);
         Ok((split_lines(welcome_lines), split_lines(commit_lines)))
     }
 
     /// Add a member (KeyPackage) to an existing group.
-    pub fn add_member(&mut self, channel: &str, kp_b64: &str) -> Result<(Vec<String>, Vec<String>), String> {
+    pub fn add_member(
+        &mut self,
+        channel: &str,
+        kp_b64: &str,
+    ) -> Result<(Vec<String>, Vec<String>), String> {
         let kp = self.parse_keypackage(kp_b64)?;
         let provider = &self.provider;
         let signer = &self.signer;
-        let gs = self
-            .groups
-            .get_mut(channel)
-            .ok_or_else(|| format!("no FCEP-2 group for {channel}"))?;
-        let (welcome, commit, _mode) = group::add_member(
-            &mut gs.group,
-            &GroupMode::Active,
-            provider,
-            signer,
-            &[kp],
-        )
-        .map_err(|e| format!("add member: {e}"))?;
+        let gs =
+            self.groups.get_mut(channel).ok_or_else(|| format!("no FCEP-2 group for {channel}"))?;
+        let (welcome, commit, _mode) =
+            group::add_member(&mut gs.group, &GroupMode::Active, provider, signer, &[kp])
+                .map_err(|e| format!("add member: {e}"))?;
         group::merge_pending_commit(&mut gs.group, provider).map_err(|e| format!("merge: {e}"))?;
         let gid = gs.group.group_id().as_slice().to_vec();
         let welcome_raw = keypackage::serialize_mls_message(&welcome).map_err(|e| e.to_string())?;
@@ -406,14 +414,16 @@ impl MlsManager {
     }
 
     /// Remove a device (hex id) from the group.
-    pub fn remove_device(&mut self, channel: &str, device_hex: &str) -> Result<Vec<String>, String> {
+    pub fn remove_device(
+        &mut self,
+        channel: &str,
+        device_hex: &str,
+    ) -> Result<Vec<String>, String> {
         let wanted = device_hex.trim().to_lowercase();
         let provider = &self.provider;
         let signer = &self.signer;
-        let gs = self
-            .groups
-            .get_mut(channel)
-            .ok_or_else(|| format!("no FCEP-2 group for {channel}"))?;
+        let gs =
+            self.groups.get_mut(channel).ok_or_else(|| format!("no FCEP-2 group for {channel}"))?;
         let mut leaf: Option<LeafNodeIndex> = None;
         for member in gs.group.members() {
             let id = String::from_utf8_lossy(member.credential.serialized_content()).to_string();
@@ -422,20 +432,16 @@ impl MlsManager {
                 break;
             }
         }
-        let idx = leaf.ok_or_else(|| format!("device {device_hex} is not a member of {channel}"))?;
+        let idx =
+            leaf.ok_or_else(|| format!("device {device_hex} is not a member of {channel}"))?;
         let (commit, _mode) =
             group::remove_member(&mut gs.group, &GroupMode::Active, provider, signer, idx)
                 .map_err(|e| format!("remove member: {e}"))?;
         group::merge_pending_commit(&mut gs.group, provider).map_err(|e| format!("merge: {e}"))?;
         let gid = gs.group.group_id().as_slice().to_vec();
         let raw = keypackage::serialize_mls_message(&commit).map_err(|e| e.to_string())?;
-        let lines = build_lines(
-            Fcep2Type::Commit,
-            EnvelopeTarget::GroupId(gid),
-            raw,
-            "PRIVMSG",
-            channel,
-        )?;
+        let lines =
+            build_lines(Fcep2Type::Commit, EnvelopeTarget::GroupId(gid), raw, "PRIVMSG", channel)?;
         Ok(split_lines(lines))
     }
 
@@ -443,18 +449,10 @@ impl MlsManager {
     pub fn encrypt_message(&mut self, channel: &str, text: &str) -> Result<Vec<String>, String> {
         let provider = &self.provider;
         let signer = &self.signer;
-        let gs = self
-            .groups
-            .get_mut(channel)
-            .ok_or_else(|| format!("no FCEP-2 group for {channel}"))?;
-        let msg = group::send_message(
-            &mut gs.group,
-            &gs.mode,
-            provider,
-            signer,
-            text.as_bytes(),
-        )
-        .map_err(|e| format!("encrypt: {e}"))?;
+        let gs =
+            self.groups.get_mut(channel).ok_or_else(|| format!("no FCEP-2 group for {channel}"))?;
+        let msg = group::send_message(&mut gs.group, &gs.mode, provider, signer, text.as_bytes())
+            .map_err(|e| format!("encrypt: {e}"))?;
         let gid = gs.group.group_id().as_slice().to_vec();
         let raw = keypackage::serialize_mls_message(&msg).map_err(|e| e.to_string())?;
         let lines = build_lines(
@@ -469,19 +467,12 @@ impl MlsManager {
 
     /// Build a sync request line (NOTICE).
     pub fn sync_request(&mut self, channel: &str) -> Result<Vec<String>, String> {
-        let gs = self
-            .groups
-            .get(channel)
-            .ok_or_else(|| format!("no FCEP-2 group for {channel}"))?;
+        let gs =
+            self.groups.get(channel).ok_or_else(|| format!("no FCEP-2 group for {channel}"))?;
         let payload = format!("{}:{}", channel, gs.group.epoch().as_u64()).into_bytes();
         let gid = gs.group.group_id().as_slice().to_vec();
-        let lines = build_lines(
-            Fcep2Type::Sync,
-            EnvelopeTarget::GroupId(gid),
-            payload,
-            "NOTICE",
-            channel,
-        )?;
+        let lines =
+            build_lines(Fcep2Type::Sync, EnvelopeTarget::GroupId(gid), payload, "NOTICE", channel)?;
         Ok(split_lines(lines))
     }
 
@@ -532,7 +523,8 @@ impl MlsManager {
         }
         match kind {
             Fcep2Type::Welcome => {
-                let mls_in = keypackage::deserialize_mls_message(&payload).map_err(|e| e.to_string())?;
+                let mls_in =
+                    keypackage::deserialize_mls_message(&payload).map_err(|e| e.to_string())?;
                 let welcome = match mls_in.extract() {
                     MlsMessageBodyIn::Welcome(w) => w,
                     _ => return Err("not a Welcome message".to_string()),
@@ -552,7 +544,10 @@ impl MlsManager {
                     target.to_string(),
                     BotGroup { group, mode: GroupMode::Active, binding },
                 );
-                Ok(vec![MlsEvent::Joined { channel: target.to_string(), group_id_hex: hex::encode(gid) }])
+                Ok(vec![MlsEvent::Joined {
+                    channel: target.to_string(),
+                    group_id_hex: hex::encode(gid),
+                }])
             }
             Fcep2Type::Application | Fcep2Type::Proposal | Fcep2Type::Commit => {
                 let provider = &self.provider;
@@ -560,24 +555,24 @@ impl MlsManager {
                     .groups
                     .get_mut(target)
                     .ok_or_else(|| format!("no FCEP-2 group for {target}"))?;
-                let mls_in = keypackage::deserialize_mls_message(&payload).map_err(|e| e.to_string())?;
+                let mls_in =
+                    keypackage::deserialize_mls_message(&payload).map_err(|e| e.to_string())?;
                 let processed = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     group::process_message(&mut gs.group, provider, mls_in, &payload)
                 })) {
                     Ok(Ok(p)) => p,
                     Ok(Err(e)) => return Err(format!("MLS process: {e}")),
                     Err(_) => {
-                        return Err("MLS process: decryption failed (invalid or tampered message)".to_string())
+                        return Err("MLS process: decryption failed (invalid or tampered message)"
+                            .to_string());
                     }
                 };
                 match processed {
-                    ProcessedFcep2Message::Application(bytes) => {
-                        Ok(vec![MlsEvent::Decrypted {
-                            channel: target.to_string(),
-                            sender: source_nick.to_string(),
-                            text: String::from_utf8_lossy(&bytes).to_string(),
-                        }])
-                    }
+                    ProcessedFcep2Message::Application(bytes) => Ok(vec![MlsEvent::Decrypted {
+                        channel: target.to_string(),
+                        sender: source_nick.to_string(),
+                        text: String::from_utf8_lossy(&bytes).to_string(),
+                    }]),
                     ProcessedFcep2Message::Proposal => Ok(vec![MlsEvent::Proposal {
                         channel: target.to_string(),
                         sender: source_nick.to_string(),
@@ -597,7 +592,10 @@ impl MlsManager {
                 }
             }
             Fcep2Type::Sync | Fcep2Type::Request | Fcep2Type::Ack | Fcep2Type::KeyPackage => {
-                Ok(vec![MlsEvent::Control { channel: target.to_string(), sender: source_nick.to_string() }])
+                Ok(vec![MlsEvent::Control {
+                    channel: target.to_string(),
+                    sender: source_nick.to_string(),
+                }])
             }
             Fcep2Type::Fragment => Ok(vec![MlsEvent::Control {
                 channel: target.to_string(),
@@ -689,7 +687,11 @@ mod tests {
         for line in &commit_lines {
             evs.extend(b.handle_line("botA", "#room", line).unwrap());
         }
-        assert!(evs.iter().any(|e| matches!(e, MlsEvent::Commit { epoch: 2, .. })), "got {:?}", evs);
+        assert!(
+            evs.iter().any(|e| matches!(e, MlsEvent::Commit { epoch: 2, .. })),
+            "got {:?}",
+            evs
+        );
         assert_eq!(a.group_state("#room").unwrap().1, 2);
         assert_eq!(b.group_state("#room").unwrap().1, 2);
     }

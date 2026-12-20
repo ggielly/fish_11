@@ -342,9 +342,8 @@ fn validate_keypair(keypair: &X25519KeyPair) -> DllResult<()> {
             });
         }
 
-        let stored_secret = secret.diffie_hellman(&x25519_dalek::PublicKey::from(
-            keypair.public_key,
-        ));
+        let stored_secret =
+            secret.diffie_hellman(&x25519_dalek::PublicKey::from(keypair.public_key));
         let derived_secret = secret.diffie_hellman(&derived_public);
         if !bool::from(stored_secret.as_bytes().ct_eq(derived_secret.as_bytes())) {
             return Err(DllError::KeyInvalid {

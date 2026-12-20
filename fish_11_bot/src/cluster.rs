@@ -118,12 +118,7 @@ pub struct Cluster {
 
 impl Cluster {
     pub fn new(cfg: ClusterConfig) -> Self {
-        Self {
-            cfg,
-            peers: HashMap::new(),
-            seen_nonces: VecDeque::new(),
-            counter: 0,
-        }
+        Self { cfg, peers: HashMap::new(), seen_nonces: VecDeque::new(), counter: 0 }
     }
 
     pub fn enabled(&self) -> bool {
@@ -188,23 +183,13 @@ impl Cluster {
     pub fn hello(&mut self, my_nick: &str) -> Frame {
         let nonce = self.next_nonce(my_nick);
         let m = mac(&self.cfg.secret, "HELLO", &self.cfg.name, my_nick, &nonce);
-        Frame::Hello {
-            cluster: self.cfg.name.clone(),
-            nick: my_nick.to_string(),
-            nonce,
-            mac: m,
-        }
+        Frame::Hello { cluster: self.cfg.name.clone(), nick: my_nick.to_string(), nonce, mac: m }
     }
 
     pub fn ping(&mut self, my_nick: &str) -> Frame {
         let nonce = self.next_nonce(my_nick);
         let m = mac(&self.cfg.secret, "PING", &self.cfg.name, my_nick, &nonce);
-        Frame::Ping {
-            cluster: self.cfg.name.clone(),
-            nick: my_nick.to_string(),
-            nonce,
-            mac: m,
-        }
+        Frame::Ping { cluster: self.cfg.name.clone(), nick: my_nick.to_string(), nonce, mac: m }
     }
 
     /// Handle a possible cluster frame received from `source_nick`.
@@ -267,8 +252,7 @@ impl Cluster {
     fn register(&mut self, nick: &str, actions: &mut Vec<ClusterAction>) {
         let key = nick.to_lowercase();
         let is_new = !self.peers.contains_key(&key);
-        self.peers
-            .insert(key, Peer { nick: nick.to_string(), last_seen: Instant::now() });
+        self.peers.insert(key, Peer { nick: nick.to_string(), last_seen: Instant::now() });
         if is_new {
             actions.push(ClusterAction::PeerVerified(nick.to_string()));
         }
@@ -342,10 +326,7 @@ mod tests {
     #[test]
     fn wrong_secret_is_rejected() {
         let mut a = Cluster::new(cfg());
-        let mut other = Cluster::new(ClusterConfig {
-            secret: "other-secret".into(),
-            ..cfg()
-        });
+        let mut other = Cluster::new(ClusterConfig { secret: "other-secret".into(), ..cfg() });
         let f = a.hello("botA");
         assert!(other.handle("botA", &f.serialize(), "botX").is_empty());
         assert!(other.peers().is_empty());
@@ -368,7 +349,9 @@ mod tests {
         let _ = b.handle("botA", &h.serialize(), "botB");
         let ping = a.ping("botA");
         let acts = b.handle("botA", &ping.serialize(), "botB");
-        assert!(acts.iter().any(|x| matches!(x, ClusterAction::Send { frame: Frame::Pong { .. }, .. })));
+        assert!(
+            acts.iter().any(|x| matches!(x, ClusterAction::Send { frame: Frame::Pong { .. }, .. }))
+        );
         let mut expired = Cluster::new(ClusterConfig { peer_timeout_secs: 10, ..cfg() });
         let h = expired.hello("botA");
         let _ = expired.handle("botA", &h.serialize(), "botB");
