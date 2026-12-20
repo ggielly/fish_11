@@ -794,6 +794,21 @@ pub(crate) fn get_keypair_internal(
         private_key.copy_from_slice(&private_data);
         public_key.copy_from_slice(&public_data);
 
+        let representative = match &config.our_public_representative {
+            Some(encoded) => {
+                let data = base64_decode(encoded)?;
+                if data.len() != 32 {
+                    return Err(FishError::ConfigError(
+                        "Invalid stored public key representative".to_string(),
+                    ));
+                }
+                let mut rep = [0u8; 32];
+                rep.copy_from_slice(&data);
+                Some(rep)
+            }
+            None => None,
+        };
+
         // Get approximate creation time from metadata or use current time
         let creation_time = match &config.keypair_creation_time {
             Some(time_str) => chrono::DateTime::parse_from_rfc3339(time_str)
@@ -806,6 +821,7 @@ pub(crate) fn get_keypair_internal(
             private_key: secrecy::Secret::new(private_key),
             public_key,
             creation_time,
+            representative,
         }));
     }
 
@@ -835,6 +851,8 @@ pub fn store_keypair(keypair: &crypto::x25519::X25519KeyPair) -> Result<()> {
     with_config_mut(|config| {
         config.our_private_key = Some(base64_encode(keypair.private_key.expose_secret()));
         config.our_public_key = Some(base64_encode(&keypair.public_key));
+        config.our_public_representative =
+            keypair.representative.as_ref().map(|r| base64_encode(r));
         config.keypair_creation_time = Some(keypair.creation_time.to_rfc3339());
         Ok(())
     })

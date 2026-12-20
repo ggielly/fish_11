@@ -26,6 +26,16 @@ on *:CONNECT: {
   if (%net != $null) noop $dll(%Fish11DllFile, FiSH11_SetNetwork, %net)
 }
 
+; === DISPLAY COLORS ===
+; mIRC formatting: $chr(2) bold, $chr(3)<fg>[,<bg>] color, $chr(15) reset.
+; Color codes are always two digits so text starting with a digit cannot be
+; mistaken for part of the code.
+alias -l fish11_hdr { return $+($chr(2), $chr(3), 11, $1-, $chr(15)) }
+alias -l fish11_cmd { return $+($chr(3), 08, $1-, $chr(15)) }
+alias -l fish11_dim { return $+($chr(3), 14, $1-, $chr(15)) }
+alias -l fish11_ok { return $+($chr(3), 03, $1-, $chr(15)) }
+alias -l fish11_bad { return $+($chr(3), 04, $1-, $chr(15)) }
+
 alias fish11_startup {
   echo 4 -a *** FiSH_11 SECURITY NOTiCE *** This script relies on 2 external DLL files. Only use trusted, signed versions from official sources.  ***
   echo 4 -a *** FiSH_11 SECURITY NOTiCE *** Never run this script if you suspect your system has been compromised.                                ***
@@ -288,7 +298,7 @@ alias fish11_X25519_INIT {
   var %pub = $dll(%Fish11DllFile, FiSH11_ExchangeKey, %cur_contact)
 
   ; Use regex to validate the entire key format.
-  if ($regex(%pub, /^X25519_INIT:[A-Za-z0-9+\/=]+$/)) {
+  if ($regex(%pub, /^X25519_(INIT|ES):[A-Za-z0-9+\/=]+$/)) {
     .notice %cur_contact X25519_INIT %pub
     echo $color(Mode text) -tm %cur_contact *** FiSH_11: sent X25519_INIT to %cur_contact $+ , waiting for reply...
     ; Start a timer to cancel the exchange if no response is received
@@ -690,7 +700,7 @@ on ^*:NOTICE:X25519_INIT*:?:{
   var %their_pub = $2-
 
   ; Validate incoming key format using regex for robustness.
-  if (!$regex(%their_pub, /^X25519_INIT:[A-Za-z0-9+\/]{43}=$/)) {
+  if (!$regex(%their_pub, /^X25519_(INIT|ES):[A-Za-z0-9+\/]{43}=$/)) {
     echo $color(Mode text) -tm $nick *** FiSH_11: received invalid INIT key format from $nick
     halt
   }
@@ -708,7 +718,7 @@ on ^*:NOTICE:X25519_INIT*:?:{
   if (%process_result && $left(%process_result, 6) != Error:) {
     ; 3. If successful, send our public key back to them so they can complete the exchange.
     ; Use more flexible regex to validate public key format
-    if ($regex(%our_pub, /^X25519_INIT:[A-Za-z0-9+\/=]+$/)) {
+    if ($regex(%our_pub, /^X25519_(INIT|ES):[A-Za-z0-9+\/=]+$/)) {
       .notice $nick X25519_FINISH %our_pub
       echo $color(Mode text) -tm $nick *** FiSH_11: sent X25519_FINISH to $nick
     }
@@ -736,7 +746,7 @@ on ^*:NOTICE:X25519_FINISH*:?:{
   var %their_pub = $2-
 
   ; Use regex to validate the key format from the peer.
-  if ($regex(%their_pub, /^X25519_INIT:[A-Za-z0-9+\/]{43}(=|==)?$/)) {
+  if ($regex(%their_pub, /^X25519_(INIT|ES):[A-Za-z0-9+\/]{43}(=|==)?$/)) {
     ; Process the received public key. The DLL computes and stores the shared secret.
     var %process_result = $dll(%Fish11DllFile, FiSH11_ProcessPublicKey, $nick %their_pub)
 
@@ -2182,6 +2192,9 @@ menu status,channel,nicklist,query {
   ..Strip BNC playback timestamps [Status]
   ...Enable :fish11_SetIniIntValue bnc_strip_timestamps 1
   ...Disable :fish11_SetIniIntValue bnc_strip_timestamps 0
+  ..Elligator stealth keys [Status]
+  ...Enable :fish11_SetIniIntValue use_elligator 1
+  ...Disable :fish11_SetIniIntValue use_elligator 0
   ..No legacy FiSH 10 [Status]
   ...Enable :fish11_SetIniIntValue no_fish10_legacy 1
   ...Disable :fish11_SetIniIntValue no_fish10_legacy 0
@@ -2417,6 +2430,10 @@ alias fish11_help {
   echo $color(Mode text) -at ***   Bouncers are detected on connect (ZNC, psyBNC, generic BNC).
   echo $color(Mode text) -at ***   Network used for keys: bnc_network setting, else $network.
   echo $color(Mode text) -at ***   Playback timestamps/psyBNC wrappers are stripped before decryption.
+  echo $color(Mode text) -at $chr(160)
+  echo $color(Mode text) -at *** FiSH_11 Stealth keys (Elligator2):
+  echo $color(Mode text) -at ***   New keypairs send X25519_ES: tokens; both formats are accepted.
+  echo $color(Mode text) -at ***   Toggle with use_elligator in the config menu.
 
   echo $color(Mode text) -at $chr(160)
   echo $color(Mode text) -at *** FiSH_11 Incoming Decryption:

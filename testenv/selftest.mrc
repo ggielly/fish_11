@@ -408,6 +408,9 @@ alias fish11_selftest_run {
 alias fish11_e2e_start {
   stlog E2E start role=[ $+ $role $+ ]
   noop $dll(%Fish11DllFile, FiSH11_FileDelKey, TestB)
+  var %tok = $dll(%Fish11DllFile, FiSH11_ExchangeKey, TestB)
+  stlog E2E-A-key-format=[ $+ $gettok(%tok, 1, 58) $+ ]
+  stcheck E2E-A-key-format $iif($gettok(%tok, 1, 58) isin X25519_INIT X25519_ES, 1, 0) [ $+ %tok $+ ]
   fish11_X25519_INIT TestB
 }
 

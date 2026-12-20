@@ -28,6 +28,9 @@ pub struct X25519KeyPair {
     pub private_key: Secret<[u8; 32]>,
     pub public_key: [u8; 32],
     pub creation_time: DateTime<Utc>,
+    /// Uniform-looking encoding of `public_key`, when the point is
+    /// Elligator2-representable. Sent on the wire instead of the raw key.
+    pub representative: Option<[u8; 32]>,
 }
 
 // NOTE: no manual Zeroize/Drop impl here. `private_key` is a `secrecy::Secret`,
@@ -51,6 +54,23 @@ impl X25519KeyPair {
 /// A `KeyPair` containing the private key (wrapped in `Secret`), public key,
 /// and creation timestamp for rotation tracking.
 pub fn generate_keypair() -> X25519KeyPair {
+    // Prefer a torsion-dirty, Elligator2-representable point: its public key
+    // can then travel as a uniform string instead of a recognizable
+    // Montgomery u-coordinate.
+    if let Some(hidden) =
+        elligator2::generate(&mut getrandom::rand_core::UnwrapErr(getrandom::SysRng))
+    {
+        log_audit("Generated new keypair (Elligator2-representable)");
+        return X25519KeyPair {
+            private_key: Secret::new(*hidden.secret_bytes()),
+            public_key: *hidden.point(),
+            creation_time: Utc::now(),
+            representative: Some(*hidden.representative()),
+        };
+    }
+
+    // Extremely unlikely (the generator loops until representable), but keep
+    // a plain X25519 fallback.
     let secret = StaticSecret::random_from_rng(OsRng);
     let public = PublicKey::from(&secret);
 
@@ -64,12 +84,16 @@ pub fn generate_keypair() -> X25519KeyPair {
         private_key: private_secret,
         public_key: *public.as_bytes(),
         creation_time: Utc::now(),
+        representative: None,
     }
 }
 
 impl KeyPair for X25519KeyPair {
     fn public_key_formatted(&self) -> String {
-        format_public_key(&self.public_key)
+        match self.representative {
+            Some(representative) => format_public_key_stealth(&representative),
+            None => format_public_key(&self.public_key),
+        }
     }
 
     fn compute_shared_secret(&self, public_key: &[u8]) -> Result<[u8; 32]> {
@@ -238,6 +262,15 @@ pub fn format_public_key(public_key: &[u8; 32]) -> String {
     format!("X25519_INIT:{}", encoded)
 }
 
+/// Encodes an Elligator2 representative with the `X25519_ES:` prefix.
+///
+/// The representative is sent instead of the raw Montgomery u-coordinate so
+/// that the key is indistinguishable from random bytes.
+pub fn format_public_key_stealth(representative: &[u8; 32]) -> String {
+    let encoded = base64_encode(representative);
+    format!("{}{}", crate::crypto::elligator::ELLIGATOR_PREFIX, encoded)
+}
+
 /// Extract and validate a public key from a formatted string
 ///
 /// Parses a `X25519_INIT:<base64>` formatted string, decodes the base64 payload,
@@ -251,19 +284,27 @@ pub fn format_public_key(public_key: &[u8; 32]) -> String {
 /// fails validation.
 pub fn extract_public_key(formatted: &str) -> Result<[u8; 32]> {
     const PREFIX: &str = "X25519_INIT:";
+    const STEALTH_PREFIX: &str = crate::crypto::elligator::ELLIGATOR_PREFIX;
 
-    // Check if the string has the correct prefix using constant-time comparison
-    // to prevent timing attacks that could leak information about the prefix
-    if formatted.len() < PREFIX.len()
-        || !constant_time_compare(&formatted.as_bytes()[..PREFIX.len()], PREFIX.as_bytes())
+    // Check the prefix using constant-time comparison to avoid leaking which
+    // encoding was used through timing.
+    let (encoded, is_stealth) = if formatted.len() >= PREFIX.len()
+        && constant_time_compare(&formatted.as_bytes()[..PREFIX.len()], PREFIX.as_bytes())
     {
+        (&formatted[PREFIX.len()..], false)
+    } else if formatted.len() >= STEALTH_PREFIX.len()
+        && constant_time_compare(
+            &formatted.as_bytes()[..STEALTH_PREFIX.len()],
+            STEALTH_PREFIX.as_bytes(),
+        )
+    {
+        (&formatted[STEALTH_PREFIX.len()..], true)
+    } else {
         return Err(FishError::InvalidInput(
             "Formatted key does not have the correct prefix".to_string(),
         ));
-    }
+    };
 
-    // Extract the base64 encoded part
-    let encoded = &formatted[PREFIX.len()..];
     // Trim surrounding whitespace/newlines which may come from mIRC or transport
     let encoded = encoded.trim();
 
@@ -282,6 +323,11 @@ pub fn extract_public_key(formatted: &str) -> Result<[u8; 32]> {
     // Convert to array
     let mut key = [0u8; 32];
     key.copy_from_slice(&key_data);
+
+    // A representative is not a curve point itself: map it back first.
+    if is_stealth {
+        key = crate::crypto::elligator::decode_representative(&key);
+    }
 
     // Validate the public key
     validate_public_key(&key)?;
@@ -343,11 +389,13 @@ pub fn process_dh_key_exchange(
 /// Check if a string is in valid public key format
 pub fn is_valid_public_key_format(formatted: &str) -> bool {
     const PREFIX: &str = "X25519_INIT:";
+    const STEALTH_PREFIX: &str = crate::crypto::elligator::ELLIGATOR_PREFIX;
 
-    let encoded = match formatted.strip_prefix(PREFIX) {
-        Some(e) => e,
-        None => return false,
-    };
+    let encoded =
+        match formatted.strip_prefix(PREFIX).or_else(|| formatted.strip_prefix(STEALTH_PREFIX)) {
+            Some(e) => e,
+            None => return false,
+        };
 
     // Validate Base64 decoding
     let decoded = match base64_decode(encoded) {
@@ -403,6 +451,28 @@ mod tests {
         );
         // Public key should not be all zeros
         assert!(!keypair.public_key.iter().all(|&b| b == 0), "Public key should not be all zeros");
+    }
+
+    #[test]
+    fn test_elligator_encoding_roundtrip_and_shared_secret() {
+        let alice = generate_keypair();
+        let bob = generate_keypair();
+
+        let alice_rep = alice.representative.expect("generated key is Elligator-capable");
+        let bob_rep = bob.representative.expect("generated key is Elligator-capable");
+
+        let alice_token = format_public_key_stealth(&alice_rep);
+        let bob_token = format_public_key_stealth(&bob_rep);
+        assert!(alice_token.starts_with(crate::crypto::elligator::ELLIGATOR_PREFIX));
+
+        let alice_seen = extract_public_key(&alice_token).expect("decode alice");
+        let bob_seen = extract_public_key(&bob_token).expect("decode bob");
+        assert_eq!(alice_seen, alice.public_key);
+        assert_eq!(bob_seen, bob.public_key);
+
+        let alice_secret = compute_shared_secret(&alice.private_key, &bob_seen).unwrap();
+        let bob_secret = compute_shared_secret(&bob.private_key, &alice_seen).unwrap();
+        assert_eq!(alice_secret, bob_secret, "both sides must derive the same key");
     }
 
     #[test]

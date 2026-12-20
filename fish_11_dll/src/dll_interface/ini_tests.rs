@@ -28,6 +28,7 @@ mod tests {
             auto_rekey_join: false,
             bnc_network: String::new(),
             bnc_strip_timestamps: true,
+            use_elligator: true,
             no_fish10_legacy: true,
             key_ttl: Some(0),
         };

@@ -68,6 +68,8 @@ pub struct Fish11Section {
     /// Strip bouncer playback decorations (timestamps, psyBNC wrapper)
     /// before decrypting incoming messages.
     pub bnc_strip_timestamps: bool,
+    /// Send X25519 public keys as Elligator2 representatives when available.
+    pub use_elligator: bool,
 }
 
 impl Default for Fish11Section {
@@ -89,6 +91,7 @@ impl Default for Fish11Section {
             auto_rekey_join: false,
             bnc_network: String::new(),
             bnc_strip_timestamps: true,
+            use_elligator: true,
         }
     }
 }
@@ -122,6 +125,7 @@ pub struct FishConfig {
     pub nick_networks: HashMap<String, String>,
     pub our_private_key: Option<String>,
     pub our_public_key: Option<String>,
+    pub our_public_representative: Option<String>,
     pub keypair_creation_time: Option<String>,
     pub fish11: Fish11Section,
     pub startup_data: StartupSection,
@@ -139,6 +143,10 @@ impl std::fmt::Debug for FishConfig {
             .field("nick_networks", &self.nick_networks)
             .field("our_private_key", &self.our_private_key.as_ref().map(|_| "<redacted>"))
             .field("our_public_key", &self.our_public_key)
+            .field(
+                "our_public_representative",
+                &self.our_public_representative,
+            )
             .field("fish11", &self.fish11)
             .field("startup_data", &self.startup_data)
             .field("entries", &self.entries)
@@ -154,6 +162,7 @@ impl Clone for FishConfig {
             nick_networks: self.nick_networks.clone(),
             our_private_key: self.our_private_key.clone(),
             our_public_key: self.our_public_key.clone(),
+            our_public_representative: self.our_public_representative.clone(),
             keypair_creation_time: self.keypair_creation_time.clone(),
             fish11: self.fish11.clone(),
             startup_data: self.startup_data.clone(),
@@ -172,6 +181,7 @@ impl PartialEq for FishConfig {
             && self.nick_networks == other.nick_networks
             && self.our_private_key == other.our_private_key
             && self.our_public_key == other.our_public_key
+            && self.our_public_representative == other.our_public_representative
             && self.keypair_creation_time == other.keypair_creation_time
             && self.fish11 == other.fish11
             && self.startup_data == other.startup_data
@@ -193,6 +203,7 @@ impl FishConfig {
             nick_networks: HashMap::new(),
             our_private_key: None,
             our_public_key: None,
+            our_public_representative: None,
             keypair_creation_time: None,
             fish11: Fish11Section::default(),
             startup_data,

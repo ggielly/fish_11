@@ -56,7 +56,7 @@ FiSH_11 is an IRC encryption plugin/addon written in Rust. It provides strong en
 ### Future roadmap ?
 This is a list of desired features and improvements. Contributions are welcome !
 
-- [ ] `ElligatorSwift` : improve furtivity over the X25519 key exchange with automatic detection (Keypair u32 -> u64 ; `curve25519_dalek::ristretto` ; `curve25519_dalek::scalar` ?) with parallel functions.
+- [x] `ElligatorSwift` : improve furtivity over the X25519 key exchange with automatic detection - see [docs/ELLIGATOR.md](./docs/ELLIGATOR.md)
 
 
 ## Documentation
@@ -73,6 +73,7 @@ This is a list of desired features and improvements. Contributions are welcome !
 - **[FCEP-2 implementation notes](./docs/FCEP-2_IMPLEMENTATION.md)**: architecture, DLL exports and testing of the FCEP-2 integration.
 - **[Channel member lifecycle](./docs/CHANNEL_MEMBER_LIFECYCLE.md)**: re-keying on member departure/join and its settings.
 - **[BNC support](./docs/BNC_SUPPORT.md)**: bouncer detection, network override and playback normalization.
+- **[Elligator2 stealth encoding](./docs/ELLIGATOR.md)**: uniform-looking X25519 public keys and the `X25519_ES:` token.
 - **[Hybrid post-quantum key exchange](./docs/PQC_HYBRID.md)**: HKX-1 (X25519 + ML-KEM-768), wire format and usage.
 - **[Fuzzing guide](./fuzz/README.md)**: instructions for running security fuzz tests (requires Linux/WSL).
 

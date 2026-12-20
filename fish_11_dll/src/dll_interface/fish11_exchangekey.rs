@@ -7,7 +7,9 @@ use subtle::ConstantTimeEq;
 
 use crate::config::{CONFIG, get_keypair, save_config, store_keypair};
 use crate::crypto::KeyExchange;
-use crate::crypto::x25519::{X25519KeyExchange, X25519KeyPair, format_public_key};
+use crate::crypto::x25519::{
+    X25519KeyExchange, X25519KeyPair, format_public_key, format_public_key_stealth,
+};
 use crate::dll_interface::KEY_EXCHANGE_TIMEOUT_SECONDS;
 use crate::platform_types::{BOOL, HWND};
 use crate::unified_error::{DllError, DllResult};
@@ -118,13 +120,18 @@ dll_function_identifier!(FiSH11_ExchangeKey, data, {
     #[cfg(debug_assertions)]
     log_debug!("Starting format_public_key...");
 
-    let formatted_key = format_public_key(&keypair.public_key);
+    let use_elligator =
+        crate::config::get_fish11_config().map(|cfg| cfg.use_elligator).unwrap_or(true);
+    let formatted_key = match keypair.representative {
+        Some(representative) if use_elligator => format_public_key_stealth(&representative),
+        _ => format_public_key(&keypair.public_key),
+    };
     let step4_duration = step4_start.elapsed();
 
     #[cfg(debug_assertions)]
     log_debug!("Step 4 (formatting) took {:?}", step4_duration);
 
-    if !formatted_key.starts_with("X25519_INIT:") {
+    if !formatted_key.starts_with("X25519_INIT:") && !formatted_key.starts_with("X25519_ES:") {
         return Err(DllError::KeyInvalid {
             reason: "invalid public key format generated".to_string(),
         });
@@ -236,6 +243,7 @@ fn get_or_generate_keypair_internal() -> DllResult<(X25519KeyPair, bool)> {
                     private_key: secrecy::Secret::new(*kp.private_key.expose_secret()),
                     public_key: kp.public_key,
                     creation_time: kp.creation_time,
+                    representative: kp.representative,
                 },
                 None => {
                     return Err(DllError::KeyExchangeFailed(
@@ -315,14 +323,34 @@ fn validate_keypair(keypair: &X25519KeyPair) -> DllResult<()> {
     // key. RFC 7748 masks the MSB of the u-coordinate, so the MSB being set is
     // NOT an invalid point and must not be rejected; the derivation check is
     // what actually catches corrupted/mismatched key material.
-    let derived_public = x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(
-        *keypair.private_key.expose_secret(),
-    ));
+    let secret = x25519_dalek::StaticSecret::from(*keypair.private_key.expose_secret());
+    let derived_public = x25519_dalek::PublicKey::from(&secret);
 
     if !bool::from(derived_public.as_bytes().ct_eq(&keypair.public_key)) {
-        return Err(DllError::KeyInvalid {
-            reason: "public key does not match the configured private key".to_string(),
-        });
+        // An Elligator-encoded key deliberately publishes a torsion-dirty
+        // point: it differs from the derived point by a small-order component
+        // that the clamped scalar annihilates. Accept it only if the stored
+        // representative decodes to it AND it derives the same shared secret.
+        let representative_matches = keypair
+            .representative
+            .map(|r| crate::crypto::elligator::decode_representative(&r) == keypair.public_key)
+            .unwrap_or(false);
+
+        if !representative_matches {
+            return Err(DllError::KeyInvalid {
+                reason: "public key does not match the configured private key".to_string(),
+            });
+        }
+
+        let stored_secret = secret.diffie_hellman(&x25519_dalek::PublicKey::from(
+            keypair.public_key,
+        ));
+        let derived_secret = secret.diffie_hellman(&derived_public);
+        if !bool::from(stored_secret.as_bytes().ct_eq(derived_secret.as_bytes())) {
+            return Err(DllError::KeyInvalid {
+                reason: "public key does not match the configured private key".to_string(),
+            });
+        }
     }
 
     Ok(())
@@ -355,6 +383,7 @@ mod tests {
         let mut config = CONFIG.write();
         config.our_public_key = None;
         config.our_private_key = None;
+        config.our_public_representative = None;
     }
 
     // Helper function to create a test buffer
@@ -433,6 +462,7 @@ mod tests {
             public_key: [0u8; 32],
             private_key: secrecy::Secret::new([0u8; 32]),
             creation_time: chrono::Utc::now(),
+            representative: None,
         };
 
         let result = validate_keypair_safety(&keypair);
@@ -455,6 +485,7 @@ mod tests {
             public_key: [0u8; 32],
             private_key: secrecy::Secret::new(private_key),
             creation_time: chrono::Utc::now(),
+            representative: None,
         };
 
         let result = validate_keypair_safety(&keypair);
@@ -471,6 +502,7 @@ mod tests {
             public_key,
             private_key: secrecy::Secret::new([0u8; 32]),
             creation_time: chrono::Utc::now(),
+            representative: None,
         };
 
         let result = validate_keypair_safety(&keypair);
@@ -541,6 +573,7 @@ mod tests {
             public_key: [0u8; 32],
             private_key: secrecy::Secret::new([0u8; 32]),
             creation_time: chrono::Utc::now(),
+            representative: None,
         };
 
         let result = validate_keypair(&keypair);
@@ -556,6 +589,7 @@ mod tests {
             public_key: [0u8; 32],
             private_key: secrecy::Secret::new(private_key),
             creation_time: chrono::Utc::now(),
+            representative: None,
         };
 
         let result = validate_keypair(&keypair);
@@ -571,6 +605,7 @@ mod tests {
             public_key,
             private_key: secrecy::Secret::new([0u8; 32]),
             creation_time: chrono::Utc::now(),
+            representative: None,
         };
 
         let result = validate_keypair(&keypair);

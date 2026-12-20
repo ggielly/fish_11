@@ -138,7 +138,7 @@ Initiates a key exchange with a user. It ensures a local keypair exists (generat
 - **usage**: `/dll fish_11.dll FiSH11_ExchangeKey <nickname>`
 - **parameters**:
   - `nickname`: the nickname of the user you are initiating the exchange with.
-- **returns**: a public key token string, e.g., `X25519_INIT:BASE64...`.
+- **returns**: a public key token string, e.g., `X25519_INIT:BASE64...` or `X25519_ES:BASE64...` (Elligator2 representative, see [ELLIGATOR.md](./ELLIGATOR.md)).
 
 ### `FiSH11_ProcessPublicKey`
 

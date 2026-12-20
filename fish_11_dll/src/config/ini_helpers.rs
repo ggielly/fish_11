@@ -15,9 +15,10 @@ pub fn parse_i64(value: &str) -> Option<i64> {
 pub fn load_keypair(
     ini: &Ini,
     sections: &HashMap<String, String>,
-) -> (Option<String>, Option<String>) {
+) -> (Option<String>, Option<String>, Option<String>) {
     let mut private = None;
     let mut public = None;
+    let mut representative = None;
     if let Some(section) = sections.get("keypair") {
         if let Some(v) = ini.get_from(Some(section), "private") {
             private = Some(v.to_string());
@@ -25,16 +26,27 @@ pub fn load_keypair(
         if let Some(v) = ini.get_from(Some(section), "public") {
             public = Some(v.to_string());
         }
+        if let Some(v) = ini.get_from(Some(section), "representative") {
+            representative = Some(v.to_string());
+        }
     }
-    (private, public)
+    (private, public, representative)
 }
 
-pub fn save_keypair(ini: &mut Ini, private: &Option<String>, public: &Option<String>) {
+pub fn save_keypair(
+    ini: &mut Ini,
+    private: &Option<String>,
+    public: &Option<String>,
+    representative: &Option<String>,
+) {
     if let Some(p) = private {
         ini.with_section(Some("KeyPair")).set("private", p.as_str());
     }
     if let Some(p) = public {
         ini.with_section(Some("KeyPair")).set("public", p.as_str());
+    }
+    if let Some(p) = representative {
+        ini.with_section(Some("KeyPair")).set("representative", p.as_str());
     }
 }
 
@@ -113,6 +125,9 @@ pub fn load_fish11_section(ini: &Ini, sections: &HashMap<String, String>) -> Fis
         if let Some(v) = ini.get_from(Some(section), "bnc_strip_timestamps") {
             fish11.bnc_strip_timestamps = parse_bool(v);
         }
+        if let Some(v) = ini.get_from(Some(section), "use_elligator") {
+            fish11.use_elligator = parse_bool(v);
+        }
         if let Some(v) = ini.get_from(Some(section), "nickname") {
             fish11.nickname = v.to_string();
         }
@@ -142,6 +157,7 @@ pub fn save_fish11_section(ini: &mut Ini, fish11: &Fish11Section) {
         .set("auto_rekey_join", fish11.auto_rekey_join.to_string().as_str())
         .set("bnc_network", fish11.bnc_network.as_str())
         .set("bnc_strip_timestamps", fish11.bnc_strip_timestamps.to_string().as_str())
+        .set("use_elligator", fish11.use_elligator.to_string().as_str())
         .set("nickname", fish11.nickname.as_str());
 }
 
@@ -215,7 +231,12 @@ pub fn build_section_cache(ini: &Ini) -> HashMap<String, String> {
 
 pub fn config_to_ini(config: &FishConfig) -> Ini {
     let mut ini = Ini::new();
-    save_keypair(&mut ini, &config.our_private_key, &config.our_public_key);
+    save_keypair(
+        &mut ini,
+        &config.our_private_key,
+        &config.our_public_key,
+        &config.our_public_representative,
+    );
     save_nick_networks(&mut ini, &config.nick_networks);
     save_fish11_section(&mut ini, &config.fish11);
     save_startup(&mut ini, &config.startup_data);
@@ -225,7 +246,7 @@ pub fn config_to_ini(config: &FishConfig) -> Ini {
 
 pub fn ini_to_config(ini: &Ini) -> FishConfig {
     let sections = build_section_cache(ini);
-    let (private, public) = load_keypair(ini, &sections);
+    let (private, public, representative) = load_keypair(ini, &sections);
     let nick_networks = load_nick_networks(ini, &sections);
     let fish11 = load_fish11_section(ini, &sections);
     let startup = load_startup(ini, &sections);
@@ -234,6 +255,7 @@ pub fn ini_to_config(ini: &Ini) -> FishConfig {
     let mut config = FishConfig::new();
     config.our_private_key = private;
     config.our_public_key = public;
+    config.our_public_representative = representative;
     config.nick_networks = nick_networks;
     config.fish11 = fish11;
     config.startup_data = startup;

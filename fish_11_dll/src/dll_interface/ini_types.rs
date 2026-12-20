@@ -51,6 +51,7 @@ dll_function_identifier!(INI_GetBool, data, {
         "auto_rekey" => config.auto_rekey,
         "auto_rekey_join" => config.auto_rekey_join,
         "bnc_strip_timestamps" => config.bnc_strip_timestamps,
+        "use_elligator" => config.use_elligator,
         _ => default,
     };
 
@@ -224,6 +225,9 @@ dll_function_identifier!(INI_SetInt, data, {
         "bnc_strip_timestamps" => {
             config.bnc_strip_timestamps = value != 0;
         }
+        "use_elligator" => {
+            config.use_elligator = value != 0;
+        }
         _ => {
             // Do not claim success for a setting that was not applied.
             log_debug!("INI_SetInt: unknown configuration key '{}'", key);
@@ -264,6 +268,7 @@ mod tests {
             auto_rekey_join: false,
             bnc_network: String::new(),
             bnc_strip_timestamps: true,
+            use_elligator: true,
         };
         update_fish11_config(config).unwrap();
     }

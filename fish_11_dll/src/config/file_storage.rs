@@ -223,6 +223,8 @@ pub(crate) fn load_plaintext_config(path_override: Option<PathBuf>) -> Result<Fi
         let keypair = crypto::generate_keypair();
         config.our_private_key = Some(base64_encode(keypair.private_key.expose_secret()));
         config.our_public_key = Some(base64_encode(&keypair.public_key));
+        config.our_public_representative =
+            keypair.representative.as_ref().map(|r| base64_encode(r));
 
         save_config(&config, None)?;
 
