@@ -8,7 +8,8 @@
       1. resolve the version (Cargo.toml) and the build number (git commit count)
       2. optional checks (rustfmt, tests)
       3. compile the workspace in release mode for the mIRC target
-      4. stage the distributable files and zip them with an explicit
+      4. stage the distributable files under a fish_11/ sub-folder (extract into the
+         mIRC folder to create mIRC/fish_11/) and zip them with an explicit
          version+build name: FiSH_11-v<version>-build<build>-windows-i686.zip
       5. write a SHA-256 checksum
       6. upload the assets to the GitHub release v<version> (created as a
@@ -154,7 +155,8 @@ try {
     # --------------------------------------------------------------- package
     Write-Step 'staging the package'
     if (Test-Path $StageDir) { Remove-Item $StageDir -Recurse -Force }
-    New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
+    $PkgDir = Join-Path $StageDir 'fish_11'
+    New-Item -ItemType Directory -Force -Path $PkgDir | Out-Null
 
     $artifacts = @(
         @{ Src = Join-Path $ReleaseDir 'fish_11.dll'; Dest = 'fish_11.dll' },
@@ -163,19 +165,35 @@ try {
     )
     foreach ($artifact in $artifacts) {
         if (-not (Test-Path $artifact.Src)) { Fail "missing artifact $($artifact.Src)" }
-        Copy-Item $artifact.Src (Join-Path $StageDir $artifact.Dest) -Force
-        Write-Ok $artifact.Dest
+        Copy-Item $artifact.Src (Join-Path $PkgDir $artifact.Dest) -Force
+        Write-Ok "fish_11/$($artifact.Dest)"
     }
 
-    Copy-Item (Join-Path $Root 'scripts\mirc\fish_11.mrc') $StageDir -Force
-    Copy-Item (Join-Path $Root 'README.md') $StageDir -Force
-    Copy-Item (Join-Path $Root 'LICENSE') $StageDir -Force
+    Copy-Item (Join-Path $Root 'scripts\mirc\fish_11.mrc') $PkgDir -Force
+    Copy-Item (Join-Path $Root 'README.md') $PkgDir -Force
+    Copy-Item (Join-Path $Root 'LICENSE') $PkgDir -Force
     if (Test-Path (Join-Path $Root 'docs\INSTALLATION.md')) {
-        Copy-Item (Join-Path $Root 'docs\INSTALLATION.md') $StageDir -Force
+        Copy-Item (Join-Path $Root 'docs\INSTALLATION.md') $PkgDir -Force
+    }
+
+    # Bundled legacy FiSH 10 assets (standalone old DLLs + script), installed in fish_11\
+    $legacyAssets = @(
+        @{ Src = Join-Path $Root 'scripts\mirc\fish_10.mrc'; Dest = 'fish_10.mrc' },
+        @{ Src = Join-Path $Root 'legacy\fish_10\fish_10.dll'; Dest = 'fish_10.dll' },
+        @{ Src = Join-Path $Root 'legacy\fish_10\fish_inject.dll'; Dest = 'fish_inject.dll' },
+        @{ Src = Join-Path $Root 'legacy\fish_10\libcrypto-3.dll'; Dest = 'libcrypto-3.dll' },
+        @{ Src = Join-Path $Root 'legacy\fish_10\libcrypto-legacy.dll'; Dest = 'libcrypto-legacy.dll' },
+        @{ Src = Join-Path $Root 'legacy\fish_10\blow.ini-EXAMPLE'; Dest = 'blow.ini-EXAMPLE' },
+        @{ Src = Join-Path $Root 'legacy\fish_10\README.BLOWINI'; Dest = 'README.BLOWINI' }
+    )
+    foreach ($asset in $legacyAssets) {
+        if (-not (Test-Path $asset.Src)) { Fail "missing legacy asset $($asset.Src)" }
+        Copy-Item $asset.Src (Join-Path $PkgDir $asset.Dest) -Force
+        Write-Ok "fish_11/$($asset.Dest)"
     }
 
     @"
-[fish11]
+[FiSH11]
 encrypt_notice=false
 encrypt_action=false
 process_incoming=true
@@ -184,7 +202,14 @@ mark_encrypted= 12`$chr(183)
 no_fish10_legacy=false
 plain_prefix=+p
 mark_position=1
-"@ | Out-File -FilePath (Join-Path $StageDir 'fish_11.ini') -Encoding ASCII
+encryption_prefix=+FiSH
+fish_prefix=false
+auto_rekey=true
+auto_rekey_join=false
+bnc_network=
+bnc_strip_timestamps=true
+use_elligator=true
+"@ | Out-File -FilePath (Join-Path $PkgDir 'fish_11.ini.example') -Encoding ASCII
 
     $builtAt = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
     @"
@@ -199,17 +224,35 @@ Packaged   : $builtAt
 
 Installation
 ------------
-1. Copy every file to your mIRC directory.
-2. In mIRC: /load -rs fish_11.mrc
-3. Adjust fish_11.ini if needed.
+1. Unzip this archive directly into your mIRC folder (the one with mirc.exe).
+   It creates a single sub-folder named fish_11 with all DLLs, scripts and
+   configuration files inside it.
+2. In mIRC, remove any old fish_10.mrc / fish_11.mrc entries from the scripts
+   list (Alt+R -> Scripts), then load the new script:
+       /load -rs fish_11\fish_11.mrc
+3. Optional: copy fish_11\fish_11.ini.example to fish_11\fish_11.ini and
+   adjust it. The DLL creates fish_11\fish_11.ini automatically on first run.
 
-Included files
---------------
-- fish_11.dll        core cryptographic library
-- fish_11_inject.dll network injection hooks
-- fish_11_cli.exe    command-line testing tool
-- fish_11.mrc        mIRC script interface
-- fish_11.ini        configuration template
+IMPORTANT - do not load fish_10.mrc and fish_11.mrc at the same time.
+Both scripts load a WinSock injector DLL; running both injectors together
+crashes mIRC with a stack overflow. FiSH_11 already handles legacy FiSH 10
+keys/messages from fish_11.mrc. The bundled fish_10.mrc + old DLLs are kept
+in the fish_11 folder for standalone legacy use only (and are automatically
+disabled when fish_11.mrc is loaded).
+
+Included files (inside fish_11\)
+--------------------------------
+- fish_11.dll          core cryptographic library
+- fish_11_inject.dll   network injection hooks
+- fish_11_cli.exe      command-line testing tool
+- fish_11.mrc          mIRC script interface
+- fish_11.ini.example  configuration template (never overwrites fish_11.ini)
+- fish_10.mrc          legacy FiSH 10 script (standalone only)
+- fish_10.dll          legacy FiSH 10 crypto DLL
+- fish_inject.dll      legacy FiSH 10 injector DLL
+- libcrypto-3.dll      OpenSSL runtime required by fish_10.dll
+- libcrypto-legacy.dll OpenSSL legacy provider for FiSH 10 Blowfish
+- blow.ini-EXAMPLE     legacy FiSH 10 key file template
 
 Quick start
 -----------
@@ -217,7 +260,7 @@ Quick start
    Fallback:       /fish11_X25519_INIT nickname
 2. Verify the fingerprint with your contact (/fish_fp11 nickname).
 3. Chat - messages are encrypted automatically.
-"@ | Out-File -FilePath (Join-Path $StageDir 'INSTALL.txt') -Encoding UTF8
+"@ | Out-File -FilePath (Join-Path $PkgDir 'INSTALL.txt') -Encoding UTF8
 
     $rustcVersion = (& rustc --version 2>$null)
     @"
@@ -229,7 +272,7 @@ dirty=$([bool]$Dirty)
 target=$Target
 packaged_at=$builtAt
 rustc=$rustcVersion
-"@ | Out-File -FilePath (Join-Path $StageDir 'BUILD_INFO.txt') -Encoding ASCII
+"@ | Out-File -FilePath (Join-Path $PkgDir 'BUILD_INFO.txt') -Encoding ASCII
 
     Write-Step 'creating the archive'
     if (Test-Path $ZipPath) { Remove-Item $ZipPath -Force }

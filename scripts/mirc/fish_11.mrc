@@ -30,11 +30,11 @@ on *:CONNECT: {
 ; mIRC formatting: $chr(2) bold, $chr(3)<fg>[,<bg>] color, $chr(15) reset.
 ; Color codes are always two digits so text starting with a digit cannot be
 ; mistaken for part of the code.
-alias -l fish11_hdr { return $+($chr(2), $chr(3), 11, $1-, $chr(15)) }
-alias -l fish11_cmd { return $+($chr(3), 08, $1-, $chr(15)) }
-alias -l fish11_dim { return $+($chr(3), 14, $1-, $chr(15)) }
-alias -l fish11_ok { return $+($chr(3), 03, $1-, $chr(15)) }
-alias -l fish11_bad { return $+($chr(3), 04, $1-, $chr(15)) }
+alias fish11_hdr { return $+($chr(2), $chr(3), 11, $1-, $chr(15)) }
+alias fish11_cmd { return $+($chr(3), 08, $1-, $chr(15)) }
+alias fish11_dim { return $+($chr(3), 14, $1-, $chr(15)) }
+alias fish11_ok { return $+($chr(3), 03, $1-, $chr(15)) }
+alias fish11_bad { return $+($chr(3), 04, $1-, $chr(15)) }
 
 alias fish11_startup {
   echo 4 -a *** FiSH_11 SECURITY NOTiCE *** This script relies on 2 external DLL files. Only use trusted, signed versions from official sources.  ***
@@ -42,9 +42,17 @@ alias fish11_startup {
 
   var %exe_dir = $nofile($mircexe)
 
+  ; FiSH_11 files live in <mIRC folder>\fish_11\ (legacy flat layout is still
+  ; accepted when the DLLs are directly in the mIRC folder).
+  var %fish11_dir = %exe_dir $+ fish_11\
+  if ((!$exists($qt(%fish11_dir $+ fish_11.dll))) && ($exists($qt(%exe_dir $+ fish_11.dll)))) {
+    %fish11_dir = %exe_dir
+  }
+  set %Fish11Dir %fish11_dir
+
   ; Set paths to DLLs
-  %Fish11InjectDllFile = $qt(%exe_dir $+ fish_11_inject.dll)
-  %Fish11DllFile = $qt(%exe_dir $+ fish_11.dll)
+  %Fish11InjectDllFile = $qt(%fish11_dir $+ fish_11_inject.dll)
+  %Fish11DllFile = $qt(%fish11_dir $+ fish_11.dll)
 
   ; Relay bot nickname for FCEP-2 sync/backlog (set to your MLS test bot's nick)
   %Fish11RelayNick = fish11_mls_bot
@@ -88,13 +96,13 @@ alias fish11_startup {
 
   ; Set configuration path in DLL
   echo 4 -a DEBUG : calling fish_11.dll FiSH11_SetMircDir to set configuration path...
-  noop $dll(%Fish11DllFile, FiSH11_SetMircDir, $mircdir)
-  echo 4 -a DEBUG : MIRCDIR set to: $mircdir
+  noop $dll(%Fish11DllFile, FiSH11_SetMircDir, %fish11_dir)
+  echo 4 -a DEBUG : MIRCDIR set to: %fish11_dir
 
-  ; Initialize config file path (ask the DLL, which knows $mircdir)
+  ; Initialize config file path (ask the DLL, which knows %Fish11Dir)
   %fish_config_file = $dll(%Fish11DllFile, FiSH11_GetConfigPath, $null)
   if ($left(%fish_config_file, 6) == Error: || %fish_config_file == $null) {
-    %fish_config_file = $+(%exe_dir, fish_11.ini)
+    %fish_config_file = $+(%fish11_dir, fish_11.ini)
   }
   ; mIRC's file identifiers do not understand the \\?\ extended-length prefix.
   %fish_config_file = $remove(%fish_config_file, $+($chr(92),$chr(92),?, $chr(92)))
@@ -118,7 +126,7 @@ alias fish11_startup {
     var %build_type = $gettok(%raw_version_info, 2, 124)
 
     ; Display the base version info
-    echo -ts *** %version_string ***
+    echo -ts $fish11_hdr(%version_string)
 
     ; Display context-specific warning or info message
     if (%build_type == DEBUG) {
@@ -481,7 +489,8 @@ alias fish11_file_list_keys {
     return
   }
   ; Ensure MIRCDIR is set (should already be set at startup, but be safe)
-  noop $dll(%Fish11DllFile, FiSH11_SetMircDir, $mircdir)
+  var %fish11_dir = $iif(%Fish11Dir != $null, %Fish11Dir, $mircdir)
+  noop $dll(%Fish11DllFile, FiSH11_SetMircDir, %fish11_dir)
 
   ; Fetch keys one by one: FiSH11_FileListKeys writes everything in the
   ; mIRC buffer at once and can be truncated when many keys are stored.
@@ -2249,7 +2258,7 @@ menu @fishdebug {
 
 menu @iniviewer {
   &Save Changes:{ 
-    var %temp_file = $+($mircdir, fish_11.tmp)
+    var %temp_file = $+($nofile(%fish_config_file), fish_11.tmp)
     var %backup_file = %fish_config_file $+ .bak
     
     .remove %temp_file
@@ -2336,11 +2345,13 @@ alias fish11_GetIniValue {
 
 alias fish11_SetIniValue {
   var %result = $dll(%Fish11DllFile, INI_SetString, $1 $2-)
+  var %k = $gettok($1-, 1, 32)
+  var %v = $gettok($1-, 2-, 32)
   if ($left(%result, 6) == Error:) {
-    echo $color(Error) -at *** FiSH_11: failed to set $1 = $2- $+ : %result
+    echo -at $fish11_bad(*** FiSH_11: failed to set %k = %v : %result)
   }
   else {
-    echo $color(Mode text) -at *** FiSH_11: $1 set to $2-
+    echo -at $+($fish11_ok(*** FiSH_11:), $chr(32), $fish11_cmd(%k), $chr(32), $fish11_dim(= %v))
   }
 }
 
@@ -2354,11 +2365,13 @@ alias fish11_GetIniIntValue {
 
 alias fish11_SetIniIntValue {
   var %result = $dll(%Fish11DllFile, INI_SetInt, $1 $2-)
+  var %k = $gettok($1-, 1, 32)
+  var %v = $gettok($1-, 2-, 32)
   if ($left(%result, 6) == Error:) {
-    echo $color(Error) -at *** FiSH_11: failed to set $1 = $2- $+ : %result
+    echo -at $fish11_bad(*** FiSH_11: failed to set %k = %v : %result)
   }
   else {
-    echo $color(Mode text) -at *** FiSH_11: $1 set to $2-
+    echo -at $+($fish11_ok(*** FiSH_11:), $chr(32), $fish11_cmd(%k), $chr(32), $fish11_dim(= %v))
   }
 }
 
@@ -2370,7 +2383,7 @@ alias fish11_GetChannelIniValue {
 
 alias fish11_SetChannelIniValue {
   hadd fish11.chansettings $1 $+ . $+ $2 $3-
-  echo $color(Mode text) -at *** FiSH_11: $2 set to $3- for $1
+  echo -at $+($fish11_ok(*** FiSH_11:), $chr(32), $fish11_cmd($2), $chr(32), $fish11_dim(= $3-), $fish11_dim( for ), $fish11_cmd($1))
 }
 ; Returns the incoming encryption mark. The INI file stores it as
 ; "12$chr(183)" so the "$chr(N)" form is converted to the real character.
@@ -2391,7 +2404,7 @@ alias fish11_prefix {
   if ($1 != $null) {
     var %value = $1-
     fish11_SetIniValue plain_prefix %value
-    echo $color(Mode text) -at *** FiSH: plain-prefix set to $1-
+    echo -at $+($fish11_ok(*** FiSH:), $chr(32), $fish11_dim(plain-prefix set to), $chr(32), $fish11_cmd($1-))
   }
 }
 
@@ -2410,37 +2423,36 @@ alias fish11_help {
     fish11_display_multiline_result %helpText
   }
   else {
-    echo $color(Mode text) -at *** FiSH: help information unavailable
+    echo $color(Error) -at $fish11_bad(*** FiSH: help information unavailable)
   }
 
-  echo $color(Mode text) -at $chr(160)
-  echo $color(Mode text) -at *** FiSH_11 Keychain commands:
-  echo $color(Mode text) -at *** /fish11_unlock [password] - Unlock keychain (encrypts config/logs)
-  echo $color(Mode text) -at *** /fish11_lock - Lock keychain (clears from memory)
-  echo $color(Mode text) -at *** /fish11_masterkey_status - Show keychain status
+  echo -at $chr(160)
+  echo -at $fish11_hdr(*** FiSH_11 Keychain commands:)
+  echo -at $+($fish11_cmd(/fish11_unlock [password]), $chr(32), $fish11_dim(- Unlock keychain, encrypts config/logs))
+  echo -at $+($fish11_cmd(/fish11_lock), $chr(32), $fish11_dim(- Lock keychain, clears it from memory))
+  echo -at $+($fish11_cmd(/fish11_masterkey_status), $chr(32), $fish11_dim(- Show keychain status))
 
-  echo $color(Mode text) -at $chr(160)
-  echo $color(Mode text) -at *** FiSH_11 Key TTL (Expiration):
-  echo $color(Mode text) -at *** /fish11_keyttl <nickname> - Show remaining lifetime of exchange key
-  echo $color(Mode text) -at ***   Shorthand: /fkeyttl
+  echo -at $chr(160)
+  echo -at $fish11_hdr(*** FiSH_11 Exchange key TTL:)
+  echo -at $+($fish11_cmd(/fish11_keyttl <nickname>), $chr(32), $fish11_dim(- Show remaining lifetime of an exchange key))
+  echo -at $+($fish11_dim(***   Shorthand:), $chr(32), $fish11_cmd(/fkeyttl))
 
-  echo $color(Mode text) -at $chr(160)
-  echo $color(Mode text) -at $chr(160)
-  echo $color(Mode text) -at *** FiSH_11 BNC (bouncer) support:
-  echo $color(Mode text) -at ***   Bouncers are detected on connect (ZNC, psyBNC, generic BNC).
-  echo $color(Mode text) -at ***   Network used for keys: bnc_network setting, else $network.
-  echo $color(Mode text) -at ***   Playback timestamps/psyBNC wrappers are stripped before decryption.
-  echo $color(Mode text) -at $chr(160)
-  echo $color(Mode text) -at *** FiSH_11 Stealth keys (Elligator2):
-  echo $color(Mode text) -at ***   New keypairs send X25519_ES: tokens; both formats are accepted.
-  echo $color(Mode text) -at ***   Toggle with use_elligator in the config menu.
+  echo -at $chr(160)
+  echo -at $fish11_hdr(*** FiSH_11 BNC / bouncer support:)
+  echo -at $fish11_dim(***   Bouncers are detected on connect: ZNC, psyBNC or generic BNC.)
+  echo -at $fish11_dim(***   Network used for keys: the bnc_network setting, else $network.)
+  echo -at $fish11_dim(***   Playback timestamps and psyBNC wrappers are stripped before decryption.)
 
-  echo $color(Mode text) -at $chr(160)
-  echo $color(Mode text) -at *** FiSH_11 Incoming Decryption:
-  echo $color(Mode text) -at *** /fish11_decrypt_msg <sender> <encrypted_message> - Manually decrypt a message
-  echo $color(Mode text) -at ***   Shorthand: /fdec
+  echo -at $chr(160)
+  echo -at $fish11_hdr(*** FiSH_11 Stealth keys - Elligator2:)
+  echo -at $fish11_dim(***   New keypairs send X25519_ES: tokens; both formats are accepted.)
+  echo -at $fish11_dim(***   Toggle with use_elligator in the config menu.)
+
+  echo -at $chr(160)
+  echo -at $fish11_hdr(*** FiSH_11 Incoming Decryption:)
+  echo -at $+($fish11_cmd(/fish11_decrypt_msg <sender> <encrypted_message>), $chr(32), $fish11_dim(- Manually decrypt a message))
+  echo -at $+($fish11_dim(***   Shorthand:), $chr(32), $fish11_cmd(/fdec))
 }
-
 alias fish11_version {
   var %raw_version_info = $dll(%Fish11DllFile, FiSH11_GetVersion, $null)
   
@@ -2452,7 +2464,7 @@ alias fish11_version {
   var %version_string = $gettok(%raw_version_info, 1, 124)
   var %build_type = $gettok(%raw_version_info, 2, 124)
 
-  echo -ts *** %version_string ***
+  echo -ts $fish11_hdr(%version_string)
 
   if (%build_type == DEBUG) {
     echo 4 -ts $chr(3)4 *** SECURITY WARNING : you're running a DEBUG version which logs EVERYTHING (keys, private messages, etc.) ON YOUR DISK.
@@ -2576,7 +2588,9 @@ alias fish11_ViewIniFile {
   
   var %i = 1
   while (%i <= $lines(%fish_config_file)) {
-    aline %w $read(%fish_config_file, %i)
+    var %line = $read(%fish_config_file, %i)
+    ; aline requires at least one parameter: keep blank INI lines visible.
+    aline %w $iif(%line == $null, $chr(160), %line)
     inc %i
   }
 }

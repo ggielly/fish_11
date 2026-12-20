@@ -1,16 +1,62 @@
 # Installation
-
 This guide covers how to install FiSH-11, either from pre-compiled binaries or by building from source.
 
 ## Windows Binaries Installation (Recommended)
 
+FiSH_11 is installed in its own sub-folder so it does not clutter the mIRC
+directory and does not collide with a legacy FiSH 10 installation.
+
 1. Download the latest release from the [GitHub Releases](https://github.com/ggielly/fish_11/releases) page.
-2. Extract the following files to your mIRC directory:
+2. Unzip the archive directly into your mIRC directory (the folder containing
+   `mirc.exe`). The archive contains a single `fish_11\` folder and extracts to
+   `mIRC\fish_11\`:
     - `fish_11.dll` (core encryption library)
     - `fish_11_inject.dll` (WinSock hooking library)
+    - `fish_11_cli.exe` (command-line testing tool)
     - `fish_11.mrc` (mIRC script interface)
-3. In mIRC, load the script: `/load -rs fish_11.mrc`
-4. The DLLs will be automatically loaded by the script in the correct order.
+    - `fish_11.ini.example` (configuration template)
+    - `fish_10.mrc`, `fish_10.dll`, `fish_inject.dll`, `libcrypto-3.dll`,
+      `libcrypto-legacy.dll`,
+      `blow.ini-EXAMPLE`, `README.BLOWINI` (bundled legacy FiSH 10 files,
+      standalone use only)
+    - `INSTALL.txt`, `INSTALLATION.md`, `README.md`, `LICENSE`
+3. In mIRC, **remove any old `fish_10.mrc` / `fish_11.mrc` entry** from the
+   scripts list (Alt+R -> Scripts tab, select and Delete), then load the new
+   script:
+   ```
+   /load -rs fish_11\fish_11.mrc
+   ```
+4. Optional: copy `fish_11\fish_11.ini.example` to `fish_11\fish_11.ini` and
+   adjust it. The DLL creates `fish_11\fish_11.ini` automatically on first run,
+   so never overwrite an existing one.
+5. The DLLs are loaded automatically by the script in the correct order. From
+   this version, the script looks for its DLLs and configuration in
+   `<mIRC folder>\fish_11\`; a flat layout (DLLs directly in the mIRC folder)
+   is still accepted as a fallback.
+
+### Legacy FiSH 10 compatibility
+
+FiSH_10 support exists at two levels:
+
+- **Script-level compatibility (active)** - `fish_11.mrc` encrypts/decrypts
+  legacy `+OK` Blowfish messages and handles DH1080 exchanges through the
+  `FiSH10_*` exports of `fish_11.dll` (`/fish10_setkey`, `/fish10_keyx`, ...).
+  It uses the legacy `blowfish.ini` key store.
+- **Inject-level legacy engine (incomplete)** - `fish10_engine.rs` is compiled
+  into `fish_11.dll`, but `register_engine()` only registers the FiSH_11 engine
+  with `fish_11_inject.dll`; the FiSH 10 engine is never registered, so
+  transparent in-stream FiSH 10 processing is not active. The bundled old
+  `fish_10.dll` + `fish_inject.dll` + `fish_10.mrc` are therefore shipped in
+  the `fish_11\` folder as a standalone classic implementation. The bundled
+  `fish_10.mrc` loads its DLLs and `blow.ini` from its own folder
+  (`$scriptdir`) and automatically disables itself when `fish_11.mrc` is
+  loaded.
+
+> **Important:** never load `fish_10.mrc` and `fish_11.mrc` at the same time.
+> Both load a WinSock injector DLL; running the old `fish_inject.dll` together
+> with the new `fish_11_inject.dll` crashes mIRC with a stack overflow
+> (`0xC00000FD`). Use `fish_11.mrc` (which covers legacy FiSH 10) or
+> `fish_10.mrc` alone for classic standalone use.
 
 ## Building from Source
 

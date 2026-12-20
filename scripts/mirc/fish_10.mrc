@@ -5,17 +5,19 @@
 
 
 on *:START: {
+
+  if ($isalias(fish11_startup)) return
   if ($readini($mircini,about,portable) == yes) {
-    set %blow_ini $shortfn($nofile($mircexe) $+ blow.ini)
+    set %blow_ini $shortfn($scriptdir $+ blow.ini)
   }
   else {
-    set %blow_ini $shortfn($mircdir $+ blow.ini)
+    set %blow_ini $shortfn($scriptdir $+ blow.ini)
   }
 
-  set %FiSH_dll $qt($nofile($mircexe) $+ fish_10.dll)
+  set %FiSH_dll $qt($scriptdir $+ fish_10.dll)
 
 ; these calls must be made in exactly this order:
-  .dll $qt($nofile($mircexe) $+ fish_inject.dll) _callMe
+  .dll $qt($scriptdir $+ fish_inject.dll) _callMe
   .dll %FiSH_dll _callMe
   .dll %FiSH_dll FiSH_SetIniPath %blow_ini
 }
@@ -23,6 +25,8 @@ on *:START: {
 
 ; *** auto-keyXchange ***
 on *:OPEN:?:{
+
+  if ($isalias(fish11_startup)) return
   if (%autokeyx == [On]) {
     var %tmp1 = $dll(%FiSH_dll,FiSH_GetKey10,$network $nick)
     if ($len(%tmp1) > 0) {
@@ -38,6 +42,8 @@ on *:OPEN:?:{
 ; *** For maximum compatibility I recommend you to disable this feature
 ; *** (or even delete the whole section from here)
 on *:INPUT:*:{
+
+  if ($isalias(fish11_startup)) return
   if (($left($1,1) == /) || (!$1) || (%mark_outgoing != [On])) return
   if ($dll(%FiSH_dll,INI_GetBool,process_outgoing 1) == 0) return
   if ($len($dll(%FiSH_dll,FiSH_GetKey10,$network $target)) > 1) {
@@ -82,6 +88,8 @@ on *:INPUT:*:{
 
 
 on *:CONNECT:{
+
+  if ($isalias(fish11_startup)) return
   if (%autoset_localip == [On]) {
     localinfo FiSH.OWNZ $dll(%FiSH_dll,FiSH_GetMyIP,NOT_USED)
   }
@@ -89,6 +97,8 @@ on *:CONNECT:{
 
 
 on *:NICK:{
+
+  if ($isalias(fish11_startup)) return
   if (($nick == $me) || ($upper($newnick) == $upper($nick))) { return }
   if (($query($newnick) == $null) || (%NickTrack != [On])) { return }
   var %ky_tmp = $dll(%FiSH_dll,FiSH_GetKey10,$network $nick)
@@ -101,6 +111,8 @@ on *:NICK:{
 
 
 on ^*:NOTICE:DH1080_INIT*:?:{
+
+  if ($isalias(fish11_startup)) return
   if ($len($2) > 178 && $len($2) < 182) {
     query $nick
     echo $color(Mode text) -tm $nick *** FiSH: Received DH1080 public key from $nick $+ , sending mine...
@@ -126,6 +138,8 @@ on ^*:NOTICE:DH1080_INIT*:?:{
 
 
 on ^*:NOTICE:DH1080_FINISH*:?:{
+
+  if ($isalias(fish11_startup)) return
   if ( %FiSH.dh [ $+ [ $nick ] ] != 1 ) {
     echo "No keyXchange in progress!"
     halt
@@ -353,9 +367,9 @@ alias fishdebug {
   var %f2 = $rand(0,9999)
   var %x = $iif($isfile(%FiSH_dll),$dll(%FiSH_dll,FiSH_WriteKey10,NULL %f1 %f2 HelloWorld),MISSING_DLL)
 
-  var %f10dll = $+(",$nofile($mircexe) $+ fish_10.dll,")
-  var %f10inj = $+(",$nofile($mircexe) $+ fish_inject.dll,")
-  var %f10ini = $shortfn($mircdir $+ blow.ini)
+  var %f10dll = $+(",$scriptdir $+ fish_10.dll,")
+  var %f10inj = $+(",$scriptdir $+ fish_inject.dll,")
+  var %f10ini = $shortfn($scriptdir $+ blow.ini)
 
   if (!$window(%w)) {
     window -a %w -1 -1 550 300 Courier New 12

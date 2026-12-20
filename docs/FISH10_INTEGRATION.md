@@ -2,6 +2,26 @@
 
 This document describes how to integrate the FiSH 10 legacy compatibility engine with the fish_inject system.
 
+## Current implementation status (verified)
+
+- `fish_10_engine.rs` builds a `Fish10Engine` and `init_legacy_system()` calls
+  `init_fish10_engine()`, but the engine is **not registered** with
+  `fish_11_inject.dll`: `engine_registration.rs::register_engine()` only
+  registers `FISH_INJECT_ENGINE` (FiSH_11). `FiSH10_RegisterEngine` is exported
+  for manual registration only, so transparent in-stream FiSH 10 processing is
+  not active out of the box.
+- Script-level FiSH 10 compatibility **is** implemented in `fish_11.dll`
+  (`FiSH10_EncryptMsg`, `FiSH10_DecryptMsg`, `FiSH10_HasKey`, `FiSH10_SetKey`,
+  `FiSH10_DelKey`, `FiSH10_DH1080_*`) and used by `fish_11.mrc`.
+- The release package therefore bundles the original FiSH 10 DLLs/script
+  (`fish_10.dll`, `fish_inject.dll`, `fish_10.mrc`, `libcrypto-3.dll`,
+  `blow.ini-EXAMPLE`) inside `mIRC\fish_11\` for standalone legacy use.
+  Never run `fish_10.mrc` and `fish_11.mrc` together (two injector DLLs cause a
+  mIRC stack overflow); the bundled `fish_10.mrc` disables itself when FiSH_11
+  is loaded.
+- The legacy DH1080 note below about "dummy DH operations" is obsolete: the
+  DH1080 exports perform real X25519/Curve25519 key agreement.
+
 ## Overview
 
 The FiSH 10 engine is designed to work seamlessly with the existing fish_inject architecture. It automatically detects and processes FiSH 10 messages (both encrypted messages and DH1080 key exchange) without requiring changes to the core fish_inject code.

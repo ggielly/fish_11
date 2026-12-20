@@ -195,14 +195,23 @@ $TestDir = "target/test-release"
 if (Test-Path $TestDir) {
     Remove-Item -Recurse -Force $TestDir
 }
-New-Item -ItemType Directory -Force -Path $TestDir | Out-Null
+$PkgDir = "$TestDir/fish_11"
+New-Item -ItemType Directory -Force -Path $PkgDir | Out-Null
 
-Copy-Item "$TargetDir/fish_11.dll" "$TestDir/"
-Copy-Item "$TargetDir/fish_11_inject.dll" "$TestDir/"
-Copy-Item "$TargetDir/fish_11_cli.exe" "$TestDir/"
-Copy-Item "scripts/mirc/fish_11.mrc" "$TestDir/"
-Copy-Item "README.md" "$TestDir/"
-Copy-Item "LICENSE" "$TestDir/"
+Copy-Item "$TargetDir/fish_11.dll" "$PkgDir/"
+Copy-Item "$TargetDir/fish_11_inject.dll" "$PkgDir/"
+Copy-Item "$TargetDir/fish_11_cli.exe" "$PkgDir/"
+Copy-Item "scripts/mirc/fish_11.mrc" "$PkgDir/"
+Copy-Item "scripts/mirc/fish_10.mrc" "$PkgDir/"
+Copy-Item "legacy/fish_10/fish_10.dll" "$PkgDir/"
+Copy-Item "legacy/fish_10/fish_inject.dll" "$PkgDir/"
+Copy-Item "legacy/fish_10/libcrypto-3.dll" "$PkgDir/"
+Copy-Item "legacy/fish_10/libcrypto-legacy.dll" "$PkgDir/"
+Copy-Item "legacy/fish_10/blow.ini-EXAMPLE" "$PkgDir/"
+Copy-Item "legacy/fish_10/README.BLOWINI" "$PkgDir/"
+Copy-Item "README.md" "$PkgDir/"
+Copy-Item "LICENSE" "$PkgDir/"
+if (Test-Path "docs/INSTALLATION.md") { Copy-Item "docs/INSTALLATION.md" "$PkgDir/" }
 
 $PackagePath = "target/fish_11-test-package.zip"
 if (Test-Path $PackagePath) {
