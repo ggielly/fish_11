@@ -2343,26 +2343,41 @@ on *:ACTIVE:*: {
 ; === STATUS INDICATOR ===
 alias fish11_UpdateStatusIndicator {
   var %active = $active
-  
+
   if (($window(%active).type == $null) || ($window(%active).type !isin query channel)) return
-  
+
+  if (!$hget(fish11.status)) hmake fish11.status 10
+
   var %key = $dll(%Fish11DllFile, FiSH11_FileGetKey, %active)
 
   if ($fish11_isvalidkey(%key)) {
     var %colored_fp = $fish11_GetColoredFingerprint(%active)
-    
+
     if (%colored_fp != $null) {
       if (!$window(@FiSH_Status)) { window -hn @FiSH_Status }
       aline -p @FiSH_Status * $timestamp $+ %active is encrypted (Key: %colored_fp $+ )
-      
-      echo -at ** FiSH_11: %active [Fingerprint: %colored_fp $+ ]
+
+      ; Only announce a fingerprint when it changes for this window: the
+      ; ACTIVE event fires on every focus/message and repeating the same line
+      ; is pure noise.
+      if ($qt($hget(fish11.status, %active)) != $qt(%colored_fp)) {
+        hadd fish11.status %active %colored_fp
+        echo -at ** FiSH_11: %active [Fingerprint: %colored_fp $+ ]
+      }
     }
   }
   else {
     if (!$window(@FiSH_Status)) { window -hn @FiSH_Status }
     aline -p @FiSH_Status * $timestamp $+ %active is not encrypted
-    echo -at *** FiSH_11: %active [No encryption]
-    
+
+    ; The "[No encryption]" line used to be echoed on every activation. It is
+    ; now silent: the status window still records the state, and only a
+    ; change is worth a single notice.
+    if ($qt($hget(fish11.status, %active)) != $qt(plain)) {
+      hadd fish11.status %active plain
+      echo -at *** FiSH_11: %active [No encryption]
+    }
+
     if ($hget(fish11.fp)) hdel fish11.fp %active
   }
 }
