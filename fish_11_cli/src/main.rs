@@ -565,13 +565,62 @@ fn list_exports(dll_path: &str) -> Result<(), Box<dyn std::error::Error>> {
         "INI_GetBool",
         "INI_GetString",
         "INI_GetInt",
-        "FiSH11_InitChannelKey",
-        "FiSH11_ProcessChannelKey",
         "FiSH11_GetKeyTTL",
-        "FiSH11_GetRatchetState",
         "FiSH11_SetManualChannelKey",
+        "FiSH11_SetManualChannelKeyFromPassword",
+        "FiSH11_HasManualChannelKey",
+        "FiSH11_RemoveManualChannelKey",
         "FiSH11_SetNetwork",
+        "FiSH11_SetNickname",
         "FiSH11_SetKeyFromPlaintext",
+        "FiSH11_GetEncryptionStats",
+        "FiSH11_BncDetect",
+        "FiSH11_BncNormalize",
+        "FiSH11_HybridInit",
+        "FiSH11_KexNext",
+        "FiSH11_KexReceive",
+        "FiSH11_SetEncryptionPrefix",
+        "FiSH11_SetFishPrefix",
+        "FiSH11_SetTopic",
+        "FiSH11_GetTopic",
+        "FiSH11_RemoveTopic",
+        "FiSH11_MasterKeyInit",
+        "FiSH11_MasterKeyUnlock",
+        "FiSH11_MasterKeyLock",
+        "FiSH11_MasterKeyStatus",
+        "FiSH11_MasterKeyIsUnlocked",
+        "FiSH11_MasterKeyChangePassword",
+        "FiSH11_FCEP2_InitDevice",
+        "FiSH11_FCEP2_GenKeyPackage",
+        "FiSH11_FCEP2_FillKeyPackagePool",
+        "FiSH11_FCEP2_RequestKeyPackage",
+        "FiSH11_FCEP2_CreateGroup",
+        "FiSH11_FCEP2_GetGroupState",
+        "FiSH11_FCEP2_ResolveConflict",
+        "FiSH11_FCEP2_SetTrust",
+        "FiSH11_FCEP2_SubmitProposal",
+        "FiSH11_FCEP2_SendCommit",
+        "FiSH11_FCEP2_RemoveDevice",
+        "FiSH11_FCEP2_ProcessMessage",
+        "FiSH11_FCEP2_EncryptMsg",
+        "FiSH11_FCEP2_DecryptMsg",
+        "FiSH11_FCEP2_SyncGroup",
+        "FiSH11_FCEP2_ProcessSync",
+        "FiSH11_FCEP2_ExportState",
+        "FiSH11_FCEP2_ImportState",
+        "FiSH11_FCEP2_GetDiagnostics",
+        "FiSH11_FCEP2_SetEncryptionPolicy",
+        "FiSH10_HasKey",
+        "FiSH10_GetKey",
+        "FiSH10_SetKey",
+        "FiSH10_DelKey",
+        "FiSH10_EncryptMsg",
+        "FiSH10_DecryptMsg",
+        "FiSH10_DH1080_GenerateKeyPair",
+        "FiSH10_DH1080_ComputeSecret",
+        "FiSH10_DH1080_SetKey",
+        "INI_SetInt",
+        "INI_SetString",
     ] {
         // More robust approach to avoid potential panics
         let found = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
@@ -627,6 +676,11 @@ fn display_help() {
     println!("  -q, --quiet     Minimize output messages (useful for scripts)");
     println!("  -v, --version   Display version information");
     println!("      --debug     Write debug log to fish11_cli_debug.log");
+    println!("      --batch <f>    Run commands from a file in one process (one per line)");
+    println!("                     $LAST in a line is replaced by the previous command output");
+    println!("      --mircdir <p>  Directory used for the config/state files (default: current)");
+    println!("      --unlock <pw>  Unlock the keychain in this process (FCEP-2/FiSH10 commands)");
+    println!("                     Use --unlock - to read FISH11_KEYCHAIN_PASSWORD");
     println!();
     println!("<Commands>");
     println!("  -h,   --help                 Show this help message");
@@ -646,14 +700,75 @@ fn display_help() {
     println!("  -ib,  --ini_getbool          Get a boolean value from the config file");
     println!("  -is,  --ini_getstring        Get a string value from the config file");
     println!("  -ii,  --ini_getint           Get an integer value from the config file");
-    println!("  -ik,  --initchannelkey       Initialize a channel encryption key");
-    println!("  -pk,  --processchannelkey    Process a received channel key");
     println!("  -kt,  --getkeyttl            Get the time-to-live for a key");
     println!("  -rs,  --getratchetstate      Get the ratchet state for a channel");
     println!("  -smk, --setmanualchannelkey  Set a manual channel encryption key");
     println!("  -sn,  --setnetwork           Set the current IRC network");
     println!("  -kf,  --getkeyfingerprint    Get the fingerprint of a key");
     println!("  -skp, --setkeyfromplaintext  Set a key from plaintext");
+    println!();
+    println!("<Keychain / master key commands> (fish_11_keystore.ini in the mIRC/fish_11 folder)");
+    println!("  masterkey_init <password>              Initialize the keychain");
+    println!("  masterkey_unlock <password>            Unlock the keychain");
+    println!("  masterkey_lock                         Lock the keychain");
+    println!("  masterkey_status                       Show the keychain status");
+    println!("  masterkey_isunlocked                   Return 1 when unlocked");
+    println!("  masterkey_changepassword <old> <new>    Change the keychain password");
+    println!();
+    println!("<FCEP-2 commands> (MLS channel encryption; unlock the keychain first)");
+    println!("  fcep2_initdevice [label]               Initialize the FCEP-2 device");
+    println!("  fcep2_genkeypackage [label]            Generate a KeyPackage");
+    println!("  fcep2_fillpool [count]                 Fill the KeyPackage pool");
+    println!("  fcep2_requestkp <#chan> <device|ALL>   Request KeyPackage(s)");
+    println!("  fcep2_creategroup <#chan> [kp...]      Create a group");
+    println!("  fcep2_state <#chan>                    Show group state (also: getratchetstate)");
+    println!(
+        "  fcep2_settrust <device_hex> <state>    Set device trust (UNKNOWN/TOFU/VERIFIED/CHANGED/REVOKED)"
+    );
+    println!("  fcep2_submitproposal <#chan> ...       Submit an MLS proposal");
+    println!("  fcep2_sendcommit <#chan> ...           Send an MLS commit");
+    println!("  fcep2_removedevice <#chan> <device>    Remove a device from the group");
+    println!("  fcep2_processmessage <nick> <#chan> <line>  Process an incoming +FCEP2 line");
+    println!("  fcep2_encrypt <#chan> <message>        Encrypt with MLS");
+    println!("  fcep2_decrypt <#chan> <line>           Decrypt an MLS line");
+    println!("  fcep2_syncgroup <#chan>                Sync the group");
+    println!("  fcep2_processsync <line>               Process a sync line");
+    println!("  fcep2_exportstate <#chan>              Export the group state");
+    println!("  fcep2_importstate <#chan> <data>       Import a group state");
+    println!("  fcep2_diagnostics                      Show FCEP-2 diagnostics");
+    println!("  fcep2_setpolicy <#chan> <policy>       Set the encryption policy");
+    println!("  fcep2_resolveconflict <#chan>          Resolve a commit conflict");
+    println!();
+    println!("<Legacy FiSH 10 compatibility> (Blowfish + DH1080)");
+    println!("  fish10_haskey <target>                 Check for a legacy key");
+    println!("  fish10_getkey <target>                 Get a legacy key");
+    println!("  fish10_setkey <target> <key>           Set a legacy key");
+    println!("  fish10_delkey <target>                 Delete a legacy key");
+    println!("  fish10_encrypt <target> <message>      Encrypt with FiSH 10");
+    println!("  fish10_decrypt <target> <message>      Decrypt with FiSH 10");
+    println!("  fish10_dh1080_gen <target>             Generate a DH1080 key pair");
+    println!("  fish10_dh1080_secret <target> <pub>    Compute a DH1080 shared secret");
+    println!("  fish10_settopic <#chan> <topic>        Set an encrypted topic");
+    println!("  fish10_gettopic <#chan>                Get the topic");
+    println!();
+    println!("<Other commands>");
+    println!("  getencryptionstats                     Show encryption statistics");
+    println!("  bncdetect <server>                     Detect a bouncer");
+    println!("  bncnorm <line>                         Normalize bouncer playback");
+    println!("  hybridinit <nick>                      Start a hybrid key exchange");
+    println!("  kexnext <nick>                         Continue a hybrid exchange");
+    println!("  kexreceive <nick> <data>               Process hybrid exchange data");
+    println!("  settopic <#chan> <topic>               Set the topic");
+    println!("  gettopic <#chan>                       Get the topic");
+    println!("  removetopic <#chan>                    Remove the topic");
+    println!("  hasmanualchannelkey <#chan>            Check a manual channel key");
+    println!("  removemanualchannelkey <#chan>         Remove a manual channel key");
+    println!("  setmanualchannelkeyfrompassword <#chan> <password>  Derive a manual key");
+    println!("  setencryptionprefix <prefix>           Set the encryption prefix");
+    println!("  setfishprefix <0|1>                    Set the FiSH prefix flag");
+    println!("  setnickname <nick>                     Set the current nickname");
+    println!("  ini_setint <key> <value>               Set an integer config value");
+    println!("  ini_setstring <key> <value>            Set a string config value");
     println!();
     println!("Examples :");
     println!("  fish_11_cli fish_11.dll getversion");
@@ -664,10 +779,14 @@ fn display_help() {
     println!("  fish_11_cli fish_11.dll ini_getbool process_incoming 1");
     println!("  fish_11_cli fish_11.dll ini_getstring plain_prefix \"\"");
     println!("  fish_11_cli fish_11.dll ini_getint mark_position 0");
-    println!("  fish_11_cli fish_11.dll initchannelkey #secret Alice Bob");
     println!("  fish_11_cli fish_11.dll setkeyttl Alice");
     println!("  fish_11_cli fish_11.dll getkeyfingerprint Alice");
     println!("  fish_11_cli fish_11.dll setnetwork EFNet");
+    println!("  fish_11_cli fish_11.dll masterkey_init \"My strong password\"");
+    println!("  fish_11_cli fish_11.dll masterkey_unlock \"My strong password\"");
+    println!("  fish_11_cli fish_11.dll fcep2_initdevice mIRC_User");
+    println!("  fish_11_cli fish_11.dll fcep2_creategroup #secret");
+    println!("  fish_11_cli fish_11.dll fcep2_encrypt #secret \"Secret message\"");
 }
 
 /// Validate that the command has the required arguments
@@ -695,11 +814,6 @@ fn validate_command_args(command: &str, args: &[String]) -> Result<(), String> {
                 return Err(format!("Command '{}' requires a target and a message.", command));
             }
         }
-        "initchannelkey" => {
-            if arg_count < 1 {
-                return Err(format!("Command '{}' requires a channel.", command));
-            }
-        }
         "setmanualchannelkey" => {
             if arg_count < 2 {
                 return Err(format!("Command '{}' requires a channel and a key.", command));
@@ -710,9 +824,422 @@ fn validate_command_args(command: &str, args: &[String]) -> Result<(), String> {
                 return Err(format!("Command '{}' requires a config key name.", command));
             }
         }
+        "ini_setint" | "ini_setstring" => {
+            if arg_count < 2 {
+                return Err(format!("Command '{}' requires a config key and a value.", command));
+            }
+        }
+        "masterkey_init" | "masterkey_unlock" => {
+            if arg_count < 1 {
+                return Err(format!("Command '{}' requires a password.", command));
+            }
+        }
+        "masterkey_changepassword" => {
+            if arg_count < 2 {
+                return Err(
+                    "Command 'masterkey_changepassword' requires the old and new password."
+                        .to_string(),
+                );
+            }
+        }
+        "fcep2_requestkp" => {
+            if arg_count < 2 {
+                return Err(
+                    "Command 'fcep2_requestkp' requires a channel and a device id (or ALL)."
+                        .to_string(),
+                );
+            }
+        }
+        "fcep2_creategroup"
+        | "fcep2_state"
+        | "fcep2_syncgroup"
+        | "fcep2_exportstate"
+        | "fcep2_resolveconflict" => {
+            if arg_count < 1 {
+                return Err(format!("Command '{}' requires a channel.", command));
+            }
+        }
+        "fcep2_importstate" | "fcep2_setpolicy" => {
+            if arg_count < 2 {
+                return Err(format!("Command '{}' requires a channel and a value.", command));
+            }
+        }
+        "fcep2_settrust" => {
+            if arg_count < 2 {
+                return Err(
+                    "Command 'fcep2_settrust' requires a device id and a trust state.".to_string()
+                );
+            }
+        }
+        "fcep2_processmessage" => {
+            if arg_count < 3 {
+                return Err(
+                    "Command 'fcep2_processmessage' requires a nick, a channel and a line."
+                        .to_string(),
+                );
+            }
+        }
+        "fcep2_encrypt" | "fcep2_decrypt" => {
+            if arg_count < 2 {
+                return Err(format!("Command '{}' requires a channel and a message.", command));
+            }
+        }
+        "fish10_haskey" | "fish10_getkey" | "fish10_getkeyinfo" | "fish10_delkey"
+        | "fish10_dh1080_gen" => {
+            if arg_count < 1 {
+                return Err(format!("Command '{}' requires a target.", command));
+            }
+        }
+        "fish10_setkey"
+        | "fish10_encrypt"
+        | "fish10_decrypt"
+        | "fish10_dh1080_secret"
+        | "fish10_dh1080_setkey"
+        | "fish10_settopic"
+        | "fish10_settopicsetting" => {
+            if arg_count < 2 {
+                return Err(format!("Command '{}' requires two arguments.", command));
+            }
+        }
+        "fish10_gettopic" | "fish10_removetopic" | "fish10_gettopicsetting" => {
+            if arg_count < 1 {
+                return Err(format!("Command '{}' requires a channel.", command));
+            }
+        }
+        "hybridinit" | "kexnext" => {
+            if arg_count < 1 {
+                return Err(format!("Command '{}' requires a nickname.", command));
+            }
+        }
+        "kexreceive" => {
+            if arg_count < 2 {
+                return Err("Command 'kexreceive' requires a nickname and data.".to_string());
+            }
+        }
+        "bncdetect"
+        | "bncnorm"
+        | "setnetwork"
+        | "setnickname"
+        | "setencryptionprefix"
+        | "setfishprefix"
+        | "gettopic"
+        | "removetopic"
+        | "hasmanualchannelkey"
+        | "removemanualchannelkey" => {
+            if arg_count < 1 {
+                return Err(format!("Command '{}' requires an argument.", command));
+            }
+        }
+        "settopic" | "setmanualchannelkeyfrompassword" => {
+            if arg_count < 2 {
+                return Err(format!("Command '{}' requires a channel and a value.", command));
+            }
+        }
         _ => {}
     }
     Ok(())
+}
+
+/// Render command-line arguments for logs, hiding the `--unlock` password.
+fn redact_args(args: &[String]) -> String {
+    let mut out: Vec<&str> = Vec::with_capacity(args.len());
+    let mut hide_next = false;
+    for arg in args {
+        if hide_next {
+            out.push("***");
+            hide_next = false;
+        } else if arg == "--unlock" {
+            out.push(arg.as_str());
+            hide_next = true;
+        } else {
+            out.push(arg.as_str());
+        }
+    }
+    format!("{:?}", out)
+}
+
+/// Map a CLI command name to the DLL export it calls.
+///
+/// Returns `None` for unknown commands. Keep this table in sync with the
+/// exports of `fish_11.dll` (`fish_11_cli <dll> list`).
+fn map_command(command: &str) -> Option<&'static str> {
+    let export = match command {
+        // Core FiSH_11
+        "getversion" => "FiSH11_GetVersion",
+        "genkey" => "FiSH11_GenKey",
+        "delkey" => "FiSH11_FileDelKey",
+        "setkey" => "FiSH11_SetKey",
+        "getkey" => "FiSH11_FileGetKey",
+        "listkeys" | "listfiles" => "FiSH11_FileListKeys",
+        "listkeysitem" => "FiSH11_FileListKeysItem",
+        "exchangekey" => "FiSH11_ExchangeKey",
+        "processkey" => "FiSH11_ProcessPublicKey",
+        "encrypt" => "FiSH11_EncryptMsg",
+        "decrypt" => "FiSH11_DecryptMsg",
+        "testcrypt" => "FiSH11_TestCrypt",
+        "getconfigpath" => "FiSH11_GetConfigPath",
+        "setmircdir" => "FiSH11_SetMircDir",
+        "help" => "FiSH11_Help",
+        "getencryptionstats" => "FiSH11_GetEncryptionStats",
+        "setnetwork" => "FiSH11_SetNetwork",
+        "setnickname" => "FiSH11_SetNickname",
+        "getkeyttl" => "FiSH11_GetKeyTTL",
+        "getkeyfingerprint" => "FiSH11_GetKeyFingerprint",
+        "setkeyfromplaintext" => "FiSH11_SetKeyFromPlaintext",
+        "setmanualchannelkey" => "FiSH11_SetManualChannelKey",
+        "setmanualchannelkeyfrompassword" => "FiSH11_SetManualChannelKeyFromPassword",
+        "hasmanualchannelkey" => "FiSH11_HasManualChannelKey",
+        "removemanualchannelkey" => "FiSH11_RemoveManualChannelKey",
+        "setencryptionprefix" => "FiSH11_SetEncryptionPrefix",
+        "setfishprefix" => "FiSH11_SetFishPrefix",
+        "settopic" => "FiSH11_SetTopic",
+        "gettopic" => "FiSH11_GetTopic",
+        "removetopic" => "FiSH11_RemoveTopic",
+        // Hybrid post-quantum exchange (X25519 + ML-KEM-768)
+        "hybridinit" => "FiSH11_HybridInit",
+        "kexnext" => "FiSH11_KexNext",
+        "kexreceive" => "FiSH11_KexReceive",
+        // Bouncer helpers
+        "bncdetect" => "FiSH11_BncDetect",
+        "bncnorm" => "FiSH11_BncNormalize",
+        // Configuration (INI)
+        "ini_getbool" => "INI_GetBool",
+        "ini_getstring" => "INI_GetString",
+        "ini_getint" => "INI_GetInt",
+        "ini_setint" => "INI_SetInt",
+        "ini_setstring" => "INI_SetString",
+        // Keychain / master key
+        "masterkey_init" => "FiSH11_MasterKeyInit",
+        "masterkey_unlock" => "FiSH11_MasterKeyUnlock",
+        "masterkey_lock" => "FiSH11_MasterKeyLock",
+        "masterkey_status" => "FiSH11_MasterKeyStatus",
+        "masterkey_isunlocked" => "FiSH11_MasterKeyIsUnlocked",
+        "masterkey_changepassword" => "FiSH11_MasterKeyChangePassword",
+        // FCEP-2 channel encryption (MLS)
+        "fcep2_initdevice" => "FiSH11_FCEP2_InitDevice",
+        "fcep2_genkeypackage" => "FiSH11_FCEP2_GenKeyPackage",
+        "fcep2_fillpool" => "FiSH11_FCEP2_FillKeyPackagePool",
+        "fcep2_requestkp" => "FiSH11_FCEP2_RequestKeyPackage",
+        "fcep2_creategroup" => "FiSH11_FCEP2_CreateGroup",
+        "fcep2_state" => "FiSH11_FCEP2_GetGroupState",
+        // Kept for backward compatibility: the ratchet state is now the MLS group state.
+        "getratchetstate" => "FiSH11_FCEP2_GetGroupState",
+        "fcep2_resolveconflict" => "FiSH11_FCEP2_ResolveConflict",
+        "fcep2_settrust" => "FiSH11_FCEP2_SetTrust",
+        "fcep2_submitproposal" => "FiSH11_FCEP2_SubmitProposal",
+        "fcep2_sendcommit" => "FiSH11_FCEP2_SendCommit",
+        "fcep2_removedevice" => "FiSH11_FCEP2_RemoveDevice",
+        "fcep2_processmessage" => "FiSH11_FCEP2_ProcessMessage",
+        "fcep2_encrypt" => "FiSH11_FCEP2_EncryptMsg",
+        "fcep2_decrypt" => "FiSH11_FCEP2_DecryptMsg",
+        "fcep2_syncgroup" => "FiSH11_FCEP2_SyncGroup",
+        "fcep2_processsync" => "FiSH11_FCEP2_ProcessSync",
+        "fcep2_exportstate" => "FiSH11_FCEP2_ExportState",
+        "fcep2_importstate" => "FiSH11_FCEP2_ImportState",
+        "fcep2_diagnostics" => "FiSH11_FCEP2_GetDiagnostics",
+        "fcep2_setpolicy" => "FiSH11_FCEP2_SetEncryptionPolicy",
+        // FiSH 10 legacy compatibility
+        "fish10_haskey" => "FiSH10_HasKey",
+        "fish10_getkey" => "FiSH10_GetKey",
+        "fish10_getkeyinfo" => "FiSH10_GetKeyInfo",
+        "fish10_setkey" => "FiSH10_SetKey",
+        "fish10_delkey" => "FiSH10_DelKey",
+        "fish10_encrypt" => "FiSH10_EncryptMsg",
+        "fish10_decrypt" => "FiSH10_DecryptMsg",
+        "fish10_dh1080_gen" => "FiSH10_DH1080_GenerateKeyPair",
+        "fish10_dh1080_secret" => "FiSH10_DH1080_ComputeSecret",
+        "fish10_dh1080_setkey" => "FiSH10_DH1080_SetKey",
+        "fish10_engineversion" => "FiSH10_GetEngineVersion",
+        "fish10_isavailable" => "FiSH10_IsEngineAvailable",
+        "fish10_registerengine" => "FiSH10_RegisterEngine",
+        "fish10_settopic" => "FiSH10_SetTopic",
+        "fish10_gettopic" => "FiSH10_GetTopic",
+        "fish10_removetopic" => "FiSH10_RemoveTopic",
+        "fish10_gettopicsetting" => "FiSH10_GetTopicSetting",
+        "fish10_settopicsetting" => "FiSH10_SetTopicSetting",
+        _ => return None,
+    };
+    Some(export)
+}
+
+/// Run one command against the loaded DLL.
+///
+/// Returns `Err(())` when the command is unknown, its arguments are invalid
+/// or the DLL call failed. The output formatting matches single-command mode.
+fn execute_command(dll: &libloading::Library, command: &str, params: &str) -> Result<String, ()> {
+    // Map CLI commands to the appropriate DLL function
+    let function_name = match map_command(command) {
+        Some(name) => name,
+        None => {
+            println!("Unknown command: {}", command);
+            display_help();
+            return Err(());
+        }
+    };
+
+    info_print!("Calling function: {}", function_name);
+
+    // Validate arguments (whitespace-separated tokens, as on the command line)
+    let tokens: Vec<String> = params.split_whitespace().map(str::to_string).collect();
+    if let Err(e) = validate_command_args(command, &tokens) {
+        println!("Error: {}", e);
+        return Err(());
+    }
+
+    // Special case for listkeys to validate config file first
+    if function_name == "FiSH11_FileListKeys" && !tokens.is_empty() {
+        let config_path = &tokens[0];
+        if !validate_config_file(config_path) {
+            if !is_quiet_mode() {
+                println!("Warning : the config file may not be valid or accessible.");
+                println!("Continuing with the operation, but it may fail.");
+            }
+        }
+    }
+
+    // Sanitize the user input before passing it to the DLL
+    let params = match sanitize_dll_input(params) {
+        Ok(sanitized) => sanitized,
+        Err(validation_error) => {
+            println!("Error: Invalid input - {}", validation_error);
+            return Err(());
+        }
+    };
+
+    // Call the DLL function using our enhanced helper that handles timeouts
+    match call_dll_function(dll, function_name, &params) {
+        Ok(output) => {
+            let raw_output = output.clone();
+            // For listkeys, directly process the mIRC-formatted output for simplicity
+            if function_name == "FiSH11_FileListKeys" {
+                // Process the output
+                if output.is_empty() {
+                    println!("No keys found or empty configuration.");
+                } else {
+                    // Split by lines and display each line properly
+                    let lines = if output.contains("\r\n") {
+                        output.split("\r\n").collect::<Vec<&str>>()
+                    } else {
+                        output.split('\n').collect::<Vec<&str>>()
+                    };
+
+                    // Process each line
+                    let mut displayed_something = false;
+
+                    for line in lines {
+                        // Handle mIRC-style /echo commands
+                        if line.starts_with("/echo -a ") {
+                            let content = line.trim_start_matches("/echo -a ");
+
+                            // Skip duplicating header if we already printed it
+                            if content == "FiSH Keys :" && displayed_something {
+                                continue;
+                            }
+
+                            println!("{}", content);
+                            displayed_something = true;
+                        } else if !line.trim().is_empty() {
+                            println!("{}", line);
+                            displayed_something = true;
+                        }
+                    }
+
+                    if !displayed_something && !output.is_empty() {
+                        println!("Raw output: {}", output);
+                    }
+                }
+            } else if function_name == "FiSH11_GenKey" {
+                // For genkey, display the success message (non-quiet) then the key
+                if !is_quiet_mode() {
+                    println!("{}", output);
+                }
+
+                // The params for genkey are "target [network]": extract the target
+                let target = params.split_whitespace().next().unwrap_or(&params);
+
+                match call_dll_function(dll, "FiSH11_FileGetKey", target) {
+                    Ok(key_output) => {
+                        let valid_key = key_output.contains("+OK ") || key_output.len() > 10;
+
+                        if is_quiet_mode() {
+                            if valid_key {
+                                println!("{}", key_output.trim());
+                            } else {
+                                eprintln!("Error: Failed to retrieve generated key.");
+                            }
+                        } else {
+                            println!("Key: {}", key_output.trim());
+                        }
+                    }
+                    Err(e) => {
+                        println!("Error retrieving generated key: {}", e);
+                    }
+                }
+            } else {
+                // For other functions, just print the raw output
+                if is_quiet_mode() {
+                    println!("{}", output.trim());
+                } else {
+                    println!("{}", output);
+                }
+            }
+            Ok(raw_output)
+        }
+        Err(e) => {
+            // Always show errors even in quiet mode
+            println!("Error calling function : {}", e);
+            println!("Try using the 'list' command to see available functions.");
+            Err(())
+        }
+    }
+}
+
+/// Run commands from a file, in order, in the same process (one DLL state).
+///
+/// Blank lines and lines starting with `#` or `;` are ignored. Stops at the
+/// first failing command.
+fn run_batch(dll: &libloading::Library, path: &str) {
+    let content = match std::fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(e) => {
+            println!("Error: cannot read batch file '{}': {}", path, e);
+            return;
+        }
+    };
+
+    // Output of the previous command, usable as `$LAST` in the next line.
+    let mut last_output = String::new();
+
+    for (index, line) in content.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+
+        let (command, params) = match line.split_once(char::is_whitespace) {
+            Some((command, params)) => (command, params.trim()),
+            None => (line, ""),
+        };
+        let command = command.to_lowercase();
+        let params = params.replace("$LAST", last_output.trim());
+
+        if !is_quiet_mode() {
+            println!("[batch:{}] {}", index + 1, line);
+        }
+
+        if let Err(e) = validate_command_name(&command) {
+            println!("Invalid command on line {}: {}", index + 1, e);
+            return;
+        }
+
+        match execute_command(dll, &command, &params) {
+            Ok(output) => last_output = output,
+            Err(()) => {
+                println!("Batch stopped at line {} ({} failed)", index + 1, command);
+                return;
+            }
+        }
+    }
 }
 
 fn main() {
@@ -728,6 +1255,9 @@ fn main() {
     // Check for options in the arguments
     let mut processed_args = Vec::new();
     let mut arg_index = 1;
+    let mut unlock_password: Option<String> = None;
+    let mut mircdir_override: Option<String> = None;
+    let mut batch_file: Option<String> = None;
 
     while arg_index < args.len() {
         match args[arg_index].as_str() {
@@ -740,21 +1270,38 @@ fn main() {
                 arg_index += 1;
             }
             "--debug" => {
-                // Create debug log file : only when explicitly requested
-                let debug_path = std::path::PathBuf::from("fish11_cli_debug.log");
-                if let Ok(mut debug_log) = std::fs::File::create(&debug_path) {
-                    use std::io::Write;
-                    let _ = writeln!(debug_log, "=== CLI DEBUG LOG ===");
-                    let _ = writeln!(
-                        debug_log,
-                        "Command arguments: {:?}",
-                        std::env::args().collect::<Vec<_>>()
-                    );
-                }
+                // Remember the path: arguments are written after parsing so the
+                // --unlock password can be redacted.
                 if let Ok(mut guard) = DEBUG_LOG_PATH.write() {
-                    *guard = Some(debug_path);
+                    *guard = Some(std::path::PathBuf::from("fish11_cli_debug.log"));
                 }
                 arg_index += 1;
+            }
+            "--batch" => {
+                if arg_index + 1 >= args.len() {
+                    println!("Error: --batch requires a file path");
+                    return;
+                }
+                batch_file = Some(args[arg_index + 1].clone());
+                arg_index += 2;
+            }
+            "--mircdir" => {
+                if arg_index + 1 >= args.len() {
+                    println!("Error: --mircdir requires a directory path");
+                    return;
+                }
+                mircdir_override = Some(args[arg_index + 1].clone());
+                arg_index += 2;
+            }
+            "--unlock" => {
+                if arg_index + 1 >= args.len() {
+                    println!(
+                        "Error: --unlock requires a password (use '-' to read FISH11_KEYCHAIN_PASSWORD)"
+                    );
+                    return;
+                }
+                unlock_password = Some(args[arg_index + 1].clone());
+                arg_index += 2;
             }
             "-v" | "--version" => {
                 // Display version and exit
@@ -845,16 +1392,6 @@ fn main() {
                 processed_args.push("ini_getint".to_string());
                 arg_index += 1;
             }
-            "-ik" | "--initchannelkey" => {
-                // Map to initchannelkey command
-                processed_args.push("initchannelkey".to_string());
-                arg_index += 1;
-            }
-            "-pk" | "--processchannelkey" => {
-                // Map to processchannelkey command
-                processed_args.push("processchannelkey".to_string());
-                arg_index += 1;
-            }
             "-kt" | "--getkeyttl" => {
                 // Map to getkeyttl command
                 processed_args.push("getkeyttl".to_string());
@@ -898,6 +1435,16 @@ fn main() {
         }
     }
 
+    if let Ok(guard) = DEBUG_LOG_PATH.read() {
+        if let Some(debug_path) = guard.as_ref() {
+            if let Ok(mut debug_log) = std::fs::File::create(debug_path) {
+                use std::io::Write;
+                let _ = writeln!(debug_log, "=== CLI DEBUG LOG ===");
+                let _ = writeln!(debug_log, "Command arguments: {}", redact_args(&args));
+            }
+        }
+    }
+
     // Handle special help command
     if processed_args.is_empty() {
         display_help();
@@ -909,9 +1456,9 @@ fn main() {
         return;
     }
 
-    // At this point we should have at least the DLL path and command
-    // Check length BEFORE accessing indices to prevent potential panic
-    if processed_args.len() < 2 {
+    // At this point we need at least the DLL path (a command is optional
+    // when --batch is used). Check length BEFORE accessing indices.
+    if processed_args.is_empty() {
         println!("Error : missing required arguments");
         display_help();
         return;
@@ -919,12 +1466,20 @@ fn main() {
 
     // Extract the DLL path and command - safe to access since we checked length above
     let dll_path = &processed_args[0];
-    let command = processed_args[1].to_lowercase();
+    if processed_args.len() < 2 && batch_file.is_none() {
+        println!("Error : missing required arguments");
+        display_help();
+        return;
+    }
+    let command =
+        if processed_args.len() > 1 { processed_args[1].to_lowercase() } else { String::new() };
 
     // Validate the command to prevent injection attacks
-    if let Err(e) = validate_command_name(&command) {
-        println!("Invalid command: {}", e);
-        return;
+    if batch_file.is_none() {
+        if let Err(e) = validate_command_name(&command) {
+            println!("Invalid command: {}", e);
+            return;
+        }
     }
 
     // Special command to display help
@@ -1007,174 +1562,58 @@ fn main() {
         }
     }
 
-    // Map CLI commands to the appropriate DLL function
-    let function_name = match command.as_str() {
-        "getversion" => "FiSH11_GetVersion",
-        "genkey" => "FiSH11_GenKey",
-        "delkey" => "FiSH11_FileDelKey", // Changed from FiSH11_DelKey
-        "setkey" => "FiSH11_SetKey",
-        "getkey" => "FiSH11_FileGetKey",
-        "listkeys" => "FiSH11_FileListKeys",
-        "listfiles" => "FiSH11_FileListKeys",
-        "listkeysitem" => "FiSH11_FileListKeysItem",
-        "exchangekey" => "FiSH11_ExchangeKey",
-        "processkey" => "FiSH11_ProcessPublicKey",
-        "encrypt" => "FiSH11_EncryptMsg",
-        "decrypt" => "FiSH11_DecryptMsg",
-        "testcrypt" => "FiSH11_TestCrypt",
-        "getconfigpath" => "FiSH11_GetConfigPath",
-        "setmircdir" => "FiSH11_SetMircDir",
-        "help" => "FiSH11_Help",
-        "ini_getbool" => "INI_GetBool",
-        "ini_getstring" => "INI_GetString",
-        "ini_getint" => "INI_GetInt",
-        "initchannelkey" => "FiSH11_InitChannelKey",
-        "processchannelkey" => "FiSH11_ProcessChannelKey",
-        "getkeyttl" => "FiSH11_GetKeyTTL",
-        "getratchetstate" => "FiSH11_GetRatchetState",
-        "setmanualchannelkey" => "FiSH11_SetManualChannelKey",
-        "setnetwork" => "FiSH11_SetNetwork",
-        "getkeyfingerprint" => "FiSH11_GetKeyFingerprint",
-        "setkeyfromplaintext" => "FiSH11_SetKeyFromPlaintext",
-
-        _ => {
-            println!("Unknown command: {}", command);
-            display_help();
-            return;
-        }
-    };
-
-    info_print!("Calling function: {}", function_name);
-
-    // Validate arguments
-    let cmd_args = if processed_args.len() > 2 { &processed_args[2..] } else { &[] };
-    if let Err(e) = validate_command_args(&command, cmd_args) {
-        println!("Error: {}", e);
-        return;
-    }
-
-    // Special case for listkeys to validate config file first
-    if function_name == "FiSH11_FileListKeys" && processed_args.len() > 2 {
-        let config_path = &processed_args[2];
-        if !validate_config_file(config_path) {
-            if !is_quiet_mode() {
-                println!("Warning : the config file may not be valid or accessible.");
-                println!("Continuing with the operation, but it may fail.");
+    // Set MIRCDIR explicitly: FCEP-2 commands require it, and the DLL would
+    // otherwise fall back to the current directory for its configuration.
+    if command != "setmircdir" {
+        let mircdir = mircdir_override.unwrap_or_else(|| {
+            std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default()
+        });
+        if !mircdir.is_empty() {
+            match call_dll_function(&dll, "FiSH11_SetMircDir", &mircdir) {
+                Ok(_) => info_print!("MIRCDIR set to: {}", mircdir),
+                Err(e) => {
+                    println!("Error: could not set MIRCDIR: {}", e);
+                    return;
+                }
             }
         }
     }
 
-    // Use our enhanced call_dll_function
-    let params = if processed_args.len() > 2 {
-        let raw_params = processed_args[2..].join(" ");
-
-        // Sanitize the user input before passing it to the DLL
-        match sanitize_dll_input(&raw_params) {
-            Ok(sanitized) => sanitized,
-            Err(validation_error) => {
-                println!("Error: Invalid input - {}", validation_error);
+    // Unlock the keychain in this process when requested: the FCEP-2, master
+    // key and legacy FiSH 10 commands need an unlocked keychain.
+    if let Some(password) = unlock_password {
+        let password = if password == "-" {
+            match std::env::var("FISH11_KEYCHAIN_PASSWORD") {
+                Ok(value) => value,
+                Err(_) => {
+                    println!("Error: FISH11_KEYCHAIN_PASSWORD is not set");
+                    return;
+                }
+            }
+        } else {
+            password
+        };
+        match call_dll_function(&dll, "FiSH11_MasterKeyUnlock", &password) {
+            Ok(output) if output.trim() == "1" => info_print!("Keychain unlocked"),
+            Ok(output) => {
+                println!("Error: could not unlock keychain: {}", output);
+                return;
+            }
+            Err(e) => {
+                println!("Error: could not unlock keychain: {}", e);
                 return;
             }
         }
-    } else {
-        String::new()
-    };
-
-    // Call the DLL function using our enhanced helper that handles timeouts
-    match call_dll_function(&dll, function_name, &params) {
-        Ok(output) => {
-            // For listkeys, directly process the mIRC-formatted output for simplicity
-            if function_name == "FiSH11_FileListKeys" {
-                // Process the output
-                if output.is_empty() {
-                    println!("No keys found or empty configuration.");
-                } else {
-                    // Split by lines and display each line properly
-                    let lines = if output.contains("\r\n") {
-                        output.split("\r\n").collect::<Vec<&str>>()
-                    } else {
-                        output.split('\n').collect::<Vec<&str>>()
-                    };
-
-                    // Process each line
-                    let mut displayed_something = false;
-
-                    for line in lines {
-                        // Handle mIRC-style /echo commands
-                        if line.starts_with("/echo -a ") {
-                            let content = line.trim_start_matches("/echo -a ");
-
-                            // Skip duplicating header if we already printed it
-                            if content == "FiSH Keys :" && displayed_something {
-                                continue;
-                            }
-
-                            println!("{}", content);
-                            displayed_something = true;
-                        } else if !line.trim().is_empty() {
-                            println!("{}", line);
-                            displayed_something = true;
-                        }
-                    }
-
-                    if !displayed_something && !output.is_empty() {
-                        println!("Raw output: {}", output);
-                    }
-                }
-            } else if function_name == "FiSH11_GenKey" {
-                // For genkey, we want to display the generated key if in quiet mode,
-                // or include it in the output otherwise.
-
-                // First, display the success message if NOT in quiet mode
-                if !is_quiet_mode() {
-                    println!("{}", output);
-                }
-
-                // Now retrieve the key
-                // The params for genkey are "target [network]", for getkey it's "target"
-                // We need to extract just the target
-                let target = params.split_whitespace().next().unwrap_or(&params);
-
-                match call_dll_function(&dll, "FiSH11_FileGetKey", target) {
-                    Ok(key_output) => {
-                        let valid_key = key_output.contains("+OK ") || key_output.len() > 10; // Simple validation check
-
-                        if is_quiet_mode() {
-                            // quiet mode: print ONLY the key
-                            if valid_key {
-                                println!("{}", key_output.trim());
-                            } else {
-                                // If we couldn't get the key, print nothing or error?
-                                // User requested "ONLY the key", so maybe stderr if failed?
-                                eprintln!("Error: Failed to retrieve generated key.");
-                            }
-                        } else {
-                            // Normal mode: print the key clearly
-                            println!("Key: {}", key_output.trim());
-                        }
-                    }
-                    Err(e) => {
-                        println!("Error retrieving generated key: {}", e);
-                    }
-                }
-            } else {
-                // For other functions, just print the raw output
-
-                // If quiet mode is on, we print ONLY the RESULT, not the formatting
-                if is_quiet_mode() {
-                    println!("{}", output.trim());
-                } else {
-                    println!("{}", output);
-                }
-            }
-        }
-        Err(e) => {
-            // Always show errors even in quiet mode
-            println!("Error calling function : {}", e);
-            println!("Try using the 'list' command to see available functions.");
-        }
     }
-    // Debug file handling removed - we now directly process output from the DLL
+
+    if let Some(batch) = batch_file {
+        run_batch(&dll, &batch);
+        return;
+    }
+
+    let params =
+        if processed_args.len() > 2 { processed_args[2..].join(" ") } else { String::new() };
+    let _ = execute_command(&dll, &command, &params);
 }
 
 #[cfg(test)]
@@ -1478,6 +1917,57 @@ mod tests {
         let result = validate_command_args("genkey", &one_arg);
 
         assert!(result.is_ok()); // genkey requires 1 arg, we provided 1, so it should be ok
+    }
+
+    #[test]
+    fn test_redact_unlock_password() {
+        let args: Vec<String> =
+            ["fish_11_cli", "--unlock", "secret", "fish_11.dll", "masterkey_status"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
+        let rendered = redact_args(&args);
+        assert!(!rendered.contains("secret"), "{}", rendered);
+        assert!(rendered.contains("***"), "{}", rendered);
+        assert!(rendered.contains("masterkey_status"), "{}", rendered);
+    }
+
+    #[test]
+    fn test_map_command_new_exports() {
+        assert_eq!(map_command("fcep2_initdevice"), Some("FiSH11_FCEP2_InitDevice"));
+        assert_eq!(map_command("fcep2_processmessage"), Some("FiSH11_FCEP2_ProcessMessage"));
+        assert_eq!(map_command("fcep2_state"), Some("FiSH11_FCEP2_GetGroupState"));
+        assert_eq!(map_command("getratchetstate"), Some("FiSH11_FCEP2_GetGroupState"));
+        assert_eq!(map_command("masterkey_init"), Some("FiSH11_MasterKeyInit"));
+        assert_eq!(map_command("masterkey_changepassword"), Some("FiSH11_MasterKeyChangePassword"));
+        assert_eq!(map_command("fish10_haskey"), Some("FiSH10_HasKey"));
+        assert_eq!(map_command("fish10_removetopic"), Some("FiSH10_RemoveTopic"));
+        assert_eq!(map_command("ini_setint"), Some("INI_SetInt"));
+        assert_eq!(map_command("bncdetect"), Some("FiSH11_BncDetect"));
+        assert_eq!(map_command("doesnotexist"), None);
+        // Old FCEP-1 commands are gone from the DLL.
+        assert_eq!(map_command("initchannelkey"), None);
+        assert_eq!(map_command("processchannelkey"), None);
+    }
+
+    #[test]
+    fn test_validate_new_command_args() {
+        let v = |cmd: &str, args: &[&str]| {
+            let owned: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+            validate_command_args(cmd, &owned)
+        };
+        assert!(v("masterkey_init", &["pw"]).is_ok());
+        assert!(v("masterkey_init", &[]).is_err());
+        assert!(v("masterkey_changepassword", &["old", "new"]).is_ok());
+        assert!(v("masterkey_changepassword", &["old"]).is_err());
+        assert!(v("fcep2_encrypt", &["#c", "msg"]).is_ok());
+        assert!(v("fcep2_encrypt", &["#c"]).is_err());
+        assert!(v("fcep2_processmessage", &["nick", "#c", "+FCEP2 ..."]).is_ok());
+        assert!(v("fcep2_processmessage", &["nick", "#c"]).is_err());
+        assert!(v("fish10_setkey", &["target", "abcd"]).is_ok());
+        assert!(v("fish10_setkey", &["target"]).is_err());
+        assert!(v("ini_setstring", &["k", "v"]).is_ok());
+        assert!(v("ini_setstring", &["k"]).is_err());
     }
 
     #[test]
