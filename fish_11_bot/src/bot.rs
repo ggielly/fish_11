@@ -503,6 +503,19 @@ impl Bot {
         if cmd.is_empty() {
             return;
         }
+        // Cluster coordination: channel commands are executed only by the
+        // peer with the lexicographically smallest nickname (the leader).
+        if channel.is_some() && self.cluster.enabled() {
+            let me = self.my_nick().to_lowercase();
+            let mut names = vec![me.clone()];
+            for p in self.cluster.peer_nicks() {
+                names.push(p.to_lowercase());
+            }
+            names.sort();
+            if names.first().map(|s| s.as_str()) != Some(me.as_str()) {
+                return;
+            }
+        }
         let owner = self.is_owner(prefix);
         let op = channel
             .and_then(|c| self.channels.get(c))

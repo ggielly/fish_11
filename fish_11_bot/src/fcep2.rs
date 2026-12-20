@@ -582,9 +582,9 @@ impl MlsManager {
                         channel: target.to_string(),
                         sender: source_nick.to_string(),
                     }]),
-                    ProcessedFcep2Message::StagedCommit { .. } => {
-                        group::merge_pending_commit(&mut gs.group, provider)
-                            .map_err(|e| format!("merge commit: {e}"))?;
+                    ProcessedFcep2Message::StagedCommit { epoch: _, .. } => {
+                        // fish_11_mls::group::process_message already merged the staged
+                        // commit, so the group epoch has advanced.
                         Ok(vec![MlsEvent::Commit {
                             channel: target.to_string(),
                             epoch: gs.group.epoch().as_u64(),
@@ -677,6 +677,21 @@ mod tests {
         // State persists across a restart of A.
         let state = a.group_state("#room").unwrap();
         assert_eq!(state.1, 1);
+        assert_eq!(b.group_state("#room").unwrap().1, 1, "joiner starts at creator epoch");
+
+        // Existing member adds a third device: commit advances both to epoch 2.
+        let tmp_c = tempfile::tempdir().unwrap();
+        let mut c = MlsManager::open(tmp_c.path(), "shared-data-key-123", "botC", 1).unwrap();
+        let kp_c = c.next_keypackage().unwrap();
+        let (_, commit_lines) = a.add_member("#room", &kp_c).unwrap();
+        assert!(!commit_lines.is_empty());
+        let mut evs = Vec::new();
+        for line in &commit_lines {
+            evs.extend(b.handle_line("botA", "#room", line).unwrap());
+        }
+        assert!(evs.iter().any(|e| matches!(e, MlsEvent::Commit { epoch: 2, .. })), "got {:?}", evs);
+        assert_eq!(a.group_state("#room").unwrap().1, 2);
+        assert_eq!(b.group_state("#room").unwrap().1, 2);
     }
 
     #[test]

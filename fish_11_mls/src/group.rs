@@ -323,7 +323,13 @@ pub fn process_message(
         }
         ProcessedMessageContent::ProposalMessage(_) => Ok(ProcessedFcep2Message::Proposal),
         ProcessedMessageContent::StagedCommitMessage(commit) => {
-            let epoch = commit.epoch().as_u64();
+            // A received Commit must be applied to the group state. `process_message`
+            // only stages it; `merge_staged_commit` advances the epoch and updates
+            // the key schedule (a local pending commit would be merged separately).
+            group
+                .merge_staged_commit(provider, *commit)
+                .map_err(|e| Fcep2Error::Mls(format!("Failed to merge staged commit: {}", e)))?;
+            let epoch = group.epoch().as_u64();
             // SHA-256 of the raw TLS-serialized Commit bytes => stable evidence identifier.
             // Two different commits at the same epoch produce different hashes.
             let hash: [u8; 32] = Sha256::digest(raw_tls_bytes).into();
