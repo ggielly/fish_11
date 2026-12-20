@@ -169,13 +169,50 @@ pub fn looks_like_irc(data: &[u8]) -> bool {
     if let Some(rest) = line.strip_prefix(':') {
         let mut parts = rest.splitn(3, ' ');
         let _prefix = parts.next().unwrap_or("");
-        let command = parts.next().unwrap_or("");
-        return is_irc_command_word(command);
+        return match parts.next() {
+            Some(command) => is_irc_command_word(command),
+            // Server prefix split across reads (":serv" before "er 001 ...").
+            None => looks_like_irc_prefix(data),
+        };
     }
 
     let command = line.split(' ').next().unwrap_or("");
     is_irc_command_word(command)
 }
+
+const IRC_COMMANDS: &[&str] = &[
+    "PING",
+    "PONG",
+    "NICK",
+    "USER",
+    "PASS",
+    "CAP",
+    "AUTHENTICATE",
+    "STARTTLS",
+    "PRIVMSG",
+    "NOTICE",
+    "JOIN",
+    "PART",
+    "QUIT",
+    "MODE",
+    "TOPIC",
+    "WHO",
+    "WHOIS",
+    "WHOWAS",
+    "NAMES",
+    "LIST",
+    "ERROR",
+    "KICK",
+    "INVITE",
+    "AWAY",
+    "ISON",
+    "PROTOCTL",
+    "WEBIRC",
+    "TAGMSG",
+    "BATCH",
+    "ACK",
+    "NAK",
+];
 
 /// Recognise IRC commands and numerics.
 fn is_irc_command_word(word: &str) -> bool {
@@ -183,41 +220,33 @@ fn is_irc_command_word(word: &str) -> bool {
         return true; // numeric reply, e.g. 001 / 005 / 433
     }
 
-    const COMMANDS: &[&str] = &[
-        "PING",
-        "PONG",
-        "NICK",
-        "USER",
-        "PASS",
-        "CAP",
-        "AUTHENTICATE",
-        "STARTTLS",
-        "PRIVMSG",
-        "NOTICE",
-        "JOIN",
-        "PART",
-        "QUIT",
-        "MODE",
-        "TOPIC",
-        "WHO",
-        "WHOIS",
-        "WHOWAS",
-        "NAMES",
-        "LIST",
-        "ERROR",
-        "KICK",
-        "INVITE",
-        "AWAY",
-        "ISON",
-        "PROTOCTL",
-        "WEBIRC",
-        "TAGMSG",
-        "BATCH",
-        "ACK",
-        "NAK",
-    ];
+    IRC_COMMANDS.iter().any(|candidate| word.eq_ignore_ascii_case(candidate))
+}
 
-    COMMANDS.iter().any(|candidate| word.eq_ignore_ascii_case(candidate))
+/// `true` when `data` is a plausible prefix of an IRC line (including a
+/// partially received command such as `"NI"` before `"CK ..."`).
+pub fn looks_like_irc_prefix(data: &[u8]) -> bool {
+    let line_end = data.iter().position(|&b| b == b'\r' || b == b'\n').unwrap_or(data.len());
+    let line = &data[..std::cmp::min(line_end, 512)];
+    let line = match std::str::from_utf8(line) {
+        Ok(text) => text.trim_start(),
+        Err(_) => return false,
+    };
+    if line.is_empty() {
+        return true;
+    }
+    if line.starts_with(':') {
+        return line.bytes().all(|b| b >= 0x20 && b != 0x7f);
+    }
+    let token = line.split(' ').next().unwrap_or("");
+    if line.contains(' ') {
+        return is_irc_command_word(token);
+    }
+    if token.is_empty() || !token.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return false;
+    }
+    let upper = token.to_ascii_uppercase();
+    IRC_COMMANDS.iter().any(|candidate| candidate.starts_with(&upper))
 }
 
 /// Check if data is a TLS handshake packet
@@ -456,4 +485,20 @@ pub fn extract_sni_from_client_hello(data: &[u8]) -> Option<String> {
         pos += ext_len;
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::looks_like_irc_prefix;
+
+    #[test]
+    fn detects_partial_irc_command_prefixes() {
+        assert!(looks_like_irc_prefix(b"NI"));
+        assert!(looks_like_irc_prefix(b"NICK "));
+        assert!(looks_like_irc_prefix(b":server"));
+        assert!(looks_like_irc_prefix(b"PRIVMSG #c :hi\r\n"));
+        assert!(!looks_like_irc_prefix(b"\xff\xfe"));
+        assert!(!looks_like_irc_prefix(b"XYZ "));
+        assert!(!looks_like_irc_prefix(b"ZZZZ"));
+    }
 }

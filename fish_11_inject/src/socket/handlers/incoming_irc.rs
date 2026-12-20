@@ -17,37 +17,30 @@ impl SocketInfo {
     /// it can be completed by the next `recv()` call, preventing protocol corruption
     /// from truncated messages.
     pub fn process_received_lines(&self) -> Result<(), SocketError> {
-        let data = match self.received_buffer.try_lock() {
-            Some(mut buffer) => {
-                if buffer.is_empty() {
-                    return Ok(());
-                }
+        // Serialize processing per socket. The partial-line restore must be
+        // prepended to any bytes written concurrently by another thread.
+        let _process_guard = self.incoming_process_lock.lock();
 
-                info!("Socket {}: processing {} bytes of received data", self.socket, buffer.len());
-
-                #[cfg(debug_assertions)]
-                {
-                    debug!(
-                        "[PROCESS_LINES DEBUG] socket {}: received_buffer has {} bytes before processing",
-                        self.socket,
-                        buffer.len()
-                    );
-                }
-
-                let data_copy = buffer.clone();
-
-                // Clear buffer : only consumed bytes will be restored below if partial data remains
-                buffer.clear();
-
-                data_copy
-            }
-            None => {
-                warn!(
-                    "Socket {}: could not acquire lock on received_buffer, will retry later",
-                    self.socket
-                );
+        let data = {
+            let mut buffer = self.received_buffer.lock();
+            if buffer.is_empty() {
                 return Ok(());
             }
+
+            info!("Socket {}: processing {} bytes of received data", self.socket, buffer.len());
+
+            #[cfg(debug_assertions)]
+            {
+                debug!(
+                    "[PROCESS_LINES DEBUG] socket {}: received_buffer has {} bytes before processing",
+                    self.socket,
+                    buffer.len()
+                );
+            }
+
+            // Take ownership of the raw bytes; only the trailing partial line
+            // is restored below, prepended before any newer concurrent data.
+            std::mem::take(&mut *buffer)
         };
 
         log_sensitive!(
@@ -111,13 +104,13 @@ impl SocketInfo {
                 // received_buffer so it survives for the next recv() call.
                 let segments: Vec<&str> = data_str.split("\r\n").collect();
                 let last_segment = segments.last().copied().unwrap_or("");
+                let complete_len = if data_str.ends_with("\r\n") {
+                    segments.len()
+                } else {
+                    segments.len().saturating_sub(1)
+                };
 
-                for line in segments.iter() {
-                    if line.is_empty() && *line == last_segment && !data_str.ends_with("\r\n") {
-                        // This is a trailing partial line : do NOT process it
-                        break;
-                    }
-
+                for line in segments.iter().take(complete_len) {
                     if line.is_empty() {
                         continue;
                     }
@@ -206,20 +199,13 @@ impl SocketInfo {
                 // Restore any trailing partial data into received_buffer so it
                 // survives for the next recv() call and avoids protocol corruption.
                 if !data_str.ends_with("\r\n") && !last_segment.is_empty() {
-                    if let Some(mut buffer) = self.received_buffer.try_lock() {
-                        buffer.extend_from_slice(last_segment.as_bytes());
-                        #[cfg(debug_assertions)]
-                        {
-                            debug!(
-                                "[PROCESS_LINES DEBUG] socket {}: restored {} bytes of partial data to received_buffer",
-                                self.socket,
-                                last_segment.len()
-                            );
-                        }
-                    } else {
-                        warn!(
-                            "Socket {}: could not restore partial data to received_buffer",
-                            self.socket
+                    self.prepend_received_partial(last_segment.as_bytes());
+                    #[cfg(debug_assertions)]
+                    {
+                        debug!(
+                            "[PROCESS_LINES DEBUG] socket {}: restored {} bytes of partial data to received_buffer",
+                            self.socket,
+                            last_segment.len()
                         );
                     }
                 }
@@ -245,26 +231,15 @@ impl SocketInfo {
                 trace!("Socket {}: [IN RAW] Non-UTF8 data", self.socket);
                 warn!("Socket {}: received data contains invalid UTF-8: {}", self.socket, e);
 
-                // Try to salvage what we can: split on \r\n boundaries and process
-                // each segment with lossy UTF-8 conversion. This prevents losing the
-                // entire buffer when a single byte is invalid.
+                // Try to salvage what we can: split only on complete \r\n boundaries
+                // and process each complete line with lossy UTF-8 conversion. The
+                // trailing incomplete line is restored once, not processed early.
                 let mut lines_processed = 0;
                 let mut line_buffer = String::with_capacity(4096);
-                let segments: Vec<&[u8]> = data.split(|&b| b == b'\r').collect();
-                let last_segment = segments.last().copied().unwrap_or(&[]);
-
-                for segment in segments.iter() {
-                    if segment.is_empty() {
-                        continue;
-                    }
-
-                    // Skip the trailing \n after \r if present
-                    let line_bytes = if segment.last() == Some(&b'\n') {
-                        &segment[..segment.len() - 1]
-                    } else {
-                        segment
-                    };
-
+                let mut start = 0usize;
+                while let Some(rel) = data[start..].windows(2).position(|w| w == b"\r\n") {
+                    let line_bytes = &data[start..start + rel];
+                    start += rel + 2;
                     if line_bytes.is_empty() {
                         continue;
                     }
@@ -275,19 +250,18 @@ impl SocketInfo {
 
                     self.on_incoming_irc_line(self.socket, &mut line_buffer);
 
-                    if let Some(mut buffer) = self.processed_incoming_buffer.try_lock() {
-                        buffer.extend(line_buffer.as_bytes());
-                    }
+                    let mut buffer = self.processed_incoming_buffer.lock();
+                    buffer.extend(line_buffer.as_bytes());
+                    drop(buffer);
                     zeroize_string(&mut line_buffer);
 
                     lines_processed += 1;
                 }
 
-                // Preserve any trailing data that didn't end with \r\n
-                if !data.ends_with(b"\r\n") && !last_segment.is_empty() {
-                    if let Some(mut buffer) = self.received_buffer.try_lock() {
-                        buffer.extend_from_slice(last_segment);
-                    }
+                // Preserve the trailing bytes (they do not end with CRLF).
+                let trailing = &data[start..];
+                if !trailing.is_empty() {
+                    self.prepend_received_partial(trailing);
                 }
 
                 warn!(
@@ -302,7 +276,88 @@ impl SocketInfo {
         }
     }
 
+    /// Prepend an older trailing partial line before newer bytes that may have
+    /// arrived while the current buffer was being processed.
+    fn prepend_received_partial(&self, partial: &[u8]) {
+        if partial.is_empty() {
+            return;
+        }
+        let mut buffer = self.received_buffer.lock();
+        let mut newer = std::mem::take(&mut *buffer);
+        let total = partial.len() + newer.len();
+        buffer.reserve(total);
+        buffer.extend_from_slice(partial);
+        buffer.extend_from_slice(&newer);
+        crate::zeroize_utils::zeroize_vec(&mut newer);
+    }
+
     pub fn on_incoming_irc_line(&self, socket: u32, line: &mut String) -> bool {
         self.engines.on_incoming_irc_line(socket, line)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use crate::engines::InjectEngines;
+
+    use super::*;
+
+    fn socket_info() -> SocketInfo {
+        SocketInfo::new(1, Arc::new(InjectEngines::new()))
+    }
+
+    #[test]
+    fn partial_line_is_not_returned_before_completion_and_not_duplicated() {
+        let info = socket_info();
+
+        info.write_received_data(b"PRIVMSG #c :partial");
+        info.process_received_lines().unwrap();
+        assert!(info.take_processed_bytes(1024).is_empty());
+        assert_eq!(info.received_len(), b"PRIVMSG #c :partial".len());
+
+        info.write_received_data(b" end\r\n");
+        info.process_received_lines().unwrap();
+        let out = info.take_processed_bytes(1024);
+        assert_eq!(out, b"PRIVMSG #c :partial end\r\n");
+        assert!(info.take_processed_bytes(1024).is_empty());
+    }
+
+    #[test]
+    fn take_processed_bytes_preserves_order_and_remainder() {
+        let info = socket_info();
+        info.write_received_data(b"PRIVMSG #c :first\r\nPRIVMSG #c :second\r\n");
+        info.process_received_lines().unwrap();
+
+        let first = info.take_processed_bytes(10);
+        assert_eq!(first, b"PRIVMSG #c");
+        let rest = info.take_processed_bytes(1024);
+        assert_eq!(rest, b" :first\r\nPRIVMSG #c :second\r\n");
+        assert!(info.take_processed_bytes(1024).is_empty());
+    }
+
+    #[test]
+    fn non_utf8_fallback_does_not_process_or_duplicate_trailing_partial_line() {
+        let info = socket_info();
+        info.write_received_data(b"PRIVMSG #c :\xffbad\r\nPRIVMSG #c :tail");
+        info.process_received_lines().unwrap();
+        let out = info.take_processed_bytes(1024);
+        let text = String::from_utf8_lossy(&out);
+        assert_eq!(text, "PRIVMSG #c :\u{fffd}bad\r\n");
+        assert_eq!(info.received_len(), b"PRIVMSG #c :tail".len());
+
+        info.write_received_data(b" end\r\n");
+        info.process_received_lines().unwrap();
+        let out = info.take_processed_bytes(1024);
+        assert_eq!(String::from_utf8_lossy(&out), "PRIVMSG #c :tail end\r\n");
+    }
+
+    #[test]
+    fn prepend_keeps_partial_before_newer_concurrent_bytes() {
+        let info = socket_info();
+        info.write_received_data(b"NEW");
+        info.prepend_received_partial(b"OLD");
+        assert_eq!(info.take_received_raw_bytes(10), b"OLDNEW");
     }
 }

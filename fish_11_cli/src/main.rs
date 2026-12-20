@@ -460,10 +460,7 @@ fn validate_dll_path(dll_path: &str) -> Result<(), String> {
     if let Some(extension) = path.extension() {
         let ext = extension.to_string_lossy().to_lowercase();
         if ext != "dll" && ext != "so" && ext != "dylib" {
-            return Err(format!(
-                "Invalid file extension: {} (expected .dll, .so or .dylib)",
-                ext
-            ));
+            return Err(format!("Invalid file extension: {} (expected .dll, .so or .dylib)", ext));
         }
     } else {
         return Err("DLL path must have a .dll, .so or .dylib extension".to_string());

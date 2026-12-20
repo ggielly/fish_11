@@ -140,9 +140,16 @@ impl SafeEngine {
             }
         };
 
-        let returned_ptr = unsafe {
+        let returned_ptr = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
             (self.on_outgoing_irc_line_ptr)(socket, c_line.as_ptr(), line.len())
-            // Pass original length
+        })) {
+            Ok(ptr) => ptr,
+            Err(_) => {
+                error!("Engine '{}' panicked in on_outgoing_irc_line()", self.engine_name);
+                let mut c_line_bytes = c_line.into_bytes_with_nul();
+                crate::zeroize_utils::zeroize_vec(&mut c_line_bytes);
+                return false;
+            }
         };
 
         // Wipe the plaintext copy handed to the engine.
@@ -181,8 +188,17 @@ impl SafeEngine {
             }
         };
 
-        let returned_ptr =
-            unsafe { (self.on_incoming_irc_line_ptr)(socket, c_line.as_ptr(), line.len()) };
+        let returned_ptr = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+            (self.on_incoming_irc_line_ptr)(socket, c_line.as_ptr(), line.len())
+        })) {
+            Ok(ptr) => ptr,
+            Err(_) => {
+                error!("Engine '{}' panicked in on_incoming_irc_line()", self.engine_name);
+                let mut c_line_bytes = c_line.into_bytes_with_nul();
+                crate::zeroize_utils::zeroize_vec(&mut c_line_bytes);
+                return false;
+            }
+        };
 
         // Wipe the plaintext/ciphertext copy handed to the engine.
         let mut c_line_bytes = c_line.into_bytes_with_nul();
@@ -253,11 +269,19 @@ impl InjectEngines {
         }
     }
 
-    /// Helper to get all engines (pre and post) in a safe way
+    /// Helper to get all engines (pre and post) in a safe way.
+    ///
+    /// Callers must not invoke callbacks from the returned clone outside the
+    /// engine read lock: unregister/unload relies on the read lock to wait for
+    /// in-flight callbacks. Prefer `on_outgoing_irc_line` / `on_incoming_irc_line`.
     pub fn get_engines(&self) -> Vec<SafeEngine> {
         let pre = self.pre_engines.read();
         let post = self.post_engines.read();
         pre.iter().cloned().chain(post.iter().cloned()).collect()
+    }
+
+    pub fn has_engines(&self) -> bool {
+        !self.pre_engines.read().is_empty() || !self.post_engines.read().is_empty()
     }
 
     /// Register an engine from the C API pointer

@@ -5,7 +5,7 @@
 //! called during DLL unload or from multiple threads.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use log::error;
@@ -126,10 +126,10 @@ pub fn try_lock_timeout<T>(mutex: &Mutex<T>, timeout: Duration) -> TryLockResult
         match mutex.try_lock() {
             Ok(guard) => return Ok(guard),
             Err(std::sync::TryLockError::Poisoned(poisoned)) => {
-                // A poisoned mutex indicates a prior panic while the lock was held.
-                // Recovering silently would risk using corrupted shared state.
-                // Panic here to surface the corruption immediately.
-                panic!("Mutex poisoned : aborting to prevent state corruption: {}", poisoned);
+                // Never panic across an FFI hook boundary: return the poison
+                // error so the caller can log it and fail closed.
+                error!("Mutex poisoned: {}", poisoned);
+                return Err(TryLockError::Poisoned);
             }
             Err(std::sync::TryLockError::WouldBlock) => {
                 if start.elapsed() >= timeout {
@@ -154,15 +154,6 @@ pub fn try_lock_default<T>(mutex: &Mutex<T>) -> TryLockResult<'_, T> {
 /// Useful for operations that may legitimately take longer.
 pub fn try_lock_extended<T>(mutex: &Mutex<T>) -> TryLockResult<'_, T> {
     try_lock_timeout(mutex, EXTENDED_LOCK_TIMEOUT)
-}
-
-/// Handle mutex poisoning by aborting to prevent silent state corruption.
-///
-/// A poisoned mutex means a thread panicked while holding the lock,
-/// leaving shared state in an unknown/inconsistent condition. Continuing
-/// with potentially corrupted data is worse than crashing.
-pub fn handle_poison<T>(err: PoisonError<T>) -> T {
-    panic!("Mutex poisoned : aborting to prevent state corruption: {}", err);
 }
 
 /// Safe access to the global ENGINES mutex with proper error handling.

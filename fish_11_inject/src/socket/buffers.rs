@@ -179,6 +179,54 @@ impl SocketInfo {
         taken
     }
 
+    /// Drain up to `max_bytes` bytes from the processed incoming stream.
+    ///
+    /// Unlike `take_complete_processed_lines`, this may split a processed
+    /// stream when the caller's buffer is smaller than the queued plaintext;
+    /// the remainder stays in order for the next read.
+    pub fn take_processed_bytes(&self, max_bytes: usize) -> Vec<u8> {
+        if max_bytes == 0 {
+            return Vec::new();
+        }
+
+        let mut processed = self.processed_incoming_buffer.lock();
+        let count = std::cmp::min(max_bytes, processed.len());
+        if count == 0 {
+            return Vec::new();
+        }
+
+        let mut taken = Vec::with_capacity(count);
+        for _ in 0..count {
+            if let Some(byte) = processed.pop_front() {
+                taken.push(byte);
+            } else {
+                break;
+            }
+        }
+        taken
+    }
+
+    /// Drain up to `max_bytes` raw received bytes. Used only as a bounded
+    /// anti-DoS flush when a peer sends a very long line without CRLF.
+    pub fn take_received_raw_bytes(&self, max_bytes: usize) -> Vec<u8> {
+        if max_bytes == 0 {
+            return Vec::new();
+        }
+        let mut buffer = self.received_buffer.lock();
+        let count = std::cmp::min(max_bytes, buffer.len());
+        if count == 0 {
+            return Vec::new();
+        }
+        let mut taken = Vec::with_capacity(count);
+        taken.extend_from_slice(&buffer[..count]);
+        buffer.drain(..count);
+        taken
+    }
+
+    pub fn received_len(&self) -> usize {
+        self.received_buffer.lock().len()
+    }
+
     pub fn clear_processed_buffer(&self) {
         let mut buffer = self.processed_incoming_buffer.lock();
         crate::zeroize_utils::zeroize_vecdeque(&mut buffer);

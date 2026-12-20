@@ -1,5 +1,4 @@
 use std::io;
-use std::sync::PoisonError;
 
 use fish_11_core::logging;
 use log::{error, info, warn};
@@ -13,8 +12,8 @@ use crate::hook_socket::{
     hooked_closesocket, hooked_connect, hooked_recv, hooked_send, uninstall_socket_hooks,
 };
 use crate::hook_ssl::{
-    SslGetFdFn, SslIsInitFinishedProc, SslReadFn, SslWriteFn, find_ssl_function, install_ssl_hooks,
-    uninstall_ssl_hooks,
+    SslFreeFn, SslGetFdFn, SslIsInitFinishedProc, SslReadFn, SslSetFdFn, SslWriteFn,
+    find_ssl_function, install_ssl_hooks, uninstall_ssl_hooks,
 };
 use crate::pointer_validation::validate_function_pointer;
 
@@ -186,6 +185,26 @@ pub fn install_hooks() -> Result<(), io::Error> {
         #[cfg(debug_assertions)]
         info!("install_hooks: SSL_get_fd resolved at {:?}", ssl_get_fd as *const ());
 
+        let ssl_set_fd_ptr = find_ssl_function("SSL_set_fd");
+        if ssl_set_fd_ptr.is_none() {
+            warn!("Could not find SSL_set_fd function, skipping SSL hook installation.");
+            return Ok(());
+        }
+        // SAFETY: ssl_set_fd_ptr is a valid FARPROC from GetProcAddress on a loaded SSL library.
+        let ssl_set_fd: SslSetFdFn = std::mem::transmute(unwrap_farproc(ssl_set_fd_ptr));
+        #[cfg(debug_assertions)]
+        info!("install_hooks: SSL_set_fd resolved at {:?}", ssl_set_fd as *const ());
+
+        let ssl_free_ptr = find_ssl_function("SSL_free");
+        if ssl_free_ptr.is_none() {
+            warn!("Could not find SSL_free function, skipping SSL hook installation.");
+            return Ok(());
+        }
+        // SAFETY: ssl_free_ptr is a valid FARPROC from GetProcAddress on a loaded SSL library.
+        let ssl_free: SslFreeFn = std::mem::transmute(unwrap_farproc(ssl_free_ptr));
+        #[cfg(debug_assertions)]
+        info!("install_hooks: SSL_free resolved at {:?}", ssl_free as *const ());
+
         let ssl_is_init_finished_ptr = find_ssl_function("SSL_is_init_finished");
         if ssl_is_init_finished_ptr.is_none() {
             warn!("Could not find SSL_is_init_finished function, skipping SSL hook installation.");
@@ -214,7 +233,14 @@ pub fn install_hooks() -> Result<(), io::Error> {
             #[cfg(debug_assertions)]
             info!("install_hooks: all SSL functions found, installing SSL hooks...");
 
-            match install_ssl_hooks(ssl_read, ssl_write, ssl_get_fd, ssl_is_init_finished) {
+            match install_ssl_hooks(
+                ssl_read,
+                ssl_write,
+                ssl_get_fd,
+                ssl_set_fd,
+                ssl_free,
+                ssl_is_init_finished,
+            ) {
                 Ok(_) => {
                     info!("w00w00h ! All SSL h00kz successfully installed !");
                     #[cfg(debug_assertions)]
@@ -251,7 +277,12 @@ unsafe fn install_socket_hook<T: Copy + retour::Function>(
             // Store the detour *before* enabling it: once enabled, a hook call
             // can fire on another thread and must find it in the mutex.
             {
-                let mut slot = hook_storage.lock().unwrap_or_else(handle_poison);
+                let mut slot = hook_storage.lock().map_err(|_| {
+                    io::Error::new(
+                        io::ErrorKind::Other,
+                        format!("{}() hook mutex is poisoned", hook_name),
+                    )
+                })?;
                 if slot.is_some() {
                     return Err(io::Error::new(
                         io::ErrorKind::AlreadyExists,
@@ -264,7 +295,12 @@ unsafe fn install_socket_hook<T: Copy + retour::Function>(
             #[cfg(debug_assertions)]
             info!("install_socket_hook: {} GenericDetour stored, enabling...", hook_name);
 
-            let mut slot = hook_storage.lock().unwrap_or_else(handle_poison);
+            let mut slot = hook_storage.lock().map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::Other,
+                    format!("{}() hook mutex is poisoned", hook_name),
+                )
+            })?;
             let enable_result = match slot.as_mut() {
                 Some(hook) => hook.enable(),
                 None => {
@@ -371,14 +407,6 @@ unsafe fn get_winsock_function(func_name: &str) -> FARPROC {
     }
 
     func_addr
-}
-
-/// Helper to handle mutex poisoning — abort to prevent silent corruption.
-/// A poisoned mutex means a thread panicked while holding the lock, leaving
-/// shared state in an inconsistent state. Continuing with corrupted data is
-/// worse than crashing.
-pub fn handle_poison<T>(err: PoisonError<T>) -> T {
-    panic!("Mutex poisoned — aborting to prevent state corruption: {}", err);
 }
 
 #[cfg(test)]

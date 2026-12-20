@@ -286,7 +286,7 @@ pub unsafe fn install_ssl_inline_patches() -> Result<(), String>
 
 ```rust
 // Create or retrieve socket information
-pub fn get_or_create_socket(socket_id: u32, is_ssl: bool) -> Arc<SocketInfo>
+pub fn get_or_create_socket(socket_id: u32) -> Arc<SocketInfo>
 
 // Socket state management
 impl SocketInfo {

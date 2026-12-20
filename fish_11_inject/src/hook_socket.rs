@@ -90,7 +90,9 @@ pub unsafe extern "system" fn hooked_recv(
     #[cfg(debug_assertions)]
     info!("* hooked_recv() called for socket {}", s.0);
 
-    let socket_info = get_or_create_socket(s.0 as u32, true);
+    let socket_id = s.0 as u32;
+    let existed = ACTIVE_SOCKETS.contains_key(&socket_id);
+    let socket_info = get_or_create_socket(socket_id);
 
     // Acquire the hook lock with timeout to avoid deadlocks during hook uninstall
     let hook_guard = match crate::lock_utils::try_lock_timeout(
@@ -112,85 +114,115 @@ pub unsafe extern "system" fn hooked_recv(
     };
     drop(hook_guard);
 
+    if buf.is_null() || len <= 0 {
+        return original_fn(s, buf, len, flags);
+    }
+
     if socket_info.is_ssl() {
         // For SSL sockets, skip processing here; SSL_read will handle it.
         return original_fn(s, buf, len, flags);
     }
 
-    let bytes_received = original_fn(s, buf, len, flags);
+    let max_len = len as usize;
 
-    if bytes_received <= 0 || buf.is_null() {
-        return bytes_received;
+    // A previous call may have decrypted more bytes than fit in its buffer.
+    // Deliver that queued plaintext before reading the socket again.
+    let pending = socket_info.take_processed_bytes(max_len);
+    if !pending.is_empty() {
+        std::ptr::copy_nonoverlapping(pending.as_ptr(), buf, pending.len());
+        return pending.len() as c_int;
     }
 
-    let data_slice = std::slice::from_raw_parts(buf, bytes_received as usize);
+    // Never hand partial raw bytes to the caller while also retaining them:
+    // they would be emitted a second time when the line completes. Read into
+    // an internal buffer and loop until a complete IRC line is transformed
+    // (or the original recv reports an error/EOF).
+    let scratch_len = std::cmp::min(max_len, 64 * 1024).max(1);
+    let mut scratch = vec![0u8; scratch_len];
+    let mut stored_any = false;
 
-    // Only IRC-classified sockets are processed. DCC transfers, HTTP and
-    // other protocols are returned to the caller untouched.
-    if !socket_info.classify_irc_traffic(data_slice) {
-        return bytes_received;
-    }
+    loop {
+        let bytes_received = original_fn(s, scratch.as_mut_ptr(), scratch_len as c_int, flags);
+        if bytes_received <= 0 {
+            let last_error = WSAGetLastError();
+            if bytes_received < 0 && !existed && !stored_any {
+                ACTIVE_SOCKETS.remove(&socket_id);
+            }
+            if bytes_received < 0 {
+                WSASetLastError(last_error.0);
+            }
+            return bytes_received;
+        }
 
-    #[cfg(debug_assertions)]
-    {
-        debug!("[RECV DEBUG] socket {}: received {} bytes from recv()", s.0, bytes_received);
+        let received_len = bytes_received as usize;
+        let data_slice = &scratch[..received_len];
 
-        // Metadata only: message contents are sensitive. Set
-        // FISH11_LOG_SENSITIVE to log content while debugging.
-        if let Ok(text) = std::str::from_utf8(data_slice) {
-            // Check for network name in server greeting
-            if text.contains(" 005 ") {
-                if let Some(network_part) =
-                    text.split_whitespace().find(|s| s.starts_with("NETWORK="))
+        // Only IRC-classified sockets are processed. DCC transfers, HTTP and
+        // other protocols are returned to the caller untouched.
+        if !socket_info.classify_irc_traffic(data_slice) {
+            if !existed && !stored_any {
+                ACTIVE_SOCKETS.remove(&socket_id);
+            }
+            std::ptr::copy_nonoverlapping(data_slice.as_ptr(), buf, received_len);
+            return bytes_received;
+        }
+
+        stored_any = true;
+
+        #[cfg(debug_assertions)]
+        {
+            debug!("[RECV DEBUG] socket {}: received {} bytes from recv()", s.0, bytes_received);
+            if let Ok(text) = std::str::from_utf8(data_slice) {
+                if text.contains(" 005 ") {
+                    if let Some(network_part) =
+                        text.split_whitespace().find(|s| s.starts_with("NETWORK="))
+                    {
+                        let network_name = network_part.trim_start_matches("NETWORK=");
+                        let mut network_name_guard = socket_info.network_name.write();
+                        *network_name_guard = Some(network_name.to_string());
+                        info!("Socket {}: detected network name: {}", s.0, network_name);
+                    }
+                }
+                if text.contains(CMD_PRIVMSG)
+                    || text.contains(CMD_NOTICE)
+                    || text.contains(CMD_JOIN)
                 {
-                    let network_name = network_part.trim_start_matches("NETWORK=");
-                    let mut network_name_guard = socket_info.network_name.write();
-                    *network_name_guard = Some(network_name.to_string());
-                    info!("Socket {}: detected network name: {}", s.0, network_name);
+                    debug!("[RECV DEBUG] socket {}: detected IRC protocol command", s.0);
+                }
+                if text.contains(KEY_EXCHANGE_INIT) || text.contains(KEY_EXCHANGE_PUBKEY) {
+                    debug!("[RECV DEBUG] socket {}: detected FiSH key exchange data", s.0);
                 }
             }
+        }
 
-            // Check for IRC protocol markers
-            if text.contains(CMD_PRIVMSG) || text.contains(CMD_NOTICE) || text.contains(CMD_JOIN) {
-                debug!("[RECV DEBUG] socket {}: detected IRC protocol command", s.0);
-            }
+        socket_info.write_received_data(data_slice);
+        if let Err(e) = socket_info.process_received_lines() {
+            error!("Error processing received lines: {:?}", e);
+        }
 
-            // Check for FiSH key exchange markers
-            if text.contains(KEY_EXCHANGE_INIT) || text.contains(KEY_EXCHANGE_PUBKEY) {
-                debug!("[RECV DEBUG] socket {}: detected FiSH key exchange data", s.0);
+        let processed = socket_info.take_processed_bytes(max_len);
+        if !processed.is_empty() {
+            std::ptr::copy_nonoverlapping(processed.as_ptr(), buf, processed.len());
+            #[cfg(debug_assertions)]
+            debug!(
+                "[RECV DEBUG] socket {}: returning {} processed bytes to mIRC",
+                s.0,
+                processed.len()
+            );
+            return processed.len() as c_int;
+        }
+
+        // Defensive cap: a peer flooding bytes without CRLF must not make this
+        // loop buffer/read forever. Flush raw bytes unchanged (drained once, so
+        // they can never be processed again as plaintext later).
+        if socket_info.received_len() > 1024 * 1024 {
+            let raw = socket_info.take_received_raw_bytes(max_len);
+            if !raw.is_empty() {
+                std::ptr::copy_nonoverlapping(raw.as_ptr(), buf, raw.len());
+                return raw.len() as c_int;
             }
         }
     }
-
-    socket_info.write_received_data(data_slice);
-    if let Err(e) = socket_info.process_received_lines() {
-        error!("Error processing received lines: {:?}", e);
-    }
-
-    // Drain only complete lines; incomplete data stays in the processed
-    // buffer for the next call (it is never cleared wholesale, so data
-    // appended by another thread cannot be lost).
-    let safe_len = if len > 0 { len as usize } else { 0 };
-    let processed = socket_info.take_complete_processed_lines(safe_len);
-
-    if processed.is_empty() {
-        // No complete line yet. The raw bytes are still in the caller's
-        // buffer, so report them as delivered instead of returning 0, which
-        // would look like an orderly shutdown. The partial line stays
-        // buffered internally and is decrypted once complete.
-        return bytes_received;
-    }
-
-    let bytes_to_copy = std::cmp::min(processed.len(), safe_len);
-    std::ptr::copy_nonoverlapping(processed.as_ptr(), buf, bytes_to_copy);
-
-    #[cfg(debug_assertions)]
-    debug!(
-        "[RECV DEBUG] socket {}: returning {} processed bytes to mIRC (raw had {} bytes)",
-        s.0, bytes_to_copy, bytes_received
-    );
-
-    bytes_to_copy as c_int
 }
 
 /// Hook implementation for send
@@ -205,7 +237,9 @@ pub unsafe extern "system" fn hooked_send(
     #[cfg(debug_assertions)]
     info!("* hooked_send() called for socket {}", s.0);
 
-    let socket_info = get_or_create_socket(s.0 as u32, false);
+    let socket_id = s.0 as u32;
+    let existed = ACTIVE_SOCKETS.contains_key(&socket_id);
+    let socket_info = get_or_create_socket(socket_id);
 
     let hook_guard = match crate::lock_utils::try_lock_timeout(
         &SEND_HOOK,
@@ -266,14 +300,12 @@ pub unsafe extern "system" fn hooked_send(
         return len;
     }
 
-    let source: *const u8 = if outgoing.len() <= len as usize {
-        // Fits in the caller's buffer: write the transformed bytes back.
-        std::ptr::copy_nonoverlapping(outgoing.as_ptr(), buf as *mut u8, outgoing.len());
-        buf
-    } else {
-        // Too large for the caller's buffer: send from our own allocation.
-        outgoing.as_ptr()
-    };
+    // Never write transformed bytes back into the caller's *const buffer:
+    // that violates the Winsock/C contract and corrupts a retry buffer. Always
+    // send from our own allocation.
+    let source: *const u8 = outgoing.as_ptr();
+    let transformed_len_changed =
+        outgoing.len() != data_slice.len() || outgoing.as_slice() != data_slice;
 
     // Send the whole transformed buffer. A partial send cannot be mapped
     // back to the caller's plaintext offsets (the engine may have changed
@@ -286,6 +318,11 @@ pub unsafe extern "system" fn hooked_send(
         if result <= 0 {
             zeroize_vec(&mut outgoing);
             if sent == 0 {
+                if !existed && transformed_len_changed {
+                    // Failed before consuming anything on a newly tracked
+                    // socket; drop the tracking entry (no partial state yet).
+                    ACTIVE_SOCKETS.remove(&socket_id);
+                }
                 return result;
             }
             warn!(
@@ -315,7 +352,7 @@ pub unsafe extern "system" fn hooked_connect(
     info!("* hooked_connect() called for socket {}", s.0);
 
     // Get or create socket info
-    let _socket_info = get_or_create_socket(s.0 as u32, true);
+    let _socket_info = get_or_create_socket(s.0 as u32);
 
     let hook_guard = match crate::lock_utils::try_lock_timeout(
         &CONNECT_HOOK,
@@ -338,7 +375,7 @@ pub unsafe extern "system" fn hooked_connect(
 
     let result = original_fn(s, name, namelen);
 
-    let socket_info = get_or_create_socket(s.0 as u32, false);
+    let socket_info = get_or_create_socket(s.0 as u32);
 
     if result == 0 {
         #[cfg(debug_assertions)]
@@ -413,28 +450,22 @@ pub unsafe extern "system" fn hooked_closesocket(s: SOCKET) -> c_int {
 /// Lock ordering: **`ENGINES` before `ACTIVE_SOCKETS` insertion** (never hold a DashMap shard
 /// lock while waiting on `ENGINES`). This matches `FiSH11_InjectDebugInfo` and avoids deadlock
 /// with code that locks `ENGINES` then walks `ACTIVE_SOCKETS`.
-pub fn get_or_create_socket(socket_id: u32, _is_ssl: bool) -> Arc<SocketInfo> {
+pub fn get_or_create_socket(socket_id: u32) -> Arc<SocketInfo> {
     if let Some(socket_info) = ACTIVE_SOCKETS.get(&socket_id) {
         return socket_info.clone();
     }
 
-    let engines = {
-        let mut engines_guard = match ENGINES.lock() {
-            Ok(guard) => guard,
-            Err(e) => {
-                error!("get_or_create_socket() : failed to lock ENGINES: {}", e);
-                e.into_inner()
+    let engines = match ENGINES.lock() {
+        Ok(mut engines_guard) => {
+            if engines_guard.is_none() {
+                *engines_guard = Some(Arc::new(InjectEngines::new()));
             }
-        };
-
-        if engines_guard.is_none() {
-            *engines_guard = Some(Arc::new(InjectEngines::new()));
+            engines_guard.as_ref().map(Arc::clone).unwrap_or_else(|| Arc::new(InjectEngines::new()))
         }
-
-        if let Some(engines_ref) = engines_guard.as_ref() {
-            Arc::clone(engines_ref)
-        } else {
-            error!("get_or_create_socket() : ENGINES is None after initialization attempt");
+        Err(e) => {
+            // Do not reuse a poisoned inner state (and never panic across the
+            // FFI hook boundary): fall back to a fresh, known-good engine set.
+            error!("get_or_create_socket() : ENGINES mutex poisoned: {}", e);
             Arc::new(InjectEngines::new())
         }
     };

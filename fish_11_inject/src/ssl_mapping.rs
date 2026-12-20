@@ -3,14 +3,11 @@
 //!
 //! # State of this module
 //!
-//! The mapping is **inert in production unless association is explicitly
-//! performed**: the `SSL_set_fd` detour is declared in [`crate::hook_ssl`] but
-//! is not installed by `install_ssl_hooks` today (it would need runtime
-//! testing against a live mIRC/OpenSSL pair). `SSL_free` is likewise not
-//! hooked. Association therefore only happens if a future change wires those
-//! hooks or calls [`SslSocketMapping::associate`] directly.
+//! `install_ssl_hooks` installs the `SSL_set_fd` detour (association) and the
+//! `SSL_free` detour (removal). When OpenSSL is not loaded yet at startup, the
+//! SSL hooks stay uninstalled and the mapping remains empty.
 //!
-//! What is enforced today so the mapping is safe even when it *is* used:
+//! The mapping is safe across reuse:
 //! - every entry carries a generation; a lookup only succeeds when **both**
 //!   directions still agree on pointer, socket and generation, so a reused
 //!   `SSL*`/socket can never resolve to a stale peer;

@@ -22,6 +22,9 @@ pub struct SocketInfo {
     pub incoming_line_buffer: Mutex<String>,
     pub outgoing_line_buffer: Mutex<String>,
     pub tls_handshake_buffer: Mutex<Vec<u8>>, // buffer to accumulate incoming TLS data
+    /// Serializes processing of `received_buffer` so a restored partial line is
+    /// prepended before bytes arriving on another thread.
+    pub incoming_process_lock: Mutex<()>,
 }
 
 impl SocketInfo {
@@ -49,6 +52,7 @@ impl SocketInfo {
             incoming_line_buffer: Mutex::new(String::new()),
             outgoing_line_buffer: Mutex::new(String::new()),
             tls_handshake_buffer: Mutex::new(Vec::new()),
+            incoming_process_lock: Mutex::new(()),
         }
     }
 
