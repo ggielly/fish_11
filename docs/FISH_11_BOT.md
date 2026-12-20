@@ -20,12 +20,25 @@ Fully static builds need no dynamic library at runtime besides the OS libc:
 - Windows: `fish_11_bot.exe` is a standalone executable.
 - Linux (fully static): `rustup target add x86_64-unknown-linux-musl` then
   `cargo build --release -p fish_11_bot --target x86_64-unknown-linux-musl`
-  (SQLite is bundled in-crate via `rusqlite/bundled`). Note: cross-compiling from Windows to Linux still needs a Linux C toolchain for the bundled SQLite build script; running `cargo test -p fish_11_bot` on Windows covers the code paths.
+  (SQLite is bundled in-crate via `rusqlite/bundled`).
+- Cross-compilation from Windows: install the Linux targets (`rustup target add
+  x86_64-unknown-linux-gnu x86_64-unknown-linux-musl`) and `cargo-zigbuild` +
+  `zig`; `scripts/release.ps1` does this automatically and builds both the glibc
+  and static musl bot.
+
+Prebuilt binaries in the release zip:
+
+- `fish_11/fish_11_bot.exe` (Windows);
+- `fish_11/linux-x86_64/fish_11_bot` (glibc x86_64, alongside
+  `libfish_11.so` and `fish_11_cli`);
+- `fish_11/linux-x86_64-musl/fish_11_bot` (fully static x86_64; run
+  `chmod +x fish_11_bot` after extracting).
 
 ## Configuration
 
 The bot reads `fish_11_bot.toml` from the directory of the executable by
-default (`--config <path>` overrides it). Generate a default file with:
+default (`--config <path>` overrides it). Copy the bundled
+`fish_11_bot.toml.example` to `fish_11_bot.toml` or generate a default file:
 
 ```sh
 fish_11_bot --init-config

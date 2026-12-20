@@ -154,6 +154,7 @@ jobs:
         name: fish_11-${{ matrix.build_type }}-${{ matrix.target }}
         path: |
           target/${{ matrix.target }}/${{ matrix.build_type }}/fish_11_cli.exe
+          target/${{ matrix.target }}/${{ matrix.build_type }}/fish_11_bot.exe
           target/${{ matrix.target }}/${{ matrix.build_type }}/fish_11.dll
           target/${{ matrix.target }}/${{ matrix.build_type }}/fish_11_inject.dll
         retention-days: 30
@@ -176,10 +177,50 @@ jobs:
         path: version_info.txt
         retention-days: 1
 
+  build-linux:
+    name: Build Linux artifacts
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+    # actions/checkout v4.4.0
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        submodules: false
+
+    # dtolnay/rust-toolchain v1
+    - name: Install Rust toolchain (Linux targets)
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+      with:
+        toolchain: stable
+        targets: x86_64-unknown-linux-gnu, x86_64-unknown-linux-musl
+
+    - name: Install Linux build dependencies
+      run: sudo apt-get update && sudo apt-get install -y gcc musl-tools
+
+    - name: Build .so, CLI and bot (glibc)
+      run: cargo build --locked --release --target x86_64-unknown-linux-gnu --package fish_11 --package fish_11_cli --package fish_11_bot
+
+    - name: Build static CLI and bot (musl)
+      run: cargo build --locked --release --target x86_64-unknown-linux-musl --package fish_11_cli --package fish_11_bot
+
+    # actions/upload-artifact v4.6.2
+    - name: Upload Linux artifacts
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: fish_11-linux-x86_64
+        path: |
+          target/x86_64-unknown-linux-gnu/release/libfish_11.so
+          target/x86_64-unknown-linux-gnu/release/fish_11_cli
+          target/x86_64-unknown-linux-gnu/release/fish_11_bot
+          target/x86_64-unknown-linux-musl/release/fish_11_cli
+          target/x86_64-unknown-linux-musl/release/fish_11_bot
+        retention-days: 30
+
   release:
     name: Create Release Package
     runs-on: self-hosted
-    needs: [build]
+    needs: [build, build-linux]
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write
@@ -226,8 +267,15 @@ jobs:
 
         Write-Host "Copying Release binaries..."
         Copy-Item "artifacts/fish_11-release-${{ matrix.target }}/fish_11_cli.exe" -Destination "release_package\" -ErrorAction SilentlyContinue
+        Copy-Item "artifacts/fish_11-release-${{ matrix.target }}/fish_11_bot.exe" -Destination "release_package\" -ErrorAction SilentlyContinue
         Copy-Item "artifacts/fish_11-release-${{ matrix.target }}/fish_11.dll" -Destination "release_package\" -ErrorAction SilentlyContinue
         Copy-Item "artifacts/fish_11-release-${{ matrix.target }}/fish_11_inject.dll" -Destination "release_package\" -ErrorAction SilentlyContinue
+        if (Test-Path "fish_11_bot/fish_11_bot.toml.example") { Copy-Item "fish_11_bot/fish_11_bot.toml.example" -Destination "release_package\" }
+        if (Test-Path "docs/FISH_11_BOT.md") { Copy-Item "docs/FISH_11_BOT.md" -Destination "release_package\" }
+        if (Test-Path "artifacts/fish_11-linux-x86_64") {
+          New-Item -ItemType Directory -Force -Path "release_package\linux-x86_64" | Out-Null
+          Copy-Item "artifacts/fish_11-linux-x86_64/*" -Destination "release_package\linux-x86_64\" -ErrorAction SilentlyContinue
+        }
 
         Write-Host "Copying documentation files..."
         if (Test-Path "README.md") {
@@ -247,6 +295,7 @@ jobs:
         "" | Out-File -FilePath "release_package\VERSION.txt" -Encoding utf8 -Append
         "Files included (Release builds):" | Out-File -FilePath "release_package\VERSION.txt" -Encoding utf8 -Append
         "- fish_11_cli.exe       : Command-line interface" | Out-File -FilePath "release_package\VERSION.txt" -Encoding utf8 -Append
+        "- fish_11_bot.exe       : FCEP-2 IRC bot" | Out-File -FilePath "release_package\VERSION.txt" -Encoding utf8 -Append
         "- fish_11.dll           : Main FiSH encryption DLL" | Out-File -FilePath "release_package\VERSION.txt" -Encoding utf8 -Append
         "- fish_11_inject.dll    : Injection DLL for mIRC" | Out-File -FilePath "release_package\VERSION.txt" -Encoding utf8 -Append
 

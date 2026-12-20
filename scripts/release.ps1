@@ -7,10 +7,12 @@
     One script for the whole release pipeline:
       1. resolve the version (Cargo.toml) and the build number (git commit count)
       2. optional checks (rustfmt, tests)
-      3. compile the workspace in release mode for the mIRC target
+      3. compile the workspace in release mode for the mIRC target and the
+         Linux targets (libfish_11.so, fish_11_cli, static fish_11_bot)
       4. stage the distributable files under a fish_11/ sub-folder (extract into the
-         mIRC folder to create mIRC/fish_11/) and zip them with an explicit
-         version+build name: FiSH_11-v<version>-build<build>-windows-i686.zip
+         mIRC folder to create mIRC/fish_11/) including the bot and Linux binaries,
+         then zip them with an explicit version+build name:
+         FiSH_11-v<version>-build<build>-windows-i686.zip
       5. write a SHA-256 checksum
       6. upload the assets to the GitHub release v<version> (created as a
          draft when it does not exist)
@@ -32,6 +34,15 @@
 
 .PARAMETER SkipBuild
     Reuse the artifacts already present in target/<Target>/release.
+
+.PARAMETER LinuxTargets
+    Rust Linux targets to build (default: x86_64-unknown-linux-gnu and
+    x86_64-unknown-linux-musl). On Windows cross-compilation uses
+    cargo-zigbuild + zig (installed automatically when missing); on Linux the
+    native gcc linker is used.
+
+.PARAMETER SkipLinux
+    Do not build or package the Linux artifacts (.so, CLI, bot).
 
 .PARAMETER NoUpload
     Only build and package; print the upload commands.
@@ -60,11 +71,13 @@ param(
     [string]$Version,
     [string]$Build,
     [string]$Target = 'i686-pc-windows-msvc',
+    [string[]]$LinuxTargets = @('x86_64-unknown-linux-gnu', 'x86_64-unknown-linux-musl'),
     [string]$RepoOwner = 'ggielly',
     [string]$RepoName = 'fish_11',
     [string]$GithubToken = $env:GITHUB_TOKEN,
     [switch]$SkipTests,
     [switch]$SkipBuild,
+    [switch]$SkipLinux,
     [switch]$NoUpload,
     [switch]$DryRun,
     [switch]$Publish,
@@ -82,6 +95,39 @@ function Fail([string]$Message) {
     # The finally block below restores the location.
     Write-Host "ERROR: $Message" -ForegroundColor Red
     exit 1
+}
+
+function Find-Zig {
+    $zig = Get-Command zig -ErrorAction SilentlyContinue
+    if ($zig) { return $zig.Source }
+    $py = Get-Command python -ErrorAction SilentlyContinue
+    if ($py) {
+        $candidate = (& $py.Source -c "import ziglang, os; print(os.path.join(os.path.dirname(ziglang.__file__), 'zig.exe' if os.name == 'nt' else 'zig'))" 2>$null)
+        if ($LASTEXITCODE -eq 0 -and $candidate) {
+            $candidate = ($candidate | Select-Object -First 1).Trim()
+            if ($candidate -and (Test-Path $candidate)) {
+                $dir = Split-Path -Parent $candidate
+                if ($env:PATH -notlike "*$dir*") { $env:PATH = "$dir;$env:PATH" }
+                return $candidate
+            }
+        }
+    }
+    return $null
+}
+
+function Ensure-Zig {
+    if (Find-Zig) { return }
+    Write-Step 'installing ziglang (python -m pip install --user ziglang) for Linux cross-compilation'
+    & python -m pip install --user ziglang
+    if ($LASTEXITCODE -ne 0) { Fail 'cannot install ziglang; install zig manually and add it to PATH' }
+    if (-not (Find-Zig)) { Fail 'zig was installed but zig executable was not found' }
+}
+
+function Ensure-CargoZigbuild {
+    if (Get-Command cargo-zigbuild -ErrorAction SilentlyContinue) { return }
+    Write-Step 'installing cargo-zigbuild for Linux cross-compilation'
+    & cargo install cargo-zigbuild --locked
+    if ($LASTEXITCODE -ne 0) { Fail 'cannot install cargo-zigbuild' }
 }
 
 try {
@@ -118,16 +164,26 @@ try {
     $StageDir = Join-Path $DistDir $PackageBase
     $ZipPath = Join-Path $DistDir "$PackageBase.zip"
     $ShaPath = "$ZipPath.sha256"
-    $ReleaseDir = Join-Path $Root "target\$Target\release"
+    $TargetRoot = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $Root 'target' }
+    $ReleaseDir = Join-Path $TargetRoot "$Target\release"
+    $IsWindowsHost = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
 
     Write-Step "FiSH_11 $Version (build $Build, commit $Commit, target $Target)"
 
     # ------------------------------------------------------------- toolchain
     $installedTargets = (& rustup target list --installed 2>$null)
-    if ($installedTargets -notcontains $Target) {
-        Write-Step "installing Rust target $Target"
-        & rustup target add $Target
-        if ($LASTEXITCODE -ne 0) { Fail "cannot install target $Target" }
+    $wantedTargets = @($Target)
+    if (-not $SkipLinux) { $wantedTargets += $LinuxTargets }
+    foreach ($rt in $wantedTargets) {
+        if ($installedTargets -notcontains $rt) {
+            Write-Step "installing Rust target $rt"
+            & rustup target add $rt
+            if ($LASTEXITCODE -ne 0) { Fail "cannot install target $rt" }
+        }
+    }
+    if (-not $SkipLinux -and $IsWindowsHost) {
+        Ensure-CargoZigbuild
+        Ensure-Zig
     }
 
     # ----------------------------------------------------------------- tests
@@ -148,6 +204,23 @@ try {
         Write-Step "building the workspace in release mode ($Target)"
         & cargo build --release --workspace --target $Target
         if ($LASTEXITCODE -ne 0) { Fail 'release build failed' }
+
+        if (-not $SkipLinux) {
+            foreach ($lt in $LinuxTargets) {
+                Write-Step "building Linux artifacts in release mode ($lt)"
+                if ($lt -like '*-musl') {
+                    $pkgArgs = @('--package', 'fish_11_cli', '--package', 'fish_11_bot')
+                } else {
+                    $pkgArgs = @('--package', 'fish_11', '--package', 'fish_11_cli', '--package', 'fish_11_bot')
+                }
+                if ($IsWindowsHost) {
+                    & cargo zigbuild --locked --release --target $lt @pkgArgs
+                } else {
+                    & cargo build --locked --release --target $lt @pkgArgs
+                }
+                if ($LASTEXITCODE -ne 0) { Fail "Linux build failed ($lt)" }
+            }
+        }
     } else {
         Write-Warn 'build skipped (-SkipBuild), reusing existing artifacts'
     }
@@ -161,7 +234,8 @@ try {
     $artifacts = @(
         @{ Src = Join-Path $ReleaseDir 'fish_11.dll'; Dest = 'fish_11.dll' },
         @{ Src = Join-Path $ReleaseDir 'fish_11_inject.dll'; Dest = 'fish_11_inject.dll' },
-        @{ Src = Join-Path $ReleaseDir 'fish_11_cli.exe'; Dest = 'fish_11_cli.exe' }
+        @{ Src = Join-Path $ReleaseDir 'fish_11_cli.exe'; Dest = 'fish_11_cli.exe' },
+        @{ Src = Join-Path $ReleaseDir 'fish_11_bot.exe'; Dest = 'fish_11_bot.exe' }
     )
     foreach ($artifact in $artifacts) {
         if (-not (Test-Path $artifact.Src)) { Fail "missing artifact $($artifact.Src)" }
@@ -174,6 +248,10 @@ try {
     Copy-Item (Join-Path $Root 'LICENSE') $PkgDir -Force
     if (Test-Path (Join-Path $Root 'docs\INSTALLATION.md')) {
         Copy-Item (Join-Path $Root 'docs\INSTALLATION.md') $PkgDir -Force
+    }
+    Copy-Item (Join-Path $Root 'fish_11_bot\fish_11_bot.toml.example') $PkgDir -Force
+    if (Test-Path (Join-Path $Root 'docs\FISH_11_BOT.md')) {
+        Copy-Item (Join-Path $Root 'docs\FISH_11_BOT.md') $PkgDir -Force
     }
 
     # Bundled legacy FiSH 10 assets (standalone old DLLs + script), installed in fish_11\
@@ -190,6 +268,34 @@ try {
         if (-not (Test-Path $asset.Src)) { Fail "missing legacy asset $($asset.Src)" }
         Copy-Item $asset.Src (Join-Path $PkgDir $asset.Dest) -Force
         Write-Ok "fish_11/$($asset.Dest)"
+    }
+
+    if (-not $SkipLinux) {
+        foreach ($lt in $LinuxTargets) {
+            $ltReleaseDir = Join-Path $TargetRoot "$lt\release"
+            $folderName = if ($lt -like '*-gnu') {
+                'linux-' + ($lt -replace '-unknown-linux-gnu$', '')
+            } else {
+                'linux-' + ($lt -replace '-unknown-linux-', '-')
+            }
+            $linuxDir = Join-Path $PkgDir $folderName
+            New-Item -ItemType Directory -Force -Path $linuxDir | Out-Null
+            $linuxFiles = if ($lt -like '*-musl') {
+                @('fish_11_bot', 'fish_11_cli')
+            } else {
+                @('libfish_11.so', 'fish_11_cli', 'fish_11_bot')
+            }
+            foreach ($name in $linuxFiles) {
+                $src = Join-Path $ltReleaseDir $name
+                if (-not (Test-Path $src)) { Fail "missing Linux artifact $src" }
+                Copy-Item $src (Join-Path $linuxDir $name) -Force
+                Write-Ok "fish_11/$folderName/$name"
+            }
+            Copy-Item (Join-Path $Root 'fish_11_bot\fish_11_bot.toml.example') $linuxDir -Force
+            if (Test-Path (Join-Path $Root 'docs\FISH_11_BOT.md')) {
+                Copy-Item (Join-Path $Root 'docs\FISH_11_BOT.md') $linuxDir -Force
+            }
+        }
     }
 
     @"
@@ -247,12 +353,21 @@ Included files (inside fish_11\)
 - fish_11_cli.exe      command-line testing tool
 - fish_11.mrc          mIRC script interface
 - fish_11.ini.example  configuration template (never overwrites fish_11.ini)
+- fish_11_bot.exe      FCEP-2 IRC bot (Windows x86 static)
+- fish_11_bot.toml.example  bot configuration template
+- FISH_11_BOT.md       bot documentation
 - fish_10.mrc          legacy FiSH 10 script (standalone only)
 - fish_10.dll          legacy FiSH 10 crypto DLL
 - fish_inject.dll      legacy FiSH 10 injector DLL
 - libcrypto-3.dll      OpenSSL runtime required by fish_10.dll
 - libcrypto-legacy.dll OpenSSL legacy provider for FiSH 10 Blowfish
 - blow.ini-EXAMPLE     legacy FiSH 10 key file template
+
+Linux binaries
+--------------
+- fish_11/linux-x86_64/       glibc x86_64: libfish_11.so, fish_11_cli, fish_11_bot
+- fish_11/linux-x86_64-musl/  static musl x86_64: fish_11_bot, fish_11_cli
+  (chmod +x the binaries after extracting on Linux; see FISH_11_BOT.md)
 
 Quick start
 -----------
@@ -272,6 +387,7 @@ dirty=$([bool]$Dirty)
 target=$Target
 packaged_at=$builtAt
 rustc=$rustcVersion
+linux_targets=$(if ($SkipLinux) { 'skipped' } else { $LinuxTargets -join ',' })
 "@ | Out-File -FilePath (Join-Path $PkgDir 'BUILD_INFO.txt') -Encoding ASCII
 
     Write-Step 'creating the archive'

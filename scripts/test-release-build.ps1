@@ -201,6 +201,7 @@ New-Item -ItemType Directory -Force -Path $PkgDir | Out-Null
 Copy-Item "$TargetDir/fish_11.dll" "$PkgDir/"
 Copy-Item "$TargetDir/fish_11_inject.dll" "$PkgDir/"
 Copy-Item "$TargetDir/fish_11_cli.exe" "$PkgDir/"
+Copy-Item "$TargetDir/fish_11_bot.exe" "$PkgDir/"
 Copy-Item "scripts/mirc/fish_11.mrc" "$PkgDir/"
 Copy-Item "scripts/mirc/fish_10.mrc" "$PkgDir/"
 Copy-Item "legacy/fish_10/fish_10.dll" "$PkgDir/"
@@ -212,6 +213,8 @@ Copy-Item "legacy/fish_10/README.BLOWINI" "$PkgDir/"
 Copy-Item "README.md" "$PkgDir/"
 Copy-Item "LICENSE" "$PkgDir/"
 if (Test-Path "docs/INSTALLATION.md") { Copy-Item "docs/INSTALLATION.md" "$PkgDir/" }
+Copy-Item "fish_11_bot/fish_11_bot.toml.example" "$PkgDir/"
+if (Test-Path "docs/FISH_11_BOT.md") { Copy-Item "docs/FISH_11_BOT.md" "$PkgDir/" }
 
 $PackagePath = "target/fish_11-test-package.zip"
 if (Test-Path $PackagePath) {

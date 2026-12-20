@@ -181,7 +181,8 @@ build_project() {
     log_info "Starting build for $TARGET..."
 
     
-    cargo build --release --target "$TARGET" --color never
+    cargo build --locked --release --target "$TARGET" --color never \
+        --package fish_11 --package fish_11_cli --package fish_11_bot
 
     if [ $? -ne 0 ]; then
         log_error "Build failed."
@@ -189,7 +190,8 @@ build_project() {
     fi
 
     echo "[SUCCESS] Build successful!"
-    echo "[INFO] Binary available in: target/$TARGET/release/"
+    echo "[INFO] Binaries available in: target/$TARGET/release/"
+    echo "[INFO]   libfish_11.so, fish_11_cli, fish_11_bot"
 
     return 0
 }

@@ -13,6 +13,8 @@ directory and does not collide with a legacy FiSH 10 installation.
     - `fish_11.dll` (core encryption library)
     - `fish_11_inject.dll` (WinSock hooking library)
     - `fish_11_cli.exe` (command-line testing tool)
+    - `fish_11_bot.exe` (FCEP-2 IRC bot, Windows x86 static build)
+    - `fish_11_bot.toml.example`, `FISH_11_BOT.md` (bot sample config and documentation)
     - `fish_11.mrc` (mIRC script interface)
     - `fish_11.ini.example` (configuration template)
     - `fish_10.mrc`, `fish_10.dll`, `fish_inject.dll`, `libcrypto-3.dll`,
@@ -20,6 +22,8 @@ directory and does not collide with a legacy FiSH 10 installation.
       `blow.ini-EXAMPLE`, `README.BLOWINI` (bundled legacy FiSH 10 files,
       standalone use only)
     - `INSTALL.txt`, `INSTALLATION.md`, `README.md`, `LICENSE`
+    - `linux-x86_64/` (`libfish_11.so`, `fish_11_cli`, `fish_11_bot` - glibc)
+    - `linux-x86_64-musl/` (static `fish_11_cli` and `fish_11_bot`)
 3. In mIRC, **remove any old `fish_10.mrc` / `fish_11.mrc` entry** from the
    scripts list (Alt+R -> Scripts tab, select and Delete), then load the new
    script:
@@ -58,13 +62,27 @@ FiSH_10 support exists at two levels:
 > (`0xC00000FD`). Use `fish_11.mrc` (which covers legacy FiSH 10) or
 > `fish_10.mrc` alone for classic standalone use.
 
+### Bot (Windows + Linux)
+
+The release archive also ships the FCEP-2 bot (`fish_11_bot`) for Windows and
+Linux. On Windows run `fish_11\fish_11_bot.exe`; on Linux extract the archive,
+`chmod +x fish_11/linux-x86_64/fish_11_bot` (or the static
+`linux-x86_64-musl/fish_11_bot`) and run it from any directory. The bot reads
+`fish_11_bot.toml` from the executable's folder (copy
+`fish_11_bot.toml.example`) and writes `log/` and `data/` next to it. See
+[FISH_11_BOT.md](./FISH_11_BOT.md).
+
 ## Building from Source
 
 ### Prerequisites
 
 - **rust toolchain**: install via [rustup.rs](https://rustup.rs/).
 - **windows**: MSVC Build Tools or Visual Studio. For 32-bit mIRC compatibility, you need the `i686-pc-windows-msvc` target.
-- **linux**: `gcc-mingw-w64-i686` for cross-compiling to Windows.
+- **linux**: `gcc` (host compiler) + `musl-tools` for the static musl bot;
+  `gcc-mingw-w64-i686` for cross-compiling to Windows.
+- **Windows -> Linux cross-compilation**: `cargo-zigbuild` + `zig`, installed
+  automatically by `scripts/release.ps1` when missing. Linux Rust targets used
+  by the release: `x86_64-unknown-linux-gnu` and `x86_64-unknown-linux-musl`.
 
 ### Windows Build Steps
 
@@ -101,9 +119,19 @@ cargo build --target i686-pc-windows-gnu --release --workspace
 ### Linux Native Compilation
 
 ```bash
-# Install the standard Linux target if not present
-rustup target add x86_64-unknown-linux-gnu
+# Install the Linux targets used by releases
+rustup target add x86_64-unknown-linux-gnu x86_64-unknown-linux-musl
 
-# Build the workspace (e.g., for the CLI and core library)
-cargo build --release --workspace --target x86_64-unknown-linux-gnu
+# Build the shared library (.so), CLI and bot (glibc)
+cargo build --locked --release --target x86_64-unknown-linux-gnu \
+  -p fish_11 -p fish_11_cli -p fish_11_bot
+
+# Build the static musl CLI and bot
+cargo build --locked --release --target x86_64-unknown-linux-musl \
+  -p fish_11_cli -p fish_11_bot
 ```
+
+`./build-unified.sh` wraps the same Linux build. On Windows,
+`scripts/release.ps1` installs the Linux Rust targets plus `cargo-zigbuild`/zig
+if needed, cross-compiles `libfish_11.so`, `fish_11_cli` and `fish_11_bot`, and
+packages them in the release zip alongside the Windows artifacts.
