@@ -982,6 +982,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "fish_11_bot"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "chacha20poly1305",
+ "chrono",
+ "fish_11_mls",
+ "hex",
+ "openmls",
+ "openmls_basic_credential",
+ "openmls_traits",
+ "rand 0.8.7",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "tls_codec",
+ "tokio",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "fish_11_cli"
 version = "11.25.0"
 dependencies = [

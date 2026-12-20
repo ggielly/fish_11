@@ -1,5 +1,5 @@
 [workspace]
-members = ["fish_11_dll", "fish_11_cli", "fish_11_inject", "fish_11_core", "fish_11_mls", "fish_11_mls_bot", "fish_11_relay"]
+members = ["fish_11_dll", "fish_11_cli", "fish_11_inject", "fish_11_core", "fish_11_mls", "fish_11_mls_bot", "fish_11_relay", "fish_11_bot"]
 # The fuzz crate is a separate workspace: it needs nightly + libFuzzer and must
 # never be pulled into regular builds or the release lockfile.
 exclude = ["fuzz"]

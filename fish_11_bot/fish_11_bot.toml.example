@@ -1,0 +1,46 @@
+# FiSH-11 FCEP-2 IRC bot configuration
+# Copy next to the `fish_11_bot` binary as `fish_11_bot.toml`.
+# Relative directories below are resolved against the binary/config folder.
+
+[bot]
+nickname = "fishbot"
+alt_nicks = ["fishbot_", "fishbot__"]
+username = "fishbot"
+realname = "FiSH-11 FCEP-2 Bot"
+server = "irc.libera.chat"
+port = 6667
+channels = ["#fish11"]
+reconnect_delay_secs = 5
+max_reconnect_delay_secs = 300
+auto_rejoin = true
+command_prefix = "."
+# Hostmasks to auto-op on join (requires the bot to have op rights).
+auto_op = []
+# Optional server password / NickServ PASS:
+# password = "secret"
+
+[owner]
+# Hostmasks of bot owners. Owners (plus channel operators) may run commands.
+hosts = ["*!*@your.host"]
+
+[cluster]
+# Recognise other FiSH-11 bots sharing the same name and secret.
+enabled = true
+name = "my-farm"
+secret = "change-me-to-a-long-random-secret"
+peer_timeout_secs = 90
+
+[logger]
+dir = "log"
+console = false
+
+[fcep2]
+# MLS (RFC 9420) channel encryption via the embedded fish_11_mls core.
+enabled = true
+data_dir = "data"
+# Secret protecting the local encrypted MLS database. At least 16 chars.
+data_key = "change-me-to-a-long-random-data-key"
+keypackages = 10
+# Channels where bots automatically create/join an MLS group when a cluster
+# peer advertises a KeyPackage. Other channels use `.fcep create` manually.
+auto_channels = ["#secure"]
