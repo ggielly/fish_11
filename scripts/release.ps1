@@ -13,12 +13,15 @@
          mIRC folder to create mIRC/fish_11/) including the bot and every OS
          binary, then zip them with an explicit version+build name:
          FiSH_11-v<version>-build<build>-windows-i686[-debug].zip
-      5. write a SHA-256 checksum
+      5. write a SHA-256 checksum and build one zip per platform
       6. upload the assets to the GitHub release v<version> (created as a
          draft when it does not exist)
+      7. upload the per-platform zips to the GitLab generic package registry
 
-    Upload uses the GitHub CLI (`gh`) when it is installed and authenticated,
-    otherwise the REST API with $env:GITHUB_TOKEN.
+    GitHub upload uses the GitHub CLI (`gh`) when it is installed and
+    authenticated, otherwise the REST API with $env:GITHUB_TOKEN. GitLab
+    upload runs when a project id and token are available
+    (-GitLabProjectId / $env:GITLAB_PROJECT_ID and $env:GITLAB_TOKEN).
 
 .PARAMETER Version
     Release version, e.g. 11.26.0. Defaults to the version in fish_11_dll/Cargo.toml.
@@ -63,6 +66,21 @@
 .PARAMETER Publish
     Create the GitHub release published instead of as a draft.
 
+.PARAMETER GitLabUrl
+    GitLab instance URL, e.g. https://gitlab.com (default: $env:CI_SERVER_URL
+    when running in GitLab CI, else https://gitlab.com).
+
+.PARAMETER GitLabProjectId
+    GitLab project id or URL-encoded path (e.g. 42 or mygroup%2Ffish_11).
+    Defaults to $env:GITLAB_PROJECT_ID. Uploads are skipped when empty.
+
+.PARAMETER GitLabToken
+    GitLab personal/project access token with api scope.
+    Defaults to $env:GITLAB_TOKEN.
+
+.PARAMETER SkipGitLab / SkipGitHub
+    Do not upload to that service.
+
 .PARAMETER Force
     Continue even if the working tree is dirty.
 
@@ -89,11 +107,16 @@ param(
     [string]$RepoOwner = 'ggielly',
     [string]$RepoName = 'fish_11',
     [string]$GithubToken = $env:GITHUB_TOKEN,
+    [string]$GitLabUrl = $(if ($env:CI_SERVER_URL) { $env:CI_SERVER_URL } else { 'https://gitlab.com' }),
+    [string]$GitLabProjectId = $env:GITLAB_PROJECT_ID,
+    [string]$GitLabToken = $env:GITLAB_TOKEN,
     [switch]$SkipTests,
     [switch]$SkipBuild,
     [switch]$SkipLinux,
     [switch]$SkipMac,
     [switch]$SkipFreeBsd,
+    [switch]$SkipGitLab,
+    [switch]$SkipGitHub,
     [switch]$NoUpload,
     [switch]$DryRun,
     [switch]$Publish,
@@ -530,127 +553,235 @@ cross_targets=$(if ($CrossTargets.Count -eq 0) { 'skipped' } else { $CrossTarget
     Compress-Archive -Path (Join-Path $StageDir '*') -DestinationPath $ZipPath
     $hash = (Get-FileHash $ZipPath -Algorithm SHA256).Hash
     "$hash  $(Split-Path $ZipPath -Leaf)" | Out-File -FilePath $ShaPath -Encoding ASCII
-    Remove-Item $StageDir -Recurse -Force
 
     $sizeMb = [math]::Round((Get-Item $ZipPath).Length / 1MB, 2)
     Write-Ok "$ZipPath ($sizeMb MB)"
     Write-Ok "sha256 $hash"
 
+    # ------------------------------------------- per-architecture archives
+    Write-Step 'creating the per-architecture archives'
+    $PerArchDir = Join-Path $DistDir 'per-arch'
+    if (Test-Path $PerArchDir) { Remove-Item $PerArchDir -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $PerArchDir | Out-Null
+    $ArchZips = @()
+
+    # Windows/mIRC package: everything in fish_11\ except the cross-platform folders
+    $winStage = Join-Path $PerArchDir 'stage-windows-i686-mirc'
+    $winInner = Join-Path $winStage 'fish_11'
+    New-Item -ItemType Directory -Force -Path $winInner | Out-Null
+    Get-ChildItem $PkgDir -Force | Where-Object { $_.Name -notmatch '^(linux|macos|freebsd)-' } |
+        ForEach-Object { Copy-Item $_.FullName $winInner -Recurse -Force }
+    $winZip = Join-Path $PerArchDir "FiSH_11-v$Version-build$Build-windows-i686-mirc$ProfileSuffix.zip"
+    if (Test-Path $winZip) { Remove-Item $winZip -Force }
+    Compress-Archive -Path (Join-Path $winStage '*') -DestinationPath $winZip
+    Remove-Item $winStage -Recurse -Force
+    $ArchZips += @{ Path = $winZip; Platform = 'windows-i686-mirc' }
+    Write-Ok (Split-Path $winZip -Leaf)
+
+    foreach ($folderName in @(
+        'linux-x86_64',
+        'linux-x86_64-musl',
+        'macos-x86_64',
+        'freebsd-x86_64'
+    )) {
+        $srcDir = Join-Path $PkgDir $folderName
+        if (-not (Test-Path $srcDir)) { continue }
+        $stage = Join-Path $PerArchDir "stage-$folderName"
+        $inner = Join-Path $stage 'fish_11'
+        New-Item -ItemType Directory -Force -Path $inner | Out-Null
+        Copy-Item $srcDir (Join-Path $inner $folderName) -Recurse -Force
+        $archZip = Join-Path $PerArchDir "FiSH_11-v$Version-build$Build-$folderName$ProfileSuffix.zip"
+        if (Test-Path $archZip) { Remove-Item $archZip -Force }
+        Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $archZip
+        Remove-Item $stage -Recurse -Force
+        $ArchZips += @{ Path = $archZip; Platform = $folderName }
+        Write-Ok (Split-Path $archZip -Leaf)
+    }
+
+    Remove-Item $StageDir -Recurse -Force
+
     # ---------------------------------------------------------------- upload
     if ($NoUpload) {
         Write-Step 'upload skipped (-NoUpload)'
         Write-Host "    gh release upload $Tag `"$ZipPath`" `"$ShaPath`" --repo $RepoOwner/$RepoName --clobber"
+        Write-Host "    GitLab: PUT $GitLabUrl/api/v4/projects/<project>/packages/generic/fish_11/$Version-build$Build$ProfileSuffix/<zip>"
         exit 0
     }
 
-        # GitHub only accepts a target that exists on the remote (a branch or an
-    # already pushed commit). A local-only commit gives HTTP 422
-    # "target_commitish is invalid".
-    $Branch = (& git rev-parse --abbrev-ref HEAD 2>$null)
-    $TargetRef = $Branch
-    $RemoteRef = "origin/$Branch"
-    & git rev-parse --verify --quiet $RemoteRef *> $null
-    $Pushed = $false
-    if ($LASTEXITCODE -eq 0) {
-        & git merge-base --is-ancestor HEAD $RemoteRef
-        $Pushed = ($LASTEXITCODE -eq 0)
-    }
-    if ($Branch -eq 'HEAD') {
-        # Detached HEAD: the commit must be reachable from a remote branch.
-        $OnRemote = (& git branch -r --contains HEAD 2>$null)
-        $Pushed = [bool]$OnRemote
-        $TargetRef = $Commit
-    }
-    if (-not $Pushed) {
-        if (-not $Force) {
-            Fail "commit $Commit is not on any remote branch : push first (git push origin $Branch) or pass -Force"
+    $releaseUrls = @()
+    $gitlabUploaded = $false
+
+    # ---------------------------------------------------------------- GitLab
+    if ($SkipGitLab) {
+        Write-Warn 'GitLab upload skipped (-SkipGitLab)'
+    } elseif (-not $GitLabProjectId -or -not $GitLabToken) {
+        Write-Warn 'GitLab upload skipped: pass -GitLabProjectId (or set GITLAB_PROJECT_ID) and GITLAB_TOKEN'
+    } else {
+        Write-Step "uploading the per-architecture archives to GitLab project $GitLabProjectId"
+        $packageVersion = "$Version-build$Build$ProfileSuffix"
+        # Accept a numeric id, a raw path (group/project) or an already
+        # URL-encoded path (group%2Fproject).
+        $project = if ($GitLabProjectId -match '%') {
+            $GitLabProjectId
+        } else {
+            [uri]::EscapeDataString($GitLabProjectId)
         }
-        Write-Warn "commit $Commit is not on the remote : GitHub may reject the release target"
+        $apiBase = "$($GitLabUrl.TrimEnd('/'))/api/v4/projects/$project"
+        $gitlabHeaders = @{ 'PRIVATE-TOKEN' = $GitLabToken }
+
+        if ($DryRun) {
+            foreach ($archZip in $ArchZips) {
+                $fileName = [uri]::EscapeDataString((Split-Path $archZip.Path -Leaf))
+                Write-Host "    [dry-run] PUT $apiBase/packages/generic/fish_11/$packageVersion/$fileName"
+            }
+        } else {
+            $projectInfo = $null
+            try {
+                $projectInfo = Invoke-RestMethod -Uri $apiBase -Headers $gitlabHeaders -Method Get
+            } catch {
+                Write-Warn "could not query the GitLab project: $($_.Exception.Message)"
+            }
+
+            foreach ($archZip in $ArchZips) {
+                $fileName = Split-Path $archZip.Path -Leaf
+                $encodedName = [uri]::EscapeDataString($fileName)
+                $uploadUri = "$apiBase/packages/generic/fish_11/$packageVersion/$encodedName"
+                try {
+                    Invoke-RestMethod -Uri $uploadUri -Method Put -Headers $gitlabHeaders `
+                        -InFile $archZip.Path -ContentType 'application/zip' | Out-Null
+                    Write-Ok "GitLab: $fileName"
+                    $gitlabUploaded = $true
+                } catch {
+                    Fail "GitLab upload failed for ${fileName}: $($_.Exception.Message)"
+                }
+            }
+
+            if ($projectInfo -and $projectInfo.web_url) {
+                $releaseUrls += "$($projectInfo.web_url)/-/packages"
+            } else {
+                $releaseUrls += "$($GitLabUrl.TrimEnd('/')) (Generic package registry: fish_11/$packageVersion)"
+            }
+        }
     }
-$gh = Get-Command gh -ErrorAction SilentlyContinue
+
+    # ---------------------------------------------------------------- GitHub
+    $gh = Get-Command gh -ErrorAction SilentlyContinue
     $ghReady = $false
     if ($gh) {
         & gh auth status *> $null
         $ghReady = ($LASTEXITCODE -eq 0)
     }
+    $githubConfigured = $ghReady -or [bool]$GithubToken
 
-    $releaseUrl = "https://github.com/$RepoOwner/$RepoName/releases/tag/$Tag"
-
-    if ($ghReady) {
-        Write-Step "uploading with gh to $Tag"
-
-        if ($DryRun) {
-            Write-Host "    [dry-run] gh release view $Tag --repo $RepoOwner/$RepoName"
-            $draftFlag = if ($Publish) { '' } else { ' --draft' }
-            Write-Host "    [dry-run] gh release create $Tag --title `"FiSH_11 $Version`" --notes `"build $Build`" --target $TargetRef$draftFlag --repo $RepoOwner/$RepoName"
-            Write-Host "    [dry-run] gh release upload $Tag `"$ZipPath`" `"$ShaPath`" --repo $RepoOwner/$RepoName --clobber"
-        } else {
-            & gh release view $Tag --repo "$RepoOwner/$RepoName" *> $null
-            if ($LASTEXITCODE -ne 0) {
-                $createArgs = @(
-                    'release', 'create', $Tag,
-                    '--repo', "$RepoOwner/$RepoName",
-                    '--title', "FiSH_11 $Version",
-                    '--notes', "FiSH_11 $Version - build $Build ($Commit)",
-                    '--target', $TargetRef
-                )
-                if (-not $Publish) { $createArgs += '--draft' }
-                & gh @createArgs
-                if ($LASTEXITCODE -ne 0) { Fail "gh release create failed for $Tag" }
-            }
-            & gh release upload $Tag $ZipPath $ShaPath --repo "$RepoOwner/$RepoName" --clobber
-            if ($LASTEXITCODE -ne 0) { Fail "gh release upload failed for $Tag" }
-        }
-    } elseif ($GithubToken) {
-        Write-Step "uploading with the GitHub REST API to $Tag"
-
-        if ($DryRun) {
-            Write-Host "    [dry-run] GET  https://api.github.com/repos/$RepoOwner/$RepoName/releases/tags/$Tag"
-            Write-Host "    [dry-run] POST https://api.github.com/repos/$RepoOwner/$RepoName/releases (if missing)"
-            Write-Host "    [dry-run] POST <upload_url>?name=$(Split-Path $ZipPath -Leaf)"
-            Write-Host "    [dry-run] POST <upload_url>?name=$(Split-Path $ShaPath -Leaf)"
-        } else {
-            $headers = @{
-                Authorization         = "Bearer $GithubToken"
-                Accept                = 'application/vnd.github+json'
-                'X-GitHub-Api-Version' = '2022-11-28'
-            }
-            $api = "https://api.github.com/repos/$RepoOwner/$RepoName"
-            $release = $null
-            try {
-                $release = Invoke-RestMethod "$api/releases/tags/$Tag" -Headers $headers -Method Get
-            } catch {
-                $release = $null
-            }
-            if (-not $release) {
-                $body = @{
-                    tag_name         = $Tag
-                    target_commitish = $TargetRef
-                    name             = "FiSH_11 $Version"
-                    body             = "FiSH_11 $Version - build $Build ($Commit)"
-                    draft            = (-not $Publish)
-                } | ConvertTo-Json
-                $release = Invoke-RestMethod "$api/releases" -Headers $headers -Method Post `
-                    -Body $body -ContentType 'application/json'
-            }
-
-            $uploadUrl = $release.upload_url -replace '\{.*\}', ''
-            foreach ($asset in @(
-                @{ Path = $ZipPath; Type = 'application/zip' },
-                @{ Path = $ShaPath; Type = 'text/plain' }
-            )) {
-                $name = [uri]::EscapeDataString((Split-Path $asset.Path -Leaf))
-                Invoke-RestMethod "$uploadUrl?name=$name" -Headers $headers -Method Post `
-                    -InFile $asset.Path -ContentType $asset.Type | Out-Null
-                Write-Ok "uploaded $(Split-Path $asset.Path -Leaf)"
-            }
-        }
+    if ($SkipGitHub) {
+        Write-Warn 'GitHub upload skipped (-SkipGitHub)'
+    } elseif (-not $githubConfigured -and $gitlabUploaded) {
+        Write-Warn 'GitHub upload skipped: no GitHub credentials (GitLab upload succeeded)'
     } else {
-        Fail "no GitHub credentials: run 'gh auth login' or set `$env:GITHUB_TOKEN"
+        # GitHub only accepts a target that exists on the remote (a branch or an
+        # already pushed commit). A local-only commit gives HTTP 422
+        # "target_commitish is invalid".
+        $Branch = (& git rev-parse --abbrev-ref HEAD 2>$null)
+        $TargetRef = $Branch
+        $RemoteRef = "origin/$Branch"
+        & git rev-parse --verify --quiet $RemoteRef *> $null
+        $Pushed = $false
+        if ($LASTEXITCODE -eq 0) {
+            & git merge-base --is-ancestor HEAD $RemoteRef
+            $Pushed = ($LASTEXITCODE -eq 0)
+        }
+        if ($Branch -eq 'HEAD') {
+            # Detached HEAD: the commit must be reachable from a remote branch.
+            $OnRemote = (& git branch -r --contains HEAD 2>$null)
+            $Pushed = [bool]$OnRemote
+            $TargetRef = $Commit
+        }
+        if (-not $Pushed) {
+            if (-not $Force) {
+                Fail "commit $Commit is not on any remote branch : push first (git push origin $Branch) or pass -Force"
+            }
+            Write-Warn "commit $Commit is not on the remote : GitHub may reject the release target"
+        }
+
+        if ($ghReady) {
+            Write-Step "uploading with gh to $Tag"
+
+            if ($DryRun) {
+                Write-Host "    [dry-run] gh release view $Tag --repo $RepoOwner/$RepoName"
+                $draftFlag = if ($Publish) { '' } else { ' --draft' }
+                Write-Host "    [dry-run] gh release create $Tag --title `"FiSH_11 $Version`" --notes `"build $Build`" --target $TargetRef$draftFlag --repo $RepoOwner/$RepoName"
+                Write-Host "    [dry-run] gh release upload $Tag `"$ZipPath`" `"$ShaPath`" --repo $RepoOwner/$RepoName --clobber"
+            } else {
+                & gh release view $Tag --repo "$RepoOwner/$RepoName" *> $null
+                if ($LASTEXITCODE -ne 0) {
+                    $createArgs = @(
+                        'release', 'create', $Tag,
+                        '--repo', "$RepoOwner/$RepoName",
+                        '--title', "FiSH_11 $Version",
+                        '--notes', "FiSH_11 $Version - build $Build ($Commit)",
+                        '--target', $TargetRef
+                    )
+                    if (-not $Publish) { $createArgs += '--draft' }
+                    & gh @createArgs
+                    if ($LASTEXITCODE -ne 0) { Fail "gh release create failed for $Tag" }
+                }
+                & gh release upload $Tag $ZipPath $ShaPath --repo "$RepoOwner/$RepoName" --clobber
+                if ($LASTEXITCODE -ne 0) { Fail "gh release upload failed for $Tag" }
+            }
+        } elseif ($GithubToken) {
+            Write-Step "uploading with the GitHub REST API to $Tag"
+
+            if ($DryRun) {
+                Write-Host "    [dry-run] GET  https://api.github.com/repos/$RepoOwner/$RepoName/releases/tags/$Tag"
+                Write-Host "    [dry-run] POST https://api.github.com/repos/$RepoOwner/$RepoName/releases (if missing)"
+                Write-Host "    [dry-run] POST <upload_url>?name=$(Split-Path $ZipPath -Leaf)"
+                Write-Host "    [dry-run] POST <upload_url>?name=$(Split-Path $ShaPath -Leaf)"
+            } else {
+                $headers = @{
+                    Authorization         = "Bearer $GithubToken"
+                    Accept                = 'application/vnd.github+json'
+                    'X-GitHub-Api-Version' = '2022-11-28'
+                }
+                $api = "https://api.github.com/repos/$RepoOwner/$RepoName"
+                $release = $null
+                try {
+                    $release = Invoke-RestMethod "$api/releases/tags/$Tag" -Headers $headers -Method Get
+                } catch {
+                    $release = $null
+                }
+                if (-not $release) {
+                    $body = @{
+                        tag_name         = $Tag
+                        target_commitish = $TargetRef
+                        name             = "FiSH_11 $Version"
+                        body             = "FiSH_11 $Version - build $Build ($Commit)"
+                        draft            = (-not $Publish)
+                    } | ConvertTo-Json
+                    $release = Invoke-RestMethod "$api/releases" -Headers $headers -Method Post `
+                        -Body $body -ContentType 'application/json'
+                }
+
+                $uploadUrl = $release.upload_url -replace '\{.*\}', ''
+                foreach ($asset in @(
+                    @{ Path = $ZipPath; Type = 'application/zip' },
+                    @{ Path = $ShaPath; Type = 'text/plain' }
+                )) {
+                    $name = [uri]::EscapeDataString((Split-Path $asset.Path -Leaf))
+                    Invoke-RestMethod "$uploadUrl?name=$name" -Headers $headers -Method Post `
+                        -InFile $asset.Path -ContentType $asset.Type | Out-Null
+                    Write-Ok "uploaded $(Split-Path $asset.Path -Leaf)"
+                }
+            }
+        } else {
+            Fail "no GitHub credentials: run 'gh auth login' or set `$env:GITHUB_TOKEN"
+        }
+
+        $releaseUrls += "https://github.com/$RepoOwner/$RepoName/releases/tag/$Tag"
     }
 
     Write-Step 'done'
-    Write-Ok "release: $releaseUrl"
+    foreach ($url in $releaseUrls) { Write-Ok "release: $url" }
+
 }
 finally {
     Pop-Location

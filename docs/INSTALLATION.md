@@ -195,3 +195,27 @@ Parameters: `-Profile release|debug`, `-SkipLinux`, `-SkipMac`, `-SkipFreeBsd`,
 `-LinuxTargets`, `-MacTargets`, `-FreeBsdTargets`, `-SkipBuild` and
 `-SkipTests`. Note: if `-SkipBuild` is used, the cross artifacts must already
 exist under `target/<target>/<release|debug>/` (or `$env:CARGO_TARGET_DIR`).
+
+### GitLab upload
+
+The same script builds one zip per platform in `dist/per-arch/`
+(`windows-i686-mirc`, `linux-x86_64`, `linux-x86_64-musl`, `macos-x86_64`,
+`freebsd-x86_64`, with a `-debug` suffix for the debug profile) and uploads them
+to the GitLab generic package registry when a project id and token are set:
+
+```powershell
+$env:GITLAB_PROJECT_ID = 'mygroup/fish_11'   # or the numeric project id
+$env:GITLAB_TOKEN = 'glpat-...'              # token with api scope
+.\scripts\release.ps1
+
+# GitLab only (no GitHub upload)
+.\scripts\release.ps1 -SkipGitHub
+
+# Self-hosted GitLab
+.\scripts\release.ps1 -GitLabUrl https://gitlab.example.com -GitLabProjectId 42
+```
+
+Files are stored as package `fish_11`, version `<version>-build<build>[-debug]`
+in the project Package Registry. The combined all-platforms zip is still
+uploaded to GitHub (when credentials are available); use `-SkipGitLab` or
+`-SkipGitHub` to disable one side, and `-NoUpload` to only build locally.
