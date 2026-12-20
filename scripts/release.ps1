@@ -369,6 +369,13 @@ Linux binaries
 - fish_11/linux-x86_64-musl/  static musl x86_64: fish_11_bot, fish_11_cli
   (chmod +x the binaries after extracting on Linux; see FISH_11_BOT.md)
 
+Keychain
+--------
+- /fish11_init [password] creates fish_11\fish_11_keystore.ini and initializes the keychain
+- /fish11_unlock [password] unlocks it, /fish11_lock locks it
+- /fish11_masterkey_status shows status and the keystore path
+- Legacy FiSH 10 keys remain in %APPDATA%\mIRC\blowfish.ini (or fish_11\blow.ini)
+
 Quick start
 -----------
 1. Exchange keys: /fish11_keyx nickname   (hybrid X25519 + ML-KEM-768)

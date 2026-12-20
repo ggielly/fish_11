@@ -37,6 +37,13 @@ alias fish11_ok { return $+($chr(3), 03, $1-, $chr(15)) }
 alias fish11_bad { return $+($chr(3), 04, $1-, $chr(15)) }
 
 alias fish11_startup {
+  ; A legacy fish_10.mrc (old flat install) loads fish_inject.dll; loading the
+  ; new fish_11_inject.dll next to it crashes mIRC with a stack overflow.
+  ; The bundled fish_10.mrc defines fish10_inert_with_fish11 and stays inert.
+  if ($isalias(fishdebug) && !$isalias(fish10_inert_with_fish11)) {
+    echo 4 -a *** FiSH_11 ERROR: old fish_10.mrc is still loaded. Remove it from mIRC's script list (Alt+R -> Scripts), then restart mIRC. Aborting FiSH_11 startup to avoid a double injector crash.
+    halt
+  }
   echo 4 -a *** FiSH_11 SECURITY NOTiCE *** This script relies on 2 external DLL files. Only use trusted, signed versions from official sources.  ***
   echo 4 -a *** FiSH_11 SECURITY NOTiCE *** Never run this script if you suspect your system has been compromised.                                ***
 
@@ -1565,6 +1572,26 @@ alias fish11_check_masterkey {
   }
 }
 
+alias fish11_init {
+  var %password = $1-
+  if (%password == $null) {
+    %password = $input(Choose a keychain password:, pvq, FiSH_11 Keychain Init, )
+  }
+  if (%password == $null || %password == $cancel) {
+    echo $color(Error) -at *** FiSH_11: keychain initialization cancelled.
+    return
+  }
+  var %result = $dll(%Fish11DllFile, FiSH11_MasterKeyInit, %password)
+  unset %password
+  if (%result == 1) {
+    var %path = $iif(%Fish11Dir != $null, %Fish11Dir, $mircdir) $+ fish_11_keystore.ini
+    echo $color(Mode text) -at *** FiSH_11: keychain initialized (keystore: %path $+ )
+  }
+  else {
+    echo $color(Error) -at *** FiSH_11: failed to initialize keychain - %result
+  }
+}
+
 alias fish11_unlock {
   var %password = $1-
   
@@ -1608,9 +1635,11 @@ alias fish11_lock {
 
 alias fish11_masterkey_status {
   var %result = $dll(%Fish11DllFile, FiSH11_MasterKeyStatus, $null)
+  var %path = $iif(%Fish11Dir != $null, %Fish11Dir, $mircdir) $+ fish_11_keystore.ini
+  var %present = $iif($isfile(%path), present, missing)
   
   if (%result) {
-    echo $color(Mode text) -at *** FiSH_11: keychain status: %result
+    echo $color(Mode text) -at *** FiSH_11: keychain status: %result (keystore: %path - %present $+ )
   }
   else {
     echo $color(Error) -at *** FiSH_11: failed to get keychain status
@@ -2109,7 +2138,8 @@ menu status,channel,nicklist,query {
   ..Show diagnostics :fish11_fcep2_diag 10
   .-
   .Keychain
-  ..Unlock keychain :fish11_unlock
+  ..Initialize keychain :fish11_init
+..Unlock keychain :fish11_unlock
   ..Lock keychain :fish11_lock
   ..Show keychain status :fish11_masterkey_status
   .-
@@ -2428,6 +2458,7 @@ alias fish11_help {
 
   echo -at $chr(160)
   echo -at $fish11_hdr(*** FiSH_11 Keychain commands:)
+  echo -at $+($fish11_cmd(/fish11_init [password]), $chr(32), $fish11_dim(- Initialize keychain (creates fish_11_keystore.ini)))
   echo -at $+($fish11_cmd(/fish11_unlock [password]), $chr(32), $fish11_dim(- Unlock keychain, encrypts config/logs))
   echo -at $+($fish11_cmd(/fish11_lock), $chr(32), $fish11_dim(- Lock keychain, clears it from memory))
   echo -at $+($fish11_cmd(/fish11_masterkey_status), $chr(32), $fish11_dim(- Show keychain status))

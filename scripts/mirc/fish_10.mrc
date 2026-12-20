@@ -1,6 +1,9 @@
 ;**************
 ;* FiSH 10 mIRC Script - Hugely based on FiSH v1.30 *
 ;**************
+; Marker used by fish_11.mrc to detect this bundled script and stay inert.
+alias fish10_inert_with_fish11 { return 1 }
+
 ; "FiSH 10" by the way means "FiSH 2" in binary, and the year is 2010, therefore "FiSH 10".
 
 

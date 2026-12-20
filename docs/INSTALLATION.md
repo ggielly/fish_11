@@ -38,6 +38,33 @@ directory and does not collide with a legacy FiSH 10 installation.
    `<mIRC folder>\fish_11\`; a flat layout (DLLs directly in the mIRC folder)
    is still accepted as a fallback.
 
+### Keychain and configuration files
+
+With the new layout everything lives in `<mIRC folder>\fish_11\`:
+
+- `fish_11.ini`: main configuration (encrypted if the keychain is unlocked);
+- `fish_11_keystore.ini`: password-encrypted master keystore (salt + verifier)
+  used by the keychain. It is created on first `/fish11_init` and kept in the
+  same directory as `fish_11.ini`;
+- legacy FiSH 10 keys used by the legacy DLL loader are stored separately in
+  `%APPDATA%\mIRC\blowfish.ini` (old bundled `fish_10.mrc` uses `blow.ini` in
+  `fish_11\`).
+
+Useful mIRC commands:
+
+- `/fish11_init [password]` - create/initialize `fish_11_keystore.ini`
+  (required once before unlocking if no keystore exists);
+- `/fish11_unlock [password]` - unlock the keychain;
+- `/fish11_lock` - lock it;
+- `/fish11_masterkey_status` - show status and the keystore path
+  (`present`/`missing`).
+
+If `/fish11_masterkey_status` says `locked` with `keystore ... missing`, no
+keystore file exists yet: run `/fish11_init`. The old flat installation kept
+the same file in the mIRC root (`<mIRC folder>\fish_11_keystore.ini`); the new
+script looks only in `fish_11\`, so an obsolete root keystore can be deleted
+without affecting the new folder layout.
+
 ### Legacy FiSH 10 compatibility
 
 FiSH_10 support exists at two levels:
@@ -60,7 +87,10 @@ FiSH_10 support exists at two levels:
 > Both load a WinSock injector DLL; running the old `fish_inject.dll` together
 > with the new `fish_11_inject.dll` crashes mIRC with a stack overflow
 > (`0xC00000FD`). Use `fish_11.mrc` (which covers legacy FiSH 10) or
-> `fish_10.mrc` alone for classic standalone use.
+> `fish_10.mrc` alone for classic standalone use. If an old root-level
+> `fish_10.mrc` is still listed in mIRC's scripts, the new `fish_11.mrc` detects
+> it, refuses to load the second injector, and prints an error asking you to
+> remove it from the script list (`Alt+R -> Scripts`).
 
 ### Bot (Windows + Linux)
 
