@@ -325,7 +325,7 @@ fn daemonize() -> Result<()> {
     use std::os::unix::process::CommandExt;
     let ret = unsafe { libc::fork() };
     if ret < 0 {
-        return Err(anyhow!("fork() failed: errno={}", unsafe { *libc::__errno_location() }));
+        return Err(anyhow!("fork() failed: {}", std::io::Error::last_os_error()));
     }
     if ret > 0 {
         // Parent process exits

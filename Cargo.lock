@@ -1130,6 +1130,7 @@ dependencies = [
  "hex",
  "hkdf 0.13.0",
  "irc",
+ "libc",
  "libloading 0.8.9",
  "once_cell",
  "rand 0.8.7",

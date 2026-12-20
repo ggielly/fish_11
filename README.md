@@ -24,8 +24,8 @@ FiSH_11 is an IRC encryption plugin/addon written in Rust. It provides strong en
 
 ### Other OS binary
 - [x] Cross compilation
-- [x] Generate a `.so` file for Linux
-- [x] CLI on Windows/Linux calling the `.dll`/`.so` library transparently
+- [x] Generate `.so` (Linux/FreeBSD) and `.dylib` (macOS) files
+- [x] CLI on Windows/Linux/macOS/FreeBSD calling the `.dll`/`.so`/`.dylib` library transparently
 
 ### Encryption
 - [x] X25519 elliptic-curve key exchange

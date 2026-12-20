@@ -178,7 +178,7 @@ jobs:
         retention-days: 1
 
   build-linux:
-    name: Build Linux artifacts
+    name: Build cross-platform artifacts (Linux/macOS/FreeBSD)
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -189,32 +189,54 @@ jobs:
         submodules: false
 
     # dtolnay/rust-toolchain v1
-    - name: Install Rust toolchain (Linux targets)
+    - name: Install Rust toolchain (Linux/macOS/FreeBSD targets)
       uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
       with:
         toolchain: stable
-        targets: x86_64-unknown-linux-gnu, x86_64-unknown-linux-musl
+        targets: x86_64-unknown-linux-gnu, x86_64-unknown-linux-musl, x86_64-apple-darwin, x86_64-unknown-freebsd
 
-    - name: Install Linux build dependencies
-      run: sudo apt-get update && sudo apt-get install -y gcc musl-tools
+    - name: Install cross-compilation toolchain (zig, cargo-zigbuild, macOS SDK)
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y gcc musl-tools xz-utils python3-pip
+        python3 -m pip install --user ziglang
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        echo "$(python3 -c "import ziglang, os; print(os.path.dirname(ziglang.__file__))")" >> "$GITHUB_PATH"
+        cargo install cargo-zigbuild --locked
+        mkdir -p "$HOME/.cache/cargo-zigbuild"
+        curl -L --fail --retry 3 -o "$RUNNER_TEMP/MacOSX13.3.sdk.tar.xz" https://github.com/joseluisq/macosx-sdks/releases/download/13.3/MacOSX13.3.sdk.tar.xz
+        tar -xJf "$RUNNER_TEMP/MacOSX13.3.sdk.tar.xz" -C "$HOME/.cache/cargo-zigbuild"
+        mv "$HOME/.cache/cargo-zigbuild/MacOSX13.3.sdk" "$HOME/.cache/cargo-zigbuild/MacOSX.sdk"
+        echo "SDKROOT=$HOME/.cache/cargo-zigbuild/MacOSX.sdk" >> "$GITHUB_ENV"
 
-    - name: Build .so, CLI and bot (glibc)
+    - name: Build .so, CLI and bot (Linux glibc)
       run: cargo build --locked --release --target x86_64-unknown-linux-gnu --package fish_11 --package fish_11_cli --package fish_11_bot
 
-    - name: Build static CLI and bot (musl)
+    - name: Build static CLI and bot (Linux musl)
       run: cargo build --locked --release --target x86_64-unknown-linux-musl --package fish_11_cli --package fish_11_bot
 
+    - name: Build .dylib, CLI and bot (macOS)
+      run: cargo zigbuild --locked --release --target x86_64-apple-darwin --package fish_11 --package fish_11_cli --package fish_11_bot
+
+    - name: Build .so, CLI and bot (FreeBSD)
+      run: cargo zigbuild --locked --release --target x86_64-unknown-freebsd --package fish_11 --package fish_11_cli --package fish_11_bot
+
+    - name: Stage cross-platform artifacts
+      run: |
+        set -e
+        mkdir -p staging/linux-x86_64 staging/linux-x86_64-musl staging/macos-x86_64 staging/freebsd-x86_64
+        cp target/x86_64-unknown-linux-gnu/release/libfish_11.so target/x86_64-unknown-linux-gnu/release/fish_11_cli target/x86_64-unknown-linux-gnu/release/fish_11_bot staging/linux-x86_64/
+        cp target/x86_64-unknown-linux-musl/release/fish_11_cli target/x86_64-unknown-linux-musl/release/fish_11_bot staging/linux-x86_64-musl/
+        cp target/x86_64-apple-darwin/release/libfish_11.dylib target/x86_64-apple-darwin/release/fish_11_cli target/x86_64-apple-darwin/release/fish_11_bot staging/macos-x86_64/
+        cp target/x86_64-unknown-freebsd/release/libfish_11.so target/x86_64-unknown-freebsd/release/fish_11_cli target/x86_64-unknown-freebsd/release/fish_11_bot staging/freebsd-x86_64/
+        for d in staging/*; do cp fish_11_bot/fish_11_bot.toml.example docs/FISH_11_BOT.md "$d/"; done
+
     # actions/upload-artifact v4.6.2
-    - name: Upload Linux artifacts
+    - name: Upload cross-platform artifacts
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
       with:
-        name: fish_11-linux-x86_64
-        path: |
-          target/x86_64-unknown-linux-gnu/release/libfish_11.so
-          target/x86_64-unknown-linux-gnu/release/fish_11_cli
-          target/x86_64-unknown-linux-gnu/release/fish_11_bot
-          target/x86_64-unknown-linux-musl/release/fish_11_cli
-          target/x86_64-unknown-linux-musl/release/fish_11_bot
+        name: fish_11-cross-x86_64
+        path: staging/
         retention-days: 30
 
   release:
@@ -272,9 +294,9 @@ jobs:
         Copy-Item "artifacts/fish_11-release-${{ matrix.target }}/fish_11_inject.dll" -Destination "release_package\" -ErrorAction SilentlyContinue
         if (Test-Path "fish_11_bot/fish_11_bot.toml.example") { Copy-Item "fish_11_bot/fish_11_bot.toml.example" -Destination "release_package\" }
         if (Test-Path "docs/FISH_11_BOT.md") { Copy-Item "docs/FISH_11_BOT.md" -Destination "release_package\" }
-        if (Test-Path "artifacts/fish_11-linux-x86_64") {
-          New-Item -ItemType Directory -Force -Path "release_package\linux-x86_64" | Out-Null
-          Copy-Item "artifacts/fish_11-linux-x86_64/*" -Destination "release_package\linux-x86_64\" -ErrorAction SilentlyContinue
+        if (Test-Path "artifacts/fish_11-cross-x86_64") {
+          New-Item -ItemType Directory -Force -Path "release_package\fish_11" | Out-Null
+          Copy-Item "artifacts/fish_11-cross-x86_64/*" -Destination "release_package\fish_11\" -Recurse -Force -ErrorAction SilentlyContinue
         }
 
         Write-Host "Copying documentation files..."

@@ -7,12 +7,12 @@
     One script for the whole release pipeline:
       1. resolve the version (Cargo.toml) and the build number (git commit count)
       2. optional checks (rustfmt, tests)
-      3. compile the workspace in release mode for the mIRC target and the
-         Linux targets (libfish_11.so, fish_11_cli, static fish_11_bot)
+      3. compile the workspace for the mIRC target and the cross targets
+         (Linux glibc/musl, macOS and FreeBSD: shared library, CLI and bot)
       4. stage the distributable files under a fish_11/ sub-folder (extract into the
-         mIRC folder to create mIRC/fish_11/) including the bot and Linux binaries,
-         then zip them with an explicit version+build name:
-         FiSH_11-v<version>-build<build>-windows-i686.zip
+         mIRC folder to create mIRC/fish_11/) including the bot and every OS
+         binary, then zip them with an explicit version+build name:
+         FiSH_11-v<version>-build<build>-windows-i686[-debug].zip
       5. write a SHA-256 checksum
       6. upload the assets to the GitHub release v<version> (created as a
          draft when it does not exist)
@@ -35,14 +35,24 @@
 .PARAMETER SkipBuild
     Reuse the artifacts already present in target/<Target>/release.
 
+.PARAMETER Profile
+    Cargo build profile: release (default) or debug (packaged with a -debug suffix).
+
 .PARAMETER LinuxTargets
     Rust Linux targets to build (default: x86_64-unknown-linux-gnu and
-    x86_64-unknown-linux-musl). On Windows cross-compilation uses
-    cargo-zigbuild + zig (installed automatically when missing); on Linux the
-    native gcc linker is used.
+    x86_64-unknown-linux-musl).
 
-.PARAMETER SkipLinux
-    Do not build or package the Linux artifacts (.so, CLI, bot).
+.PARAMETER MacTargets
+    Rust macOS targets to build (default: x86_64-apple-darwin). On Windows/Linux
+    cross-compilation cargo-zigbuild uses a macOS SDK (downloaded automatically
+    into the cargo-zigbuild cache when missing; override with FISH11_MACOS_SDK or
+    SDKROOT).
+
+.PARAMETER FreeBsdTargets
+    Rust FreeBSD targets to build (default: x86_64-unknown-freebsd).
+
+.PARAMETER SkipLinux / SkipMac / SkipFreeBsd
+    Do not build or package the artifacts for that OS family.
 
 .PARAMETER NoUpload
     Only build and package; print the upload commands.
@@ -72,12 +82,18 @@ param(
     [string]$Build,
     [string]$Target = 'i686-pc-windows-msvc',
     [string[]]$LinuxTargets = @('x86_64-unknown-linux-gnu', 'x86_64-unknown-linux-musl'),
+    [string[]]$MacTargets = @('x86_64-apple-darwin'),
+    [string[]]$FreeBsdTargets = @('x86_64-unknown-freebsd'),
+    [ValidateSet('release', 'debug')]
+    [string]$Profile = 'release',
     [string]$RepoOwner = 'ggielly',
     [string]$RepoName = 'fish_11',
     [string]$GithubToken = $env:GITHUB_TOKEN,
     [switch]$SkipTests,
     [switch]$SkipBuild,
     [switch]$SkipLinux,
+    [switch]$SkipMac,
+    [switch]$SkipFreeBsd,
     [switch]$NoUpload,
     [switch]$DryRun,
     [switch]$Publish,
@@ -117,7 +133,7 @@ function Find-Zig {
 
 function Ensure-Zig {
     if (Find-Zig) { return }
-    Write-Step 'installing ziglang (python -m pip install --user ziglang) for Linux cross-compilation'
+    Write-Step 'installing ziglang (python -m pip install --user ziglang) for cross-compilation'
     & python -m pip install --user ziglang
     if ($LASTEXITCODE -ne 0) { Fail 'cannot install ziglang; install zig manually and add it to PATH' }
     if (-not (Find-Zig)) { Fail 'zig was installed but zig executable was not found' }
@@ -125,9 +141,85 @@ function Ensure-Zig {
 
 function Ensure-CargoZigbuild {
     if (Get-Command cargo-zigbuild -ErrorAction SilentlyContinue) { return }
-    Write-Step 'installing cargo-zigbuild for Linux cross-compilation'
+    Write-Step 'installing cargo-zigbuild for cross-compilation'
     & cargo install cargo-zigbuild --locked
     if ($LASTEXITCODE -ne 0) { Fail 'cannot install cargo-zigbuild' }
+}
+
+function Get-MacSdk {
+    if ($env:FISH11_MACOS_SDK -and (Test-Path $env:FISH11_MACOS_SDK)) { return $env:FISH11_MACOS_SDK }
+    if ($env:SDKROOT) {
+        $candidate = Join-Path $env:SDKROOT 'MacOSX.sdk'
+        if (Test-Path $candidate) { return $candidate }
+        if (Test-Path (Join-Path $env:SDKROOT 'System')) { return $env:SDKROOT }
+    }
+    $cache = if ($env:LOCALAPPDATA) {
+        Join-Path $env:LOCALAPPDATA 'cargo-zigbuild\MacOSX.sdk'
+    } else {
+        Join-Path $HOME '.cache/cargo-zigbuild/MacOSX.sdk'
+    }
+    if (Test-Path $cache) { return $cache }
+    return $null
+}
+
+function Ensure-MacSdk {
+    $sdk = Get-MacSdk
+    if ($sdk) { return $sdk }
+    $cacheRoot = if ($env:LOCALAPPDATA) {
+        Join-Path $env:LOCALAPPDATA 'cargo-zigbuild'
+    } else {
+        Join-Path $HOME '.cache/cargo-zigbuild'
+    }
+    $sdk = Join-Path $cacheRoot 'MacOSX.sdk'
+    $url = 'https://github.com/joseluisq/macosx-sdks/releases/download/13.3/MacOSX13.3.sdk.tar.xz'
+    $archive = Join-Path $cacheRoot 'MacOSX13.3.sdk.tar.xz'
+    New-Item -ItemType Directory -Force -Path $cacheRoot | Out-Null
+    Write-Step "downloading macOS SDK 13.3 for cross-compilation"
+    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+        & curl.exe -L --fail --retry 3 -o $archive $url
+    } else {
+        & curl -L --fail --retry 3 -o $archive $url
+    }
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $archive)) { Fail 'cannot download macOS SDK' }
+    if ($IsWindowsHost) {
+        $extractor = @'
+import os, sys, tarfile
+archive, dest = sys.argv[1], sys.argv[2]
+with tarfile.open(archive, "r:xz") as tf:
+    for m in tf.getmembers():
+        try:
+            try:
+                tf.extract(m, dest, filter="tar")
+            except TypeError:
+                tf.extract(m, dest)
+        except Exception:
+            pass
+old = os.path.join(dest, "MacOSX13.3.sdk")
+new = os.path.join(dest, "MacOSX.sdk")
+if os.path.isdir(old):
+    if os.path.isdir(new):
+        import shutil
+        shutil.rmtree(new)
+    os.rename(old, new)
+if not os.path.isdir(new):
+    raise SystemExit("macOS SDK extraction failed")
+'@
+        $extractorPath = Join-Path $cacheRoot 'extract-macos-sdk.py'
+        Set-Content -Path $extractorPath -Value $extractor -Encoding ASCII
+        & python $extractorPath $archive $cacheRoot
+        if ($LASTEXITCODE -ne 0) { Fail 'cannot extract macOS SDK' }
+    } else {
+        & tar -xJf $archive -C $cacheRoot
+        if ($LASTEXITCODE -ne 0) { Fail 'cannot extract macOS SDK' }
+        $oldSdk = Join-Path $cacheRoot 'MacOSX13.3.sdk'
+        if (Test-Path $oldSdk) {
+            if (Test-Path $sdk) { Remove-Item $sdk -Recurse -Force }
+            Move-Item $oldSdk $sdk
+        }
+    }
+    Remove-Item $archive -Force -ErrorAction SilentlyContinue
+    if (-not (Test-Path $sdk)) { Fail "macOS SDK missing after extraction: $sdk" }
+    return $sdk
 }
 
 try {
@@ -159,21 +251,31 @@ try {
     }
 
     $Platform = if ($Target -eq 'i686-pc-windows-msvc') { 'windows-i686' } else { $Target }
-    $PackageBase = "FiSH_11-v$Version-build$Build-$Platform"
+    $ProfileDir = if ($Profile -eq 'debug') { 'debug' } else { 'release' }
+    $ProfileSuffix = if ($Profile -eq 'debug') { '-debug' } else { '' }
+    $PackageBase = "FiSH_11-v$Version-build$Build-$Platform$ProfileSuffix"
     $DistDir = Join-Path $Root 'dist'
     $StageDir = Join-Path $DistDir $PackageBase
     $ZipPath = Join-Path $DistDir "$PackageBase.zip"
     $ShaPath = "$ZipPath.sha256"
     $TargetRoot = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $Root 'target' }
-    $ReleaseDir = Join-Path $TargetRoot "$Target\release"
+    $ReleaseDir = Join-Path $TargetRoot "$Target\$ProfileDir"
     $IsWindowsHost = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
+    $IsMacHost = $false
+    if (-not $IsWindowsHost) {
+        $unameS = (& uname -s 2>$null)
+        $IsMacHost = ($unameS -eq 'Darwin')
+    }
+    $CrossTargets = @()
+    if (-not $SkipLinux) { $CrossTargets += $LinuxTargets }
+    if (-not $SkipMac) { $CrossTargets += $MacTargets }
+    if (-not $SkipFreeBsd) { $CrossTargets += $FreeBsdTargets }
 
-    Write-Step "FiSH_11 $Version (build $Build, commit $Commit, target $Target)"
+    Write-Step "FiSH_11 $Version (build $Build, commit $Commit, profile $Profile, target $Target)"
 
     # ------------------------------------------------------------- toolchain
     $installedTargets = (& rustup target list --installed 2>$null)
-    $wantedTargets = @($Target)
-    if (-not $SkipLinux) { $wantedTargets += $LinuxTargets }
+    $wantedTargets = @($Target) + $CrossTargets
     foreach ($rt in $wantedTargets) {
         if ($installedTargets -notcontains $rt) {
             Write-Step "installing Rust target $rt"
@@ -181,9 +283,18 @@ try {
             if ($LASTEXITCODE -ne 0) { Fail "cannot install target $rt" }
         }
     }
-    if (-not $SkipLinux -and $IsWindowsHost) {
+    $needsZig = $false
+    foreach ($ct in $CrossTargets) {
+        if ($IsWindowsHost -or $ct -match '(apple-darwin|freebsd)$') { $needsZig = $true }
+    }
+    if ($needsZig) {
         Ensure-CargoZigbuild
         Ensure-Zig
+    }
+    $MacSdk = $null
+    if (-not $SkipMac -and $MacTargets.Count -gt 0 -and -not $IsMacHost) {
+        $MacSdk = Ensure-MacSdk
+        Write-Ok "macOS SDK: $MacSdk"
     }
 
     # ----------------------------------------------------------------- tests
@@ -200,26 +311,34 @@ try {
     }
 
     # ----------------------------------------------------------------- build
+    $cargoProfileArgs = @()
+    if ($Profile -eq 'release') { $cargoProfileArgs += '--release' }
     if (-not $SkipBuild) {
-        Write-Step "building the workspace in release mode ($Target)"
-        & cargo build --release --workspace --target $Target
-        if ($LASTEXITCODE -ne 0) { Fail 'release build failed' }
+        Write-Step "building the workspace in $Profile mode ($Target)"
+        & cargo build @cargoProfileArgs --workspace --target $Target
+        if ($LASTEXITCODE -ne 0) { Fail "$Profile build failed" }
 
-        if (-not $SkipLinux) {
-            foreach ($lt in $LinuxTargets) {
-                Write-Step "building Linux artifacts in release mode ($lt)"
-                if ($lt -like '*-musl') {
-                    $pkgArgs = @('--package', 'fish_11_cli', '--package', 'fish_11_bot')
-                } else {
-                    $pkgArgs = @('--package', 'fish_11', '--package', 'fish_11_cli', '--package', 'fish_11_bot')
-                }
-                if ($IsWindowsHost) {
-                    & cargo zigbuild --locked --release --target $lt @pkgArgs
-                } else {
-                    & cargo build --locked --release --target $lt @pkgArgs
-                }
-                if ($LASTEXITCODE -ne 0) { Fail "Linux build failed ($lt)" }
+        foreach ($lt in $CrossTargets) {
+            Write-Step "building $Profile artifacts ($lt)"
+            if ($lt -like '*-musl') {
+                $pkgArgs = @('--package', 'fish_11_cli', '--package', 'fish_11_bot')
+            } else {
+                $pkgArgs = @('--package', 'fish_11', '--package', 'fish_11_cli', '--package', 'fish_11_bot')
             }
+            $useZig = $IsWindowsHost -or ($lt -match '(apple-darwin|freebsd)$' -and -not $IsMacHost) -or ($lt -match 'freebsd$' -and $IsMacHost)
+            if ($useZig -and -not ($IsMacHost -and $lt -match 'apple-darwin$')) {
+                $oldSdk = $env:SDKROOT
+                if ($lt -match 'apple-darwin$' -and $MacSdk) { $env:SDKROOT = $MacSdk }
+                & cargo zigbuild --locked @cargoProfileArgs --target $lt @pkgArgs
+                $buildRc = $LASTEXITCODE
+                if ($lt -match 'apple-darwin$') {
+                    if ($null -eq $oldSdk) { Remove-Item Env:SDKROOT -ErrorAction SilentlyContinue } else { $env:SDKROOT = $oldSdk }
+                }
+            } else {
+                & cargo build --locked @cargoProfileArgs --target $lt @pkgArgs
+                $buildRc = $LASTEXITCODE
+            }
+            if ($buildRc -ne 0) { Fail "$Profile build failed ($lt)" }
         }
     } else {
         Write-Warn 'build skipped (-SkipBuild), reusing existing artifacts'
@@ -270,31 +389,36 @@ try {
         Write-Ok "fish_11/$($asset.Dest)"
     }
 
-    if (-not $SkipLinux) {
-        foreach ($lt in $LinuxTargets) {
-            $ltReleaseDir = Join-Path $TargetRoot "$lt\release"
-            $folderName = if ($lt -like '*-gnu') {
-                'linux-' + ($lt -replace '-unknown-linux-gnu$', '')
-            } else {
-                'linux-' + ($lt -replace '-unknown-linux-', '-')
-            }
-            $linuxDir = Join-Path $PkgDir $folderName
-            New-Item -ItemType Directory -Force -Path $linuxDir | Out-Null
-            $linuxFiles = if ($lt -like '*-musl') {
-                @('fish_11_bot', 'fish_11_cli')
-            } else {
-                @('libfish_11.so', 'fish_11_cli', 'fish_11_bot')
-            }
-            foreach ($name in $linuxFiles) {
-                $src = Join-Path $ltReleaseDir $name
-                if (-not (Test-Path $src)) { Fail "missing Linux artifact $src" }
-                Copy-Item $src (Join-Path $linuxDir $name) -Force
-                Write-Ok "fish_11/$folderName/$name"
-            }
-            Copy-Item (Join-Path $Root 'fish_11_bot\fish_11_bot.toml.example') $linuxDir -Force
-            if (Test-Path (Join-Path $Root 'docs\FISH_11_BOT.md')) {
-                Copy-Item (Join-Path $Root 'docs\FISH_11_BOT.md') $linuxDir -Force
-            }
+    foreach ($lt in $CrossTargets) {
+        $ltReleaseDir = Join-Path $TargetRoot "$lt\$ProfileDir"
+        $arch = ($lt -split '-')[0]
+        if ($lt -like '*-musl') {
+            $folderName = "linux-$arch-musl"
+        } elseif ($lt -like '*-apple-darwin') {
+            $folderName = "macos-$arch"
+        } elseif ($lt -like '*-freebsd') {
+            $folderName = "freebsd-$arch"
+        } else {
+            $folderName = "linux-$arch"
+        }
+        $osDir = Join-Path $PkgDir $folderName
+        New-Item -ItemType Directory -Force -Path $osDir | Out-Null
+        if ($lt -like '*-musl') {
+            $osFiles = @('fish_11_bot', 'fish_11_cli')
+        } elseif ($lt -like '*-apple-darwin') {
+            $osFiles = @('libfish_11.dylib', 'fish_11_cli', 'fish_11_bot')
+        } else {
+            $osFiles = @('libfish_11.so', 'fish_11_cli', 'fish_11_bot')
+        }
+        foreach ($name in $osFiles) {
+            $src = Join-Path $ltReleaseDir $name
+            if (-not (Test-Path $src)) { Fail "missing cross artifact $src" }
+            Copy-Item $src (Join-Path $osDir $name) -Force
+            Write-Ok "fish_11/$folderName/$name"
+        }
+        Copy-Item (Join-Path $Root 'fish_11_bot\fish_11_bot.toml.example') $osDir -Force
+        if (Test-Path (Join-Path $Root 'docs\FISH_11_BOT.md')) {
+            Copy-Item (Join-Path $Root 'docs\FISH_11_BOT.md') $osDir -Force
         }
     }
 
@@ -325,6 +449,7 @@ FiSH_11 $Version - build $Build
 Version    : $Version
 Build      : $Build
 Commit     : $Commit
+Profile    : $Profile
 Target     : $Target
 Packaged   : $builtAt
 
@@ -363,11 +488,13 @@ Included files (inside fish_11\)
 - libcrypto-legacy.dll OpenSSL legacy provider for FiSH 10 Blowfish
 - blow.ini-EXAMPLE     legacy FiSH 10 key file template
 
-Linux binaries
---------------
+Cross-platform binaries
+-----------------------
 - fish_11/linux-x86_64/       glibc x86_64: libfish_11.so, fish_11_cli, fish_11_bot
 - fish_11/linux-x86_64-musl/  static musl x86_64: fish_11_bot, fish_11_cli
-  (chmod +x the binaries after extracting on Linux; see FISH_11_BOT.md)
+- fish_11/macos-x86_64/       macOS x86_64: libfish_11.dylib, fish_11_cli, fish_11_bot
+- fish_11/freebsd-x86_64/     FreeBSD x86_64: libfish_11.so, fish_11_cli, fish_11_bot
+  (chmod +x the binaries after extracting on Linux/macOS/FreeBSD; see FISH_11_BOT.md)
 
 Keychain
 --------
@@ -393,8 +520,9 @@ commit=$Commit
 dirty=$([bool]$Dirty)
 target=$Target
 packaged_at=$builtAt
+profile=$Profile
 rustc=$rustcVersion
-linux_targets=$(if ($SkipLinux) { 'skipped' } else { $LinuxTargets -join ',' })
+cross_targets=$(if ($CrossTargets.Count -eq 0) { 'skipped' } else { $CrossTargets -join ',' })
 "@ | Out-File -FilePath (Join-Path $PkgDir 'BUILD_INFO.txt') -Encoding ASCII
 
     Write-Step 'creating the archive'

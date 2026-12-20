@@ -80,11 +80,11 @@ pub fn set_nat_keepalive(socket: &tokio::net::TcpStream, keepalive_secs: u64) ->
         )
     };
     if ret != 0 {
-        warn!("Failed to set SO_KEEPALIVE (errno={})", unsafe { *libc::__errno_location() });
+        warn!("Failed to set SO_KEEPALIVE (errno={})", std::io::Error::last_os_error());
     }
 
     // TCP_KEEPIDLE (seconds before sending keepalive probes)
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     {
         let idle: libc::c_int = keepalive_secs as libc::c_int;
         unsafe {
@@ -99,7 +99,7 @@ pub fn set_nat_keepalive(socket: &tokio::net::TcpStream, keepalive_secs: u64) ->
     }
 
     // TCP_KEEPINTVL (interval between probes)
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     {
         let intvl: libc::c_int = 5;
         unsafe {
@@ -108,6 +108,21 @@ pub fn set_nat_keepalive(socket: &tokio::net::TcpStream, keepalive_secs: u64) ->
                 libc::IPPROTO_TCP,
                 libc::TCP_KEEPINTVL,
                 &intvl as *const _ as *const libc::c_void,
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            );
+        }
+    }
+
+    // macOS uses TCP_KEEPALIVE (idle seconds before probes)
+    #[cfg(target_os = "macos")]
+    {
+        let idle: libc::c_int = keepalive_secs as libc::c_int;
+        unsafe {
+            libc::setsockopt(
+                fd,
+                libc::IPPROTO_TCP,
+                libc::TCP_KEEPALIVE,
+                &idle as *const _ as *const libc::c_void,
                 std::mem::size_of::<libc::c_int>() as libc::socklen_t,
             );
         }

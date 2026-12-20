@@ -459,11 +459,14 @@ fn validate_dll_path(dll_path: &str) -> Result<(), String> {
     let path = std::path::Path::new(dll_path);
     if let Some(extension) = path.extension() {
         let ext = extension.to_string_lossy().to_lowercase();
-        if ext != "dll" && ext != "so" {
-            return Err(format!("Invalid file extension: {} (expected .dll or .so)", ext));
+        if ext != "dll" && ext != "so" && ext != "dylib" {
+            return Err(format!(
+                "Invalid file extension: {} (expected .dll, .so or .dylib)",
+                ext
+            ));
         }
     } else {
-        return Err("DLL path must have a .dll or .so extension".to_string());
+        return Err("DLL path must have a .dll, .so or .dylib extension".to_string());
     }
 
     Ok(())
@@ -1485,6 +1488,7 @@ mod tests {
         // Valid paths
         assert!(validate_dll_path("test.dll").is_ok());
         assert!(validate_dll_path("lib.so").is_ok());
+        assert!(validate_dll_path("libfish_11.dylib").is_ok());
         assert!(validate_dll_path("../test.dll").is_ok());
         assert!(validate_dll_path("C:\\FiSH\\test.dll").is_ok());
 

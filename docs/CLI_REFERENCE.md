@@ -1,6 +1,6 @@
 # FiSH 11 CLI Reference
 
-The `fish_11_cli` is a command-line interface tool designed to interact with the `fish_11.dll` (on Windows) or `libfish_11.so` (on Linux). It allows users to test cryptographic functions, manage keys, and verify system behavior without needing an IRC client like mIRC.
+The `fish_11_cli` is a command-line interface tool designed to interact with the `fish_11.dll` (on Windows), `libfish_11.so` (Linux/FreeBSD) or `libfish_11.dylib` (macOS). It allows users to test cryptographic functions, manage keys, and verify system behavior without needing an IRC client like mIRC.
 
 ## Usage
 
@@ -14,7 +14,7 @@ fish_11_cli [options] <library_path> <command> [parameters...]
 
 ### Arguments
 
-*   `<library_path>`: Path to the `fish_11.dll` or `libfish_11.so` file.
+*   `<library_path>`: Path to the `fish_11.dll`, `libfish_11.so` or `libfish_11.dylib` file.
 *   `<command>`: The specific command to execute.
 *   `[parameters...]`: Arguments required by the command.
 

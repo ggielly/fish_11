@@ -24,6 +24,8 @@ directory and does not collide with a legacy FiSH 10 installation.
     - `INSTALL.txt`, `INSTALLATION.md`, `README.md`, `LICENSE`
     - `linux-x86_64/` (`libfish_11.so`, `fish_11_cli`, `fish_11_bot` - glibc)
     - `linux-x86_64-musl/` (static `fish_11_cli` and `fish_11_bot`)
+    - `macos-x86_64/` (`libfish_11.dylib`, `fish_11_cli`, `fish_11_bot`)
+    - `freebsd-x86_64/` (`libfish_11.so`, `fish_11_cli`, `fish_11_bot`)
 3. In mIRC, **remove any old `fish_10.mrc` / `fish_11.mrc` entry** from the
    scripts list (Alt+R -> Scripts tab, select and Delete), then load the new
    script:
@@ -110,9 +112,13 @@ Linux. On Windows run `fish_11\fish_11_bot.exe`; on Linux extract the archive,
 - **windows**: MSVC Build Tools or Visual Studio. For 32-bit mIRC compatibility, you need the `i686-pc-windows-msvc` target.
 - **linux**: `gcc` (host compiler) + `musl-tools` for the static musl bot;
   `gcc-mingw-w64-i686` for cross-compiling to Windows.
-- **Windows -> Linux cross-compilation**: `cargo-zigbuild` + `zig`, installed
-  automatically by `scripts/release.ps1` when missing. Linux Rust targets used
-  by the release: `x86_64-unknown-linux-gnu` and `x86_64-unknown-linux-musl`.
+- **Cross-compilation** (Linux glibc/musl, macOS, FreeBSD): `cargo-zigbuild` +
+  `zig`, installed automatically by `scripts/release.ps1` when missing, plus a
+  macOS SDK for `x86_64-apple-darwin` (downloaded automatically into
+  `cargo-zigbuild\MacOSX.sdk` when missing; override with `FISH11_MACOS_SDK` or
+  `SDKROOT`). Rust targets used by the release:
+  `x86_64-unknown-linux-gnu`, `x86_64-unknown-linux-musl`,
+  `x86_64-apple-darwin`, `x86_64-unknown-freebsd`.
 
 ### Windows Build Steps
 
@@ -161,7 +167,31 @@ cargo build --locked --release --target x86_64-unknown-linux-musl \
   -p fish_11_cli -p fish_11_bot
 ```
 
-`./build-unified.sh` wraps the same Linux build. On Windows,
-`scripts/release.ps1` installs the Linux Rust targets plus `cargo-zigbuild`/zig
-if needed, cross-compiles `libfish_11.so`, `fish_11_cli` and `fish_11_bot`, and
-packages them in the release zip alongside the Windows artifacts.
+`./build-unified.sh` wraps the same native Linux/macOS/FreeBSD build (add
+`--debug` for the debug profile). On Windows/PowerShell, `scripts/release.ps1`
+installs the Rust targets (`x86_64-unknown-linux-gnu`,
+`x86_64-unknown-linux-musl`, `x86_64-apple-darwin`, `x86_64-unknown-freebsd`)
+plus `cargo-zigbuild`/zig and the macOS SDK if needed, cross-compiles
+`libfish_11.so`/`libfish_11.dylib`, `fish_11_cli` and `fish_11_bot`, and
+packages them in the release zip alongside the Windows artifacts under
+`fish_11/linux-x86_64*`, `fish_11/macos-x86_64` and `fish_11/freebsd-x86_64`.
+
+### Release, debug and per-OS options
+
+```powershell
+# Local release package: Windows + Linux (glibc/musl) + macOS + FreeBSD
+.\scripts\build_release.ps1
+
+# Local debug package (zip name gets a -debug suffix, artifacts come from target/*/debug)
+.\scripts\build_debug.ps1
+
+# Direct pipeline with options
+.\scripts\release.ps1 -Profile debug -NoUpload -SkipTests
+.\scripts\release.ps1 -SkipMac -SkipFreeBsd -NoUpload
+.\scripts\release.ps1 -LinuxTargets @('x86_64-unknown-linux-gnu') -MacTargets @('x86_64-apple-darwin') -FreeBsdTargets @('x86_64-unknown-freebsd')
+```
+
+Parameters: `-Profile release|debug`, `-SkipLinux`, `-SkipMac`, `-SkipFreeBsd`,
+`-LinuxTargets`, `-MacTargets`, `-FreeBsdTargets`, `-SkipBuild` and
+`-SkipTests`. Note: if `-SkipBuild` is used, the cross artifacts must already
+exist under `target/<target>/<release|debug>/` (or `$env:CARGO_TARGET_DIR`).

@@ -67,6 +67,9 @@ chrono = { version = "0.4", features = ["serde"] }
 # IPC for daemon mode
 # (cross-platform daemonization is minimal - we use a simple fork-detach on unix)
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
 # Windows-specific: Named pipe or event for daemon signal
 windows = { version = "0.62.2", features = [

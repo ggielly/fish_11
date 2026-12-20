@@ -41,7 +41,13 @@ impl Default for DllBridge {
 impl DllBridge {
     /// Create a new DLL bridge, trying to load the shared library.
     pub fn new() -> Self {
-        let dll_name = if cfg!(windows) { "fish_11.dll" } else { "libfish_11.so" };
+        let dll_name = if cfg!(windows) {
+            "fish_11.dll"
+        } else if cfg!(target_os = "macos") {
+            "libfish_11.dylib"
+        } else {
+            "libfish_11.so"
+        };
         let mut loaded = None;
 
         if Path::new(dll_name).exists() {

@@ -181,7 +181,15 @@ build_project() {
     log_info "Starting build for $TARGET..."
 
     
-    cargo build --locked --release --target "$TARGET" --color never \
+    if command -v rustup >/dev/null 2>&1; then
+        if ! rustup target list --installed 2>/dev/null | grep -qx "$TARGET"; then
+            log_info "Installing Rust target $TARGET..."
+            rustup target add "$TARGET" || { log_error "Failed to install target $TARGET."; return 1; }
+        fi
+    fi
+
+    # shellcheck disable=SC2086
+    cargo build --locked $PROFILE_ARGS --target "$TARGET" --color never \
         --package fish_11 --package fish_11_cli --package fish_11_bot
 
     if [ $? -ne 0 ]; then
@@ -190,8 +198,9 @@ build_project() {
     fi
 
     echo "[SUCCESS] Build successful!"
-    echo "[INFO] Binaries available in: target/$TARGET/release/"
-    echo "[INFO]   libfish_11.so, fish_11_cli, fish_11_bot"
+    echo "[INFO] Profile: $PROFILE"
+    echo "[INFO] Binaries available in: target/$TARGET/$OUT_DIR/"
+    echo "[INFO]   libfish_11.so/.dylib, fish_11_cli, fish_11_bot"
 
     return 0
 }
@@ -207,10 +216,12 @@ Options:
   -h, --help       Show this help
   -i, --install    Install Rust if not present
   -c, --check      Check environment only
-  -t, --target     Specify target manually (e.g., x86_64-unknown-linux-gnu)
+  -t, --target     Specify target manually (e.g., x86_64-unknown-linux-gnu, x86_64-apple-darwin, x86_64-unknown-freebsd)
+  -d, --debug      Build the debug profile instead of release
 
 Examples:
-  $0                    # Normal build for current platform
+  $0                    # Release build for current platform
+  $0 --debug            # Debug build for current platform
   $0 -i                 # Install Rust if needed then build
   $0 -c                 # Check environment only
   $0 -t aarch64-unknown-linux-gnu  # Build for specific target
@@ -221,6 +232,9 @@ EOF
 INSTALL_RUST=false
 CHECK_ONLY=false
 CUSTOM_TARGET=""
+PROFILE="release"
+PROFILE_ARGS="--release"
+OUT_DIR="release"
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -239,6 +253,12 @@ while [ $# -gt 0 ]; do
         -t|--target)
             CUSTOM_TARGET="$2"
             shift 2
+            ;;
+        -d|--debug)
+            PROFILE="debug"
+            PROFILE_ARGS=""
+            OUT_DIR="debug"
+            shift
             ;;
         *)
             log_error "Unknown option: $1"

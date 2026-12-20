@@ -32,7 +32,14 @@ Prebuilt binaries in the release zip:
 - `fish_11/linux-x86_64/fish_11_bot` (glibc x86_64, alongside
   `libfish_11.so` and `fish_11_cli`);
 - `fish_11/linux-x86_64-musl/fish_11_bot` (fully static x86_64; run
-  `chmod +x fish_11_bot` after extracting).
+  `chmod +x fish_11_bot` after extracting);
+- `fish_11/macos-x86_64/fish_11_bot` (macOS x86_64, alongside
+  `libfish_11.dylib` and `fish_11_cli`);
+- `fish_11/freebsd-x86_64/fish_11_bot` (FreeBSD x86_64, alongside
+  `libfish_11.so` and `fish_11_cli`).
+
+Debug packages are produced by `scripts/build_debug.ps1` (`-debug` zip suffix;
+binaries under `target/<target>/debug/`).
 
 ## Configuration
 
