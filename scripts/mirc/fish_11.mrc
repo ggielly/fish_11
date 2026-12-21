@@ -27,6 +27,8 @@ on *:CONNECT: {
   var %net = $fish11_GetIniValue(bnc_network)
   if (%net == $null) %net = $network
   if (%net != $null) noop $dll(%Fish11DllFile, FiSH11_SetNetwork, %net)
+  ; The /toolbar command requires a server connection.
+  fish11_InitToolbar
 }
 
 ; === DISPLAY COLORS ===
@@ -86,9 +88,6 @@ alias fish11_startup {
     }
     halt
   }
-
-  ; Toolbar padlock: mIRC only supports tooltips on toolbar buttons.
-  fish11_InitToolbar
 
   ; Relay bot nickname for FCEP-2 sync/backlog (set to your MLS test bot's nick)
   %Fish11RelayNick = fish11_mls_bot
@@ -184,6 +183,7 @@ alias fish11_startup {
   ; Initialize default settings if not already set
   if (%autokeyx == $null) { set %autokeyx [Off] }
   if (%NickTrack == $null) { set %NickTrack [Off] }
+  if (%Fish11MenuMode == $null) { set %Fish11MenuMode simple }
   ; Key exchange timeout (seconds) - keep in sync with DLL constant; can be overridden by user
   if (%KEY_EXCHANGE_TIMEOUT_SECONDS == $null) { set %KEY_EXCHANGE_TIMEOUT_SECONDS 10 }
 
@@ -241,13 +241,10 @@ on *:NICK:{
 ; - a 44-char base64 key is stored verbatim through FiSH11_SetKey
 ; - anything else (passphrase, UTF-8 key) is derived by FiSH11_SetKeyFromPlaintext
 alias fish11_writekey {
-  if ($1 == $null || $2 == $null) {
-    echo 4 -a Syntax: /fish11_setkey <nickname> <key>
-    return
-  }
-
-  var %target = $1
-  var %key = $2-
+  var %target = $fish11_ask($1, Nickname or channel:, $active)
+  if (%target == $null) return
+  var %key = $fish11_ask($2-, Key or passphrase:)
+  if (%key == $null) return
   var %msg
   var %is_base64 = 0
   if (($len(%key) == 44) && ($regex(%key, /^[A-Za-z0-9+\/=]+$/))) { var %is_base64 = 1 }
@@ -285,8 +282,13 @@ alias fish11_setkey { fish11_writekey $1- }
 
 alias fish11_setkey_manual {
   if ($1 == $null || $2 == $null) {
-    echo 4 -a Syntax: /fish11_setkey_manual <#channel> <base64_encoded_32byte_key>
-    echo 4 -a Example: /fish11_setkey_manual #secret AGN2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8s9T0
+    if ($window($active).type == channel) {
+      fish11_set_manual_key_dialog $active
+    }
+    else {
+      echo 4 -a Syntax: /fish11_setkey_manual <#channel> <base64_encoded_32byte_key>
+      echo 4 -a Example: /fish11_setkey_manual #secret AGN2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8s9T0
+    }
     return
   }
 
@@ -1544,6 +1546,8 @@ alias fish11_show_channel_key_info {
   var %channel = $1
 
   var %hasManualKey = $dll(%Fish11DllFile, FiSH11_HasManualChannelKey, %channel)
+  var %f2state = $dll(%Fish11DllFile, FiSH11_FCEP2_GetGroupState, %channel)
+  var %hasFcep2 = $iif($left(%f2state, 5) == STATE, 1, 0)
   var %encryptTopic = $fish11_GetChannelIniValue(%channel, encrypt_topic)
 
   window -dCo +l @FiSH-ChannelInfo -1 -1 400 150
@@ -1552,10 +1556,11 @@ alias fish11_show_channel_key_info {
   aline @FiSH-ChannelInfo Channel: %channel
   aline @FiSH-ChannelInfo $chr(160)
   aline @FiSH-ChannelInfo Manual Key: $iif(%hasManualKey == 1, Set, Not set)
+  aline @FiSH-ChannelInfo FCEP-2 group: $iif(%hasFcep2 == 1, Active, Not active)
   aline @FiSH-ChannelInfo Topic Encryption: $iif(%encryptTopic == 1, Enabled, Disabled)
   aline @FiSH-ChannelInfo $chr(160)
 
-  if (%hasManualKey == 1) {
+  if (%hasManualKey == 1 || %hasFcep2 == 1) {
     aline @FiSH-ChannelInfo Status: Channel encryption is ACTIVE
     aline @FiSH-ChannelInfo All messages and topics will be encrypted
   }
@@ -1563,10 +1568,6 @@ alias fish11_show_channel_key_info {
     aline @FiSH-ChannelInfo Status: Channel encryption is INACTIVE
     aline @FiSH-ChannelInfo Messages and topics will be sent in plain text
   }
-
-  button @FiSH-ChannelInfo "Close", 1, 150 120 100 25
-  var %result = $input(,pv,@FiSH-ChannelInfo)
-  window -c @FiSH-ChannelInfo
 }
 
 ; Remove channel key
@@ -2051,9 +2052,25 @@ alias fish10_removetopic {
 ; === MENUS ===
 
 ; Menu for channel windows
+; Switches between the compact ("simple") and the full ("expert") popup menus.
+; Menu titles are evaluated each time a popup opens, so no reload is needed.
+alias fish11_set_menu_mode {
+  if ($1 !isin simple expert) return
+  set %Fish11MenuMode $1
+  echo -at $+($fish11_ok(*** FiSH_11:), $chr(32), $fish11_dim(menu mode:), $chr(32), $fish11_cmd($1))
+}
+
 menu channel {
-  -
-  FiSH_11 channel encryption
+  $iif(%Fish11MenuMode == simple, FiSH_11 quick)
+  .Show channel key info:fish11_show_channel_key_info $chan
+  .Add channel key...:fish11_set_manual_key_dialog $chan
+  .Create FCEP-2 group:fish11_fcep2_create_group $chan
+  .Show FCEP-2 group state:fish11_fcep2_state $chan
+  .Encrypt topic:fish11_SetChannelIniValue $chan encrypt_topic 1
+  .Decrypt topic:fish11_SetChannelIniValue $chan encrypt_topic 0
+  .Show fingerprint:fish11_showfingerprint $chan
+  $iif(%Fish11MenuMode == expert, -)
+  $iif(%Fish11MenuMode == expert, FiSH_11 channel encryption)
   .Add a channel key encryption
   ..Manual key : fish11_set_manual_key_dialog $chan
   ..FCEP-2 group : fish11_fcep2_create_group $chan
@@ -2121,8 +2138,8 @@ menu channel {
       echo $color(Mode text) -at *** FiSH_11: Topic for $chan is: %result
     }
   }
-  -
-  FiSH_10 legacy (Blowfish)
+  $iif(%Fish11MenuMode == expert, -)
+  $iif(%Fish11MenuMode == expert, FiSH_10 legacy (Blowfish))
   .Show legacy key :fish10_showkey $chan
   .Set legacy key... :{ var %key = $?="Enter hex Blowfish key (4-56 bytes):" | if (%key != $null) fish10_setkey $chan %key }
   .Remove legacy key :fish10_delkey $chan
@@ -2130,8 +2147,14 @@ menu channel {
 
 ; Menu for query windows
 menu query {
-  -
-  FiSH_11
+  $iif(%Fish11MenuMode == simple, FiSH_11 quick)
+  .Key exchange:fish11_X25519_INIT $1
+  .Show key:fish11_showkey $1
+  .Show fingerprint:fish11_showfingerprint $1
+  .Set key...:{ var %k = $?="Enter key or passphrase:" | if (%k != $null) fish11_setkey $1 %k }
+  .Remove key:fish11_removekey $1
+  $iif(%Fish11MenuMode == expert, -)
+  $iif(%Fish11MenuMode == expert, FiSH_11)
   .X25519 keyXchange: fish11_X25519_INIT $1
   .-
   .Show key :fish11_showkey $1
@@ -2164,8 +2187,8 @@ menu query {
       echo $color(Mode text) -at *** FiSH: decrypted message: %decrypted
     }
   }
-  -
-  FiSH_10 legacy (DH1080)
+  $iif(%Fish11MenuMode == expert, -)
+  $iif(%Fish11MenuMode == expert, FiSH_10 legacy (DH1080))
   .DH1080 keyXchange: fish10_keyx $1
   .-
   .Show legacy key :fish10_showkey $1
@@ -2175,8 +2198,14 @@ menu query {
 
 ; Menu for nicklist
 menu nicklist {
-  -
-  FiSH_11
+  $iif(%Fish11MenuMode == simple, FiSH_11 quick)
+  .Key exchange:fish11_X25519_INIT $1
+  .Show key:fish11_showkey $1
+  .Show fingerprint:fish11_showfingerprint $1
+  .Set key...:{ var %k = $?="Enter key or passphrase:" | if (%k != $null) fish11_setkey $1 %k }
+  .Remove key:fish11_removekey $1
+  $iif(%Fish11MenuMode == expert, -)
+  $iif(%Fish11MenuMode == expert, FiSH_11)
   .X25519 keyXchange: fish11_X25519_INIT $1
   .-
   .Show key :fish11_showkey $1
@@ -2202,8 +2231,8 @@ menu nicklist {
       echo $color(Mode text) -at *** FiSH: decrypted message: %decrypted
     }
   }
-  -
-  FiSH_10 legacy (DH1080)
+  $iif(%Fish11MenuMode == expert, -)
+  $iif(%Fish11MenuMode == expert, FiSH_10 legacy (DH1080))
   .DH1080 keyXchange: fish10_keyx $1
   .-
   .Show legacy key :fish10_showkey $1
@@ -2214,7 +2243,13 @@ menu nicklist {
 
 ; Common menu available in all windows
 menu status,channel,nicklist,query {
-  FiSH_11
+  $iif(%Fish11MenuMode == simple && $menu == status, FiSH_11 quick)
+  .Help:fish11_help
+  .Version:fish11_version
+  .Keychain status:fish11_masterkey_status
+  .Unlock keychain:fish11_unlock
+  .Lock keychain:fish11_lock
+  $iif(%Fish11MenuMode == expert, FiSH_11)
   .Core version :fish11_version
   .Injection version : fish11_injection_version
   .Help :fish11_help
@@ -2330,8 +2365,8 @@ menu status,channel,nicklist,query {
   ..View INI file :fish11_ViewIniFile
   ..Show encryption stats :fish11_stats
 
-  -
-  FiSH_10 legacy compatibility
+  $iif(%Fish11MenuMode == expert, -)
+  $iif(%Fish11MenuMode == expert, FiSH_10 legacy compatibility)
   .DH1080 key exchange :fish10_keyx $active
   .Show legacy key :fish10_showkey $active
   .Set legacy key... :{ var %key = $?="Enter hex Blowfish key (4-56 bytes):" | if (%key != $null) fish10_setkey $active %key }
@@ -2353,20 +2388,31 @@ menu status,channel,nicklist,query {
     echo $color(Mode text) -at *** Compatible with mIRC FiSH 10.x and other FiSH implementations
     echo $color(Mode text) -at *** Use DH1080 for automatic key exchange or set keys manually
   }
+  Menu mode
+  .$iif(%Fish11MenuMode == simple, $style(1)) Simple:fish11_set_menu_mode simple
+  .$iif(%Fish11MenuMode == expert, $style(1)) Expert:fish11_set_menu_mode expert
 }
 
 
 ; Window context menus
+menu menubar {
+  FiSH_11
+  .$iif(%Fish11MenuMode == simple, $style(1)) Simple menu:fish11_set_menu_mode simple
+  .$iif(%Fish11MenuMode == expert, $style(1)) Expert menu:fish11_set_menu_mode expert
+  .-
+  .Help:fish11_help
+  .Keychain status:fish11_masterkey_status
+}
 menu @fishdebug {
-  &Copy to Clipboard: fishdebug.clip
-  -
-  &Refresh:{ clear @fishdebug | fish11_debug }
-  C&lose:{ window -c @fishdebug }
+  $iif(%Fish11MenuMode == expert, &Copy to Clipboard): fishdebug.clip
+  $iif(%Fish11MenuMode == expert, -)
+  $iif(%Fish11MenuMode == expert, &Refresh):{ clear @fishdebug | fish11_debug }
+  $iif(%Fish11MenuMode == expert, C&lose):{ window -c @fishdebug }
 }
 
 
 menu @iniviewer {
-  &Save Changes:{ 
+  $iif(%Fish11MenuMode == expert, &Save Changes):{ 
     var %temp_file = $+($nofile(%fish_config_file), fish_11.tmp)
     var %backup_file = %fish_config_file $+ .bak
     
@@ -2393,7 +2439,7 @@ menu @iniviewer {
       .rename %backup_file %fish_config_file
     }
   }
-  &Refresh:{ 
+  $iif(%Fish11MenuMode == expert, &Refresh):{ 
     clear @iniviewer
     var %i = 1
     while (%i <= $lines(%fish_config_file)) {
@@ -2401,8 +2447,8 @@ menu @iniviewer {
       inc %i
     }
   }
-  -
-  C&lose:{ window -c @iniviewer }
+  $iif(%Fish11MenuMode == expert, -)
+  $iif(%Fish11MenuMode == expert, C&lose):{ window -c @iniviewer }
 }
 
 
@@ -2537,6 +2583,7 @@ alias fish11_InitToolbar {
   ; Already added in this mIRC session (script reload): keep the button and
   ; only refresh it later.
   if (%Fish11Toolbar == 1) return
+  if ($server == $null) return
   var %png = $+($fish11_asset_dir, fish11-lock.png)
   if (!$isfile(%png)) { set %Fish11Toolbar 0 | return }
   toolbar -avu Fish11Lock $qt(FiSH_11 encryption status) %png $qt(/fish11_show_lock_status)
@@ -2547,6 +2594,7 @@ alias fish11_InitToolbar {
 ; $3 = algorithm label.
 alias fish11_UpdateToolbar {
   if (%Fish11Toolbar != 1) return
+  if ($server == $null) return
   var %png = $+($fish11_asset_dir, $iif($2 == locked, fish11-lock.png, fish11-unlock.png))
   toolbar -t Fish11Lock $qt(FiSH_11: $1 - $3)
   if ($isfile(%png)) toolbar -p Fish11Lock %png
@@ -2650,11 +2698,10 @@ alias fish11_apply_mark {
 
 ; === PLAIN PREFIX ===
 alias fish11_prefix {
-  if ($1 != $null) {
-    var %value = $1-
-    fish11_SetIniValue plain_prefix %value
-    echo -at $+($fish11_ok(*** FiSH:), $chr(32), $fish11_dim(plain-prefix set to), $chr(32), $fish11_cmd($1-))
-  }
+  var %value = $fish11_ask($1-, Plain-text prefix:, +p)
+  if (%value == $null) return
+  fish11_SetIniValue plain_prefix %value
+  echo -at $+($fish11_ok(*** FiSH:), $chr(32), $fish11_dim(plain-prefix set to), $chr(32), $fish11_cmd(%value))
 }
 
 
@@ -2984,8 +3031,7 @@ alias fish11_fcep2_init_device {
   var %label = $iif($1-, $1-, mIRC_User)
   ; Device initialization writes to the keychain: unlock it first instead of
   ; failing with "keychain is locked".
-  fish11_require_masterkey
-  if ($dll(%Fish11DllFile, FiSH11_MasterKeyIsUnlocked, $null) != 1) return
+  if ($fish11_require_masterkey != 1) return
   var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_InitDevice, %label)
   if ($left(%result, 2) == OK) {
     var %dev_id = $gettok(%result, 2, 32)
@@ -3015,17 +3061,21 @@ alias -l fish11_send_fcep2_lines {
 }
 
 alias fish11_fcep2_create_group {
-  if ($1 == $null) { echo 4 -a Syntax: /fcep2_create <#channel> [keypackage1] ... | return }
-  var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_CreateGroup, $1-)
+  if ($fish11_require_masterkey != 1) return
+  var %chan = $fish11_ask($1, Channel to create the group in:, $iif($window($active).type == channel, $active,))
+  if (%chan == $null) return
+  var %extra = $2-
+  var %args = $+(%chan, $iif(%extra != $null, $chr(32) $+ %extra,))
+  var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_CreateGroup, %args)
   if ($left(%result, 13) == GROUP_CREATED) {
     var %gid = $gettok(%result, 2, 1)
-    echo $color(Mode text) -ts *** FiSH_11 FCEP-2: group created for $1 (gid: %gid $+ )
-    hadd -m fish11.fcep2.groups $1 %gid
+    echo $color(Mode text) -ts *** FiSH_11 FCEP-2: group created for %chan (gid: %gid $+ )
+    hadd -m fish11.fcep2.groups %chan %gid
     var %welcome = $gettok(%result, 3, 1)
     var %commit = $gettok(%result, 4, 1)
     if (%welcome != NONE) {
-      echo $color(Mode text) -ts *** FiSH_11 FCEP-2: sending Welcome to $1
-      fish11_send_fcep2_notice_lines $1 %welcome
+      echo $color(Mode text) -ts *** FiSH_11 FCEP-2: sending Welcome to %chan
+      fish11_send_fcep2_notice_lines %chan %welcome
     }
     ; The Commit is only for pre-existing members: after a fresh group
     ; creation every invited member joins through the Welcome.
@@ -3035,7 +3085,10 @@ alias fish11_fcep2_create_group {
 
 ; === FCEP-2 KEYPACKAGE GENERATION ===
 alias fish11_fcep2_gen_keypackage {
-  var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_GenKeyPackage, $iif($1-, $1-, mIRC_User))
+  if ($fish11_require_masterkey != 1) return
+  var %label = $fish11_ask($1-, Device label:, mIRC_User)
+  if (%label == $null) return
+  var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_GenKeyPackage, %label)
   if ($left(%result, 10) == KEYPACKAGE) {
     var %kp = $gettok(%result, 2, 32)
     echo $color(Mode text) -ts *** FiSH_11 FCEP-2: KeyPackage generated
@@ -3083,10 +3136,23 @@ alias fish11_fcep2_process {
   }
 }
 
+; Returns $1 if provided, otherwise asks for it in an mIRC popup.
+; $2 = prompt text, $3- = default value.
+alias fish11_ask {
+  if ($1 != $null) return $1
+  var %default = $3-
+  return $input($iif($2 != $null, $2, Enter a value:), eq, FiSH_11, %default)
+}
+
 ; === FCEP-2 PROPOSAL ===
 alias fish11_fcep2_propose {
-  if (($1 == $null) || ($2 == $null)) { echo 4 -a Syntax: /fcep2_propose <#channel> <ADD|REMOVE|UPDATE> [arg] | return }
-  var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_SubmitProposal, $1-)
+  if ($fish11_require_masterkey != 1) return
+  var %chan = $fish11_ask($1, Channel for the proposal:)
+  if (%chan == $null) return
+  var %op = $fish11_ask($2, Proposal type: ADD, REMOVE or UPDATE)
+  if (%op == $null) return
+  var %arg = $fish11_ask($3, Value for %op (optional):)
+  var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_SubmitProposal, %chan %op %arg)
   if ($left(%result, 15) == PROPOSAL_CACHED) {
     echo $color(Mode text) -ts *** FiSH_11 FCEP-2: proposal cached (pending: $gettok(%result, 3, 32) $+ )
   }
@@ -3095,32 +3161,40 @@ alias fish11_fcep2_propose {
 
 ; === FCEP-2 COMMIT ===
 alias fish11_fcep2_commit {
-  if ($1 == $null) { echo 4 -a Syntax: /fcep2_commit <#channel> | return }
-  var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_SendCommit, $1)
+  if ($fish11_require_masterkey != 1) return
+  var %chan = $fish11_ask($1, Channel to commit:)
+  if (%chan == $null) return
+  var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_SendCommit, %chan)
   if ($left(%result, 11) == COMMIT_SENT) {
     echo $color(Mode text) -ts *** FiSH_11 FCEP-2: commit sent, epoch= $+ $gettok(%result, 2, 61)
     var %envelopes = $gettok(%result, 3-, 32)
-    if (%envelopes != $null) { fish11_send_fcep2_lines $1 %envelopes }
+    if (%envelopes != $null) { fish11_send_fcep2_lines %chan %envelopes }
   }
   else { echo 4 -ts *** FiSH_11 FCEP-2 ERROR: %result }
 }
 
 ; === FCEP-2 REMOVE DEVICE ===
 alias fish11_fcep2_remove {
-  if (($1 == $null) || ($2 == $null)) { echo 4 -a Syntax: /fcep2_remove <#channel> <device_id_hex> | return }
-  var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_RemoveDevice, $1 $2)
+  if ($fish11_require_masterkey != 1) return
+  var %chan = $fish11_ask($1, Channel of the device:)
+  if (%chan == $null) return
+  var %device = $fish11_ask($2, Device ID to remove:)
+  if (%device == $null) return
+  var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_RemoveDevice, %chan %device)
   if ($left(%result, 17) == REMOVAL_COMMITTED) {
     echo $color(Mode text) -ts *** FiSH_11 FCEP-2: device removed, epoch= $+ $gettok(%result, 2, 61)
     var %envelopes = $gettok(%result, 3-, 32)
-    if (%envelopes != $null) { fish11_send_fcep2_lines $1 %envelopes }
+    if (%envelopes != $null) { fish11_send_fcep2_lines %chan %envelopes }
   }
   else { echo 4 -ts *** FiSH_11 FCEP-2 ERROR: %result }
 }
 
 ; === FCEP-2 SYNC ===
 alias fish11_fcep2_sync {
-  if ($1 == $null) { echo 4 -a Syntax: /fcep2_sync <#channel> | return }
-  var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_SyncGroup, $1)
+  if ($fish11_require_masterkey != 1) return
+  var %chan = $fish11_ask($1, Channel to sync:)
+  if (%chan == $null) return
+  var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_SyncGroup, %chan)
   if ($left(%result, 12) == SYNC_REQUEST) {
     echo $color(Mode text) -ts *** FiSH_11 FCEP-2: sync request generated
     var %envelope = $gettok(%result, 2-, 32)
@@ -3154,30 +3228,38 @@ alias fish11_fcep2_state {
 
 ; === FCEP-2 RESOLVE CONFLICT ===
 alias fish11_fcep2_resolve {
-  if ($1 == $null) { echo 4 -a Syntax: /fcep2_resolve <#channel> | return }
-  var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_ResolveConflict, $1)
+  if ($fish11_require_masterkey != 1) return
+  var %chan = $fish11_ask($1, Channel with the conflict:)
+  if (%chan == $null) return
+  var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_ResolveConflict, %chan)
   if ($left(%result, 2) == OK) {
-    echo $color(Mode text) -ts *** FiSH_11 FCEP-2: conflict resolved for $1
+    echo $color(Mode text) -ts *** FiSH_11 FCEP-2: conflict resolved for %chan
   }
   else { echo 4 -ts *** FiSH_11 FCEP-2 ERROR: %result }
 }
 
 ; === FCEP-2 SET TRUST ===
 alias fish11_fcep2_trust {
-  if (($1 == $null) || ($2 == $null)) { echo 4 -a Syntax: /fcep2_trust <device_id_hex> <UNKNOWN|TOFU|VERIFIED|CHANGED|REVOKED> | return }
-  var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_SetTrust, $1 $2)
+  if ($fish11_require_masterkey != 1) return
+  var %device = $fish11_ask($1, Device ID:)
+  if (%device == $null) return
+  var %level = $fish11_ask($2, Trust level: UNKNOWN, TOFU, VERIFIED, CHANGED or REVOKED, TOFU)
+  if (%level == $null) return
+  var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_SetTrust, %device %level)
   if ($left(%result, 2) == OK) {
-    echo $color(Mode text) -ts *** FiSH_11 FCEP-2: trust set to $2 for $1
+    echo $color(Mode text) -ts *** FiSH_11 FCEP-2: trust set to %level for %device
   }
   else { echo 4 -ts *** FiSH_11 FCEP-2 ERROR: %result }
 }
 
 ; === FCEP-2 EXPORT STATE ===
 alias fish11_fcep2_export {
-  if ($1 == $null) { echo 4 -a Syntax: /fcep2_export <#channel> | return }
-  var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_ExportState, $1)
+  if ($fish11_require_masterkey != 1) return
+  var %chan = $fish11_ask($1, Channel to export:)
+  if (%chan == $null) return
+  var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_ExportState, %chan)
   if ($left(%result, 6) == EXPORT) {
-    echo $color(Mode text) -ts *** FiSH_11 FCEP-2: state exported for $1
+    echo $color(Mode text) -ts *** FiSH_11 FCEP-2: state exported for %chan
     clipboard $gettok(%result, 2, 32)
     echo $color(Mode text) -ts *** FiSH_11 FCEP-2: export data copied to clipboard
   }
@@ -3186,16 +3268,21 @@ alias fish11_fcep2_export {
 
 ; === FCEP-2 IMPORT STATE ===
 alias fish11_fcep2_import {
-  if (($1 == $null) || ($2 == $null)) { echo 4 -a Syntax: /fcep2_import <#channel> <base64_data> | return }
-  var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_ImportState, $1 $2-)
+  if ($fish11_require_masterkey != 1) return
+  var %chan = $fish11_ask($1, Channel to import into:)
+  if (%chan == $null) return
+  var %data = $fish11_ask($2-, Base64 group state to import:)
+  if (%data == $null) return
+  var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_ImportState, %chan %data)
   if ($left(%result, 8) == IMPORTED) {
-    echo $color(Mode text) -ts *** FiSH_11 FCEP-2: state imported for $1 (epoch= $+ $gettok(%result, 2, 61) $+ , members= $+ $gettok(%result, 4, 61) $+ )
+    echo $color(Mode text) -ts *** FiSH_11 FCEP-2: state imported for %chan (epoch= $+ $gettok(%result, 2, 61) $+ , members= $+ $gettok(%result, 4, 61) $+ )
   }
   else { echo 4 -ts *** FiSH_11 FCEP-2 ERROR: %result }
 }
 
 ; === FCEP-2 FILL POOL ===
 alias fish11_fcep2_fill_pool {
+  if ($fish11_require_masterkey != 1) return
   var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_FillKeyPackagePool, $iif($1, $1, 10))
   if ($left(%result, 11) == POOL_FILLED) {
     echo $color(Mode text) -ts *** FiSH_11 FCEP-2: pool filled ($gettok(%result, 2, 61) generated, $gettok(%result, 4, 61) ready)
@@ -3205,10 +3292,14 @@ alias fish11_fcep2_fill_pool {
 
 ; === FCEP-2 SET POLICY ===
 alias fish11_fcep2_policy {
-  if (($1 == $null) || ($2 == $null)) { echo 4 -a Syntax: /fcep2_policy <#channel> <ALWAYS|REQUIRE_ALL|BEST_EFFORT|DISABLED> | return }
-  var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_SetEncryptionPolicy, $1 $2)
+  if ($fish11_require_masterkey != 1) return
+  var %chan = $fish11_ask($1, Channel for the policy:)
+  if (%chan == $null) return
+  var %policy = $fish11_ask($2, Policy: ALWAYS, REQUIRE_ALL, BEST_EFFORT or DISABLED, ALWAYS)
+  if (%policy == $null) return
+  var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_SetEncryptionPolicy, %chan %policy)
   if ($left(%result, 10) == POLICY_SET) {
-    echo $color(Mode text) -ts *** FiSH_11 FCEP-2: policy set to $2 for $1
+    echo $color(Mode text) -ts *** FiSH_11 FCEP-2: policy set to %policy for %chan
   }
   else { echo 4 -ts *** FiSH_11 FCEP-2 ERROR: %result }
 }

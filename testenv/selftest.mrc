@@ -366,6 +366,11 @@ alias fish11_selftest_run {
   stcheck MarkSuffix $iif($qt($fish11_apply_mark(1, X, msg)) == $qt(msg X),1,0)
   stcheck MarkPrefix $iif($qt($fish11_apply_mark(2, X, msg)) == $qt(Xmsg),1,0)
   stcheck MarkNone $iif($qt($fish11_apply_mark(0, X, msg)) == $qt(msg),1,0)
+  stcheck AskWithArg $iif($fish11_ask(hello, Prompt:) == hello,1,0)
+  stcheck MenuModeSimple $iif(%Fish11MenuMode == simple,1,0) %Fish11MenuMode
+  fish11_set_menu_mode expert
+  stcheck MenuModeExpert $iif(%Fish11MenuMode == expert,1,0) %Fish11MenuMode
+  fish11_set_menu_mode simple
   stcheck KeystorePath $iif($pos($fish11_keystore_path, fish_11_keystore.ini, 1) > 0,1,0) path=[ $+ $fish11_keystore_path $+ ]
 
   ; ---------- key exchange (needs a connection) ----------

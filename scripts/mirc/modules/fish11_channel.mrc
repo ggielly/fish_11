@@ -261,10 +261,6 @@ alias fish11_show_channel_key_info {
     aline @FiSH-ChannelInfo Status: Channel encryption is INACTIVE
     aline @FiSH-ChannelInfo Messages and topics will be sent in plain text
   }
-
-  button @FiSH-ChannelInfo "Close", 1, 150 120 100 25
-  var %result = $input(,pv,@FiSH-ChannelInfo)
-  window -c @FiSH-ChannelInfo
 }
 
 ; Remove channel key
