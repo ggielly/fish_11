@@ -1290,14 +1290,8 @@ on ^*:TEXT:*:?:{
       var %mark_enc = $fish11_mark_encrypted
       if (%mark_enc == $null) { %mark_enc = $chr(183) }
 
-      if (%mark_pos == 2) {
-        ; Prefix mark
-        echo $color(Message text) -t $nick %mark_enc $+ < $+ $nick $+ > %decrypted
-      }
-      else {
-        ; Suffix mark (default)
-        echo $color(Message text) -t $nick < $+ $nick $+ > %decrypted $+ $chr(32) $+ %mark_enc
-      }
+      var %body = < $+ $nick $+ > $chr(32) $+ %decrypted
+      echo $color(Message text) -t $nick $fish11_apply_mark(%mark_pos, %mark_enc, %body)
     }
     haltdef
     halt
@@ -1325,14 +1319,8 @@ on ^*:TEXT:*:#:{
       var %mark_enc = $fish11_mark_encrypted
       if (%mark_enc == $null) { %mark_enc = $chr(183) }
 
-      if (%mark_pos == 2) {
-        ; Prefix mark
-        echo $color(Message text) -t $chan %mark_enc $+ < $+ $nick $+ > %decrypted
-      }
-      else {
-        ; Suffix mark (default)
-        echo $color(Message text) -t $chan < $+ $nick $+ > %decrypted $+ $chr(32) $+ %mark_enc
-      }
+      var %body = < $+ $nick $+ > $chr(32) $+ %decrypted
+      echo $color(Message text) -t $chan $fish11_apply_mark(%mark_pos, %mark_enc, %body)
     }
     haltdef
     halt
@@ -1362,6 +1350,9 @@ on ^*:ACTION:*:?:{
 
       if (%mark_pos == 2) {
         echo $color(Action text) -t $nick * %mark_enc $+ $nick %decrypted
+      }
+      elseif (%mark_pos == 0) {
+        echo $color(Action text) -t $nick * $nick %decrypted
       }
       else {
         echo $color(Action text) -t $nick * $nick %decrypted $+ $chr(32) $+ %mark_enc
@@ -1394,6 +1385,9 @@ on ^*:ACTION:*:#:{
       if (%mark_pos == 2) {
         echo $color(Action text) -t $chan * %mark_enc $+ $nick %decrypted
       }
+      elseif (%mark_pos == 0) {
+        echo $color(Action text) -t $chan * $nick %decrypted
+      }
       else {
         echo $color(Action text) -t $chan * $nick %decrypted $+ $chr(32) $+ %mark_enc
       }
@@ -1422,12 +1416,8 @@ on ^*:NOTICE:*:#:{
       var %mark_enc = $fish11_mark_encrypted
       if (%mark_enc == $null) { %mark_enc = $chr(183) }
 
-      if (%mark_pos == 2) {
-        echo $color(Mode text) -t $chan %mark_enc $+ - $+ $chan $+ - %decrypted
-      }
-      else {
-        echo $color(Mode text) -t $chan - $+ $chan $+ - %decrypted $+ $chr(32) $+ %mark_enc
-      }
+      var %body = - $+ $chan $+ - $+ %decrypted
+      echo $color(Mode text) -t $chan $fish11_apply_mark(%mark_pos, %mark_enc, %body)
     }
     haltdef
     halt
@@ -1968,12 +1958,8 @@ on ^*:NOTICE:*:?:{
       var %mark_enc = $fish11_mark_encrypted
       if (%mark_enc == $null) { %mark_enc = $chr(183) }
 
-      if (%mark_pos == 2) {
-        echo $color(Mode text) -t $nick %mark_enc $+ - $+ $nick $+ - %decrypted
-      }
-      else {
-        echo $color(Mode text) -t $nick - $+ $nick $+ - %decrypted $+ $chr(32) $+ %mark_enc
-      }
+      var %body = - $+ $nick $+ - $+ %decrypted
+      echo $color(Mode text) -t $nick $fish11_apply_mark(%mark_pos, %mark_enc, %body)
     }
     haltdef
     halt
@@ -3080,7 +3066,9 @@ alias fish11_fcep2_process {
   if ($left(%result, 9) == DECRYPTED) {
     var %chan = $gettok(%result, 3, 32)
     var %plaintext = $gettok(%result, 4-, 32)
-    echo $color(Message text) -m %chan *** $gettok(%result, 2, 32) $+ : %plaintext
+    var %mark_pos = $fish11_GetIniIntValue(mark_position 1)
+    var %mark_enc = $fish11_mark_encrypted
+    echo $color(Message text) -m %chan *** $gettok(%result, 2, 32) $+ : $fish11_apply_mark(%mark_pos, %mark_enc, %plaintext)
   }
   elseif ($left(%result, 6) == JOINED) {
     var %chan = $gettok(%result, 2, 32)

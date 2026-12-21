@@ -363,6 +363,9 @@ alias fish11_selftest_run {
   stcheck ManualKeyNormalizePad $iif($len($fish11_normalize_manual_key($str(A,43))) == 44,1,0)
   stcheck ManualKeyBase64 $iif($fish11_check_manual_key($str(A,43) $+ =) == $null,1,0)
   stcheck ManualKeyPassphrase $iif($fish11_check_manual_key(123456789012) == $null,1,0)
+  stcheck MarkSuffix $iif($qt($fish11_apply_mark(1, X, msg)) == $qt(msg X),1,0)
+  stcheck MarkPrefix $iif($qt($fish11_apply_mark(2, X, msg)) == $qt(Xmsg),1,0)
+  stcheck MarkNone $iif($qt($fish11_apply_mark(0, X, msg)) == $qt(msg),1,0)
   stcheck KeystorePath $iif($pos($fish11_keystore_path, fish_11_keystore.ini, 1) > 0,1,0) path=[ $+ $fish11_keystore_path $+ ]
 
   ; ---------- key exchange (needs a connection) ----------
