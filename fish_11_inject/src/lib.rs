@@ -19,6 +19,7 @@
 mod buffer_pool;
 mod dll_interface;
 mod engines;
+mod error;
 mod helpers_inject;
 mod hook_socket;
 mod hook_ssl;
@@ -42,7 +43,7 @@ use socket::info::SocketInfo;
 use windows::Win32::Foundation::HMODULE;
 
 /// Global buffer pool for efficient memory management
-pub static BUFFER_POOL: Lazy<Arc<BufferPool>> = Lazy::new(|| BufferPool::new());
+pub static BUFFER_POOL: Lazy<Arc<BufferPool>> = Lazy::new(BufferPool::new);
 
 /// Thread-safe socket tracking using DashMap for better concurrency
 pub static ACTIVE_SOCKETS: Lazy<DashMap<u32, Arc<SocketInfo>>> = Lazy::new(DashMap::new);
@@ -134,22 +135,30 @@ pub const FISH_INJECT_VERSION: u32 = 11;
 */
 /// Entry point for Windows DLL.
 /// WE START HERE !
+///
+/// # Safety
+/// This is called by the Windows loader with the module handle it chose.
+/// It must not be called directly by other code.
 #[no_mangle]
 pub unsafe extern "system" fn DllMain(
     h_module: HMODULE,
     ul_reason_for_call: u32,
     _: *mut c_void,
 ) -> i32 {
+    // Values from the Windows loader (winnt.h).
+    const DLL_PROCESS_DETACH: u32 = 0;
+    const DLL_PROCESS_ATTACH: u32 = 1;
+
     match ul_reason_for_call {
-        1 => {
+        DLL_PROCESS_ATTACH => {
             DLL_HANDLE.store(h_module.0, std::sync::atomic::Ordering::Release);
             1
         }
-        0 => {
+        DLL_PROCESS_DETACH => {
             DLL_HANDLE.store(null_mut(), std::sync::atomic::Ordering::Release);
             LOADED.store(false, std::sync::atomic::Ordering::Release);
             1
         }
-        2 | 3 | _ => 1,
+        _ => 1,
     }
 }

@@ -2,37 +2,31 @@ use log::{debug, info, warn};
 
 use super::info::SocketInfo;
 
+/// Hard cap for the per-socket raw receive buffer (anti-DoS).
+const MAX_RECEIVED_BUFFER: usize = 1_000_000;
+/// Free space kept after truncation so small reads do not truncate every time.
+const RECEIVED_BUFFER_MARGIN: usize = 10_000;
+
 impl SocketInfo {
     pub fn write_received_data(&self, data: &[u8]) {
         // Safely handle buffer extension without catch_unwind on the entire operation
         match self.received_buffer.try_lock() {
             Some(mut buffer) => {
                 // Check for potential buffer overflows before extending
-                if buffer.len() + data.len() > 1_000_000 {
-                    // TODO : 1MB limit as an example
+                let needed = buffer.len().saturating_add(data.len());
+                if needed > MAX_RECEIVED_BUFFER {
                     warn!(
-                        "Socket {}: received buffer exceeds 1MB limit, truncating older data to mitigate DoS attack",
-                        self.socket
+                        "Socket {}: received buffer exceeds {} bytes, truncating older data to mitigate DoS attack",
+                        self.socket, MAX_RECEIVED_BUFFER
                     );
 
                     // Calculate how much data we need to drop to make room for new data
-                    // Keep some margin (10KB) to avoid having to truncate on every small addition
-                    let overflow_amount = (buffer.len() + data.len()) - 990_000;
+                    let overflow_amount =
+                        needed.saturating_sub(MAX_RECEIVED_BUFFER - RECEIVED_BUFFER_MARGIN);
 
                     // Drop the oldest data from the front of the buffer
                     if overflow_amount < buffer.len() {
-                        // Use AssertUnwindSafe for the drain operation which might panic
-                        if let Err(_) =
-                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                buffer.drain(0..overflow_amount);
-                            }))
-                        {
-                            warn!(
-                                "Socket {}: Failed to truncate buffer, clearing instead",
-                                self.socket
-                            );
-                            buffer.clear();
-                        }
+                        buffer.drain(0..overflow_amount);
                     } else {
                         // If the current data is too big, clear the buffer completely
                         buffer.clear();
@@ -44,20 +38,12 @@ impl SocketInfo {
                     );
                 }
 
-                // Use a separate catch_unwind just for extending the buffer
-                let extend_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    buffer.extend_from_slice(data);
-                }));
-
-                if extend_result.is_err() {
-                    warn!("Socket {}: failed to extend buffer with new data", self.socket);
-                } else {
-                    debug!(
-                        "Socket {}: write_received_data called, {} bytes",
-                        self.socket,
-                        data.len()
-                    );
-                }
+                buffer.extend_from_slice(data);
+                debug!(
+                    "Socket {}: write_received_data called, {} bytes",
+                    self.socket,
+                    data.len()
+                );
             }
             None => {
                 warn!("Socket {}: could not acquire lock on received_buffer", self.socket);
@@ -142,7 +128,13 @@ impl SocketInfo {
     }
 
     pub fn get_processed_buffer(&self) -> Vec<u8> {
-        self.processed_incoming_buffer.lock().iter().cloned().collect()
+        match self.processed_incoming_buffer.try_lock() {
+            Some(processed) => processed.iter().cloned().collect(),
+            None => {
+                warn!("Socket {}: could not acquire lock on processed_incoming_buffer", self.socket);
+                Vec::new()
+            }
+        }
     }
 
     /// Drain only complete lines (ending with `\r\n`) from the processed
@@ -156,7 +148,13 @@ impl SocketInfo {
             return Vec::new();
         }
 
-        let mut processed = self.processed_incoming_buffer.lock();
+        let mut processed = match self.processed_incoming_buffer.try_lock() {
+            Some(guard) => guard,
+            None => {
+                warn!("Socket {}: could not acquire lock on processed_incoming_buffer", self.socket);
+                return Vec::new();
+            }
+        };
         if processed.is_empty() {
             return Vec::new();
         }
@@ -189,7 +187,13 @@ impl SocketInfo {
             return Vec::new();
         }
 
-        let mut processed = self.processed_incoming_buffer.lock();
+        let mut processed = match self.processed_incoming_buffer.try_lock() {
+            Some(guard) => guard,
+            None => {
+                warn!("Socket {}: could not acquire lock on processed_incoming_buffer", self.socket);
+                return Vec::new();
+            }
+        };
         let count = std::cmp::min(max_bytes, processed.len());
         if count == 0 {
             return Vec::new();
@@ -212,7 +216,13 @@ impl SocketInfo {
         if max_bytes == 0 {
             return Vec::new();
         }
-        let mut buffer = self.received_buffer.lock();
+        let mut buffer = match self.received_buffer.try_lock() {
+            Some(guard) => guard,
+            None => {
+                warn!("Socket {}: could not acquire lock on received_buffer", self.socket);
+                return Vec::new();
+            }
+        };
         let count = std::cmp::min(max_bytes, buffer.len());
         if count == 0 {
             return Vec::new();
@@ -224,18 +234,26 @@ impl SocketInfo {
     }
 
     pub fn received_len(&self) -> usize {
-        self.received_buffer.lock().len()
+        match self.received_buffer.try_lock() {
+            Some(buffer) => buffer.len(),
+            None => {
+                warn!("Socket {}: could not acquire lock on received_buffer", self.socket);
+                0
+            }
+        }
     }
 
     pub fn clear_processed_buffer(&self) {
-        let mut buffer = self.processed_incoming_buffer.lock();
-        crate::zeroize_utils::zeroize_vecdeque(&mut buffer);
+        if let Some(mut buffer) = self.processed_incoming_buffer.try_lock() {
+            crate::zeroize_utils::zeroize_vecdeque(&mut buffer);
+        }
     }
 
     /// Wipe and clear the raw received buffer.
     pub fn clear_received_buffer(&self) {
-        let mut buffer = self.received_buffer.lock();
-        crate::zeroize_utils::zeroize_vec(&mut buffer);
+        if let Some(mut buffer) = self.received_buffer.try_lock() {
+            crate::zeroize_utils::zeroize_vec(&mut buffer);
+        }
     }
 }
 
@@ -270,4 +288,31 @@ fn last_crlf_boundary(first: &[u8], second: &[u8], limit: usize) -> Option<usize
         .windows(2)
         .rposition(|w| w == b"\r\n")
         .map(|position| first.len() + position + 2)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::last_crlf_boundary;
+
+    #[test]
+    fn finds_last_crlf_in_first_slice() {
+        assert_eq!(last_crlf_boundary(b"a\r\nb\r\nc", b"", 100), Some(6));
+    }
+
+    #[test]
+    fn finds_crlf_spanning_the_two_slices() {
+        assert_eq!(last_crlf_boundary(b"abc\r", b"\nxyz", 100), Some(5));
+    }
+
+    #[test]
+    fn respects_the_limit() {
+        // The limit stops inside the first slice, before the CRLF.
+        assert_eq!(last_crlf_boundary(b"abc\r\n", b"", 4), None);
+    }
+
+    #[test]
+    fn returns_none_without_crlf() {
+        assert_eq!(last_crlf_boundary(b"abcdef", b"ghij", 100), None);
+        assert_eq!(last_crlf_boundary(b"", b"", 100), None);
+    }
 }

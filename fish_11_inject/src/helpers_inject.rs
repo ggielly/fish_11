@@ -35,7 +35,7 @@ unsafe fn unwrap_farproc(ptr: FARPROC) -> *const () {
     // `raw` is the inner fn pointer (guaranteed non-null by expect).
     // We transmute to `*const ()` — a universal opaque pointer — so the caller
     // can perform the final, typed `transmute` to its concrete function signature.
-    std::mem::transmute::<unsafe extern "system" fn() -> isize, *const ()>(raw)
+    raw as usize as *const ()
 }
 
 /// Initialize the logger
@@ -278,8 +278,7 @@ unsafe fn install_socket_hook<T: Copy + retour::Function>(
             // can fire on another thread and must find it in the mutex.
             {
                 let mut slot = hook_storage.lock().map_err(|_| {
-                    io::Error::new(
-                        io::ErrorKind::Other,
+                    io::Error::other(
                         format!("{}() hook mutex is poisoned", hook_name),
                     )
                 })?;
@@ -296,16 +295,14 @@ unsafe fn install_socket_hook<T: Copy + retour::Function>(
             info!("install_socket_hook: {} GenericDetour stored, enabling...", hook_name);
 
             let mut slot = hook_storage.lock().map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::Other,
+                io::Error::other(
                     format!("{}() hook mutex is poisoned", hook_name),
                 )
             })?;
             let enable_result = match slot.as_mut() {
                 Some(hook) => hook.enable(),
                 None => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::Other,
+                    return Err(io::Error::other(
                         format!("{}() hook disappeared before it could be enabled", hook_name),
                     ));
                 }
@@ -318,8 +315,7 @@ unsafe fn install_socket_hook<T: Copy + retour::Function>(
                 #[cfg(debug_assertions)]
                 error!("install_socket_hook: failed to enable {} hook: {:?}", hook_name, e);
 
-                return Err(io::Error::new(
-                    io::ErrorKind::Other,
+                return Err(io::Error::other(
                     format!("  - failed to enable {}() hook: {:?}", hook_name, e),
                 ));
             }
@@ -336,8 +332,7 @@ unsafe fn install_socket_hook<T: Copy + retour::Function>(
             #[cfg(debug_assertions)]
             error!("install_socket_hook: failed to create {} GenericDetour: {:?}", hook_name, e);
 
-            Err(io::Error::new(
-                io::ErrorKind::Other,
+            Err(io::Error::other(
                 format!("  - failed to create {}() hook: {:?}", hook_name, e),
             ))
         }

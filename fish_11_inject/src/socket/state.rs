@@ -155,17 +155,11 @@ mod tests {
         let invalid = vec![0xFFu8];
         let utf8_error = std::str::from_utf8(&invalid).unwrap_err();
         let socket_error: SocketError = utf8_error.into();
-        match socket_error {
-            SocketError::Utf8Error(_) => assert!(true), // Expected
-            _ => panic!("Expected Utf8Error"),
-        }
+        assert!(matches!(socket_error, SocketError::Utf8Error(_)));
 
         // Test IO error conversion
-        let io_error = std::io::Error::new(std::io::ErrorKind::Other, "test error");
+        let io_error = std::io::Error::other( "test error");
         let socket_error: SocketError = io_error.into();
-        match socket_error {
-            SocketError::IoError(_) => assert!(true), // Expected
-            _ => panic!("Expected IoError"),
-        }
+        assert!(matches!(socket_error, SocketError::IoError(_)));
     }
 }

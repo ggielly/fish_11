@@ -20,7 +20,7 @@ use crate::socket::info::SocketInfo;
 use crate::socket::state::SocketState;
 use crate::ssl_mapping::SslSocketMapping;
 use crate::zeroize_utils::zeroize_vec;
-use crate::{ACTIVE_SOCKETS, DISCARDED_SOCKETS, ENGINES, InjectEngines};
+use crate::{ACTIVE_SOCKETS, DISCARDED_SOCKETS, InjectEngines};
 
 /// Number of threads currently executing inside a Winsock detour.
 ///
@@ -212,15 +212,13 @@ pub unsafe extern "system" fn hooked_recv(
             return processed.len() as c_int;
         }
 
-        // Defensive cap: a peer flooding bytes without CRLF must not make this
-        // loop buffer/read forever. Flush raw bytes unchanged (drained once, so
-        // they can never be processed again as plaintext later).
-        if socket_info.received_len() > 1024 * 1024 {
-            let raw = socket_info.take_received_raw_bytes(max_len);
-            if !raw.is_empty() {
-                std::ptr::copy_nonoverlapping(raw.as_ptr(), buf, raw.len());
-                return raw.len() as c_int;
-            }
+        // No complete line yet: hand the partial bytes back unchanged
+        // instead of looping (and possibly blocking) until the line
+        // completes. They are drained, so they can never be processed twice.
+        let raw = socket_info.take_received_raw_bytes(max_len);
+        if !raw.is_empty() {
+            std::ptr::copy_nonoverlapping(raw.as_ptr(), buf, raw.len());
+            return raw.len() as c_int;
         }
     }
 }
@@ -455,7 +453,7 @@ pub fn get_or_create_socket(socket_id: u32) -> Arc<SocketInfo> {
         return socket_info.clone();
     }
 
-    let engines = match ENGINES.lock() {
+    let engines = match crate::lock_utils::try_lock_engines() {
         Ok(mut engines_guard) => {
             if engines_guard.is_none() {
                 *engines_guard = Some(Arc::new(InjectEngines::new()));
@@ -465,7 +463,7 @@ pub fn get_or_create_socket(socket_id: u32) -> Arc<SocketInfo> {
         Err(e) => {
             // Do not reuse a poisoned inner state (and never panic across the
             // FFI hook boundary): fall back to a fresh, known-good engine set.
-            error!("get_or_create_socket() : ENGINES mutex poisoned: {}", e);
+            error!("get_or_create_socket() : ENGINES lock unavailable: {}", e);
             Arc::new(InjectEngines::new())
         }
     };
@@ -487,8 +485,9 @@ pub(crate) fn _remove_socket(socket_id: u32) {
     match DISCARDED_SOCKETS.lock() {
         Ok(mut discarded) => discarded.push(socket_id),
         Err(e) => {
+            // Do not reuse a poisoned Vec: log and let the id be reclaimed by
+            // the OS anyway.
             error!("_remove_socket() : DISCARDED_SOCKETS mutex poisoned: {}", e);
-            e.into_inner().push(socket_id);
         }
     }
 }
@@ -582,13 +581,12 @@ pub fn uninstall_socket_hooks() {
 
 #[cfg(test)]
 mod tests {
-    //use super::*;
-    //use crate::engines::InjectEngines;
-    //use std::sync::Arc;
+    use super::*;
 
     #[test]
-    fn test_valid_exports() {
-        // Ensure that types compile, simple syntax check :D
-        assert!(true);
+    fn test_wsa_fail_sets_last_error() {
+        let rc = unsafe { wsa_fail(WSAEINVAL.0) };
+        assert_eq!(rc, -1);
+        assert_eq!(unsafe { WSAGetLastError() }, WSAEINVAL);
     }
 }

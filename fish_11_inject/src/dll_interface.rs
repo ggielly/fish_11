@@ -57,6 +57,8 @@ fn write_mirc_output_buffer(
     Ok(copy_len)
 }
 
+// Name kept uppercase to match mIRC's own LOADINFO struct.
+#[allow(clippy::upper_case_acronyms)]
 #[repr(C)]
 pub struct LOADINFO {
     pub m_version: u32, // mVersion (DWORD)
@@ -110,11 +112,10 @@ pub extern "system" fn LoadDll(loadinfo: *mut LOADINFO) -> c_int {
             guard
         }
         Err(e) => {
-            error!(
-                "LoadDll() : MAX_MIRC_RETURN_BYTES mutex poisoned, recovering inner value: {}",
-                e
-            );
-            e.into_inner()
+            // Fail closed: a poisoned lock means the buffer size is unknown,
+            // and guessing it could corrupt mIRC memory.
+            error!("LoadDll() : MAX_MIRC_RETURN_BYTES mutex poisoned: {}", e);
+            return MIRC_HALT;
         }
     };
 
@@ -148,19 +149,10 @@ pub extern "system" fn LoadDll(loadinfo: *mut LOADINFO) -> c_int {
             }
         }
         Err(e) => {
-            error!("LoadDll() : failed to lock ENGINES: {}", e);
-            // Poison recovery: the mutex was poisoned by a panic in another thread.
-            // We attempt to recover by using the inner value, but log a warning
-            // as this may indicate corrupted state.
-            let mut engines = e.into_inner();
-            if engines.is_none() {
-                *engines = Some(std::sync::Arc::new(InjectEngines::new()));
-                warn!(
-                    "LoadDll() : InjectEngines initialized after poison recovery. State may be unreliable."
-                );
-            } else {
-                warn!("LoadDll() : reusing existing InjectEngines after poison recovery.");
-            }
+            // Fail closed: do not reuse a poisoned global.
+            error!("LoadDll() : ENGINES mutex poisoned: {}", e);
+            li.m_keep = 0;
+            return MIRC_HALT;
         }
     }
 

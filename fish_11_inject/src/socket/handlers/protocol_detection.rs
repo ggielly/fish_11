@@ -7,7 +7,7 @@ impl SocketInfo {
     /// Handle the first data sent on a connection to identify protocol
     pub fn handle_protocol_detection(&self, data: &[u8]) -> Result<(), SocketError> {
         // Detect if this is likely TLS data based on first bytes
-        if data.len() > 0 && (data[0] == 0x16 || data[0] == 0x80) {
+        if !data.is_empty() && (data[0] == 0x16 || data[0] == 0x80) {
             // First byte of SSL/TLS handshake is typically 0x16 (handshake)
             // or 0x80 (SSLv2 compatible client hello)
             trace!(
@@ -414,10 +414,7 @@ pub fn extract_sni_from_client_hello(data: &[u8]) -> Option<String> {
 
     let mut pos = 5;
     pos += 1; // Skip handshake type (already checked)
-    let handshake_len = match read_u24(data, pos) {
-        Some(len) => len,
-        None => return None,
-    };
+    let handshake_len = read_u24(data, pos)?;
     pos += 3;
     if data.len() < pos + handshake_len {
         return None;

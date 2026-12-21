@@ -2,11 +2,17 @@ use windows::Win32::Foundation::{FARPROC, HMODULE};
 use windows::Win32::System::ProcessStatus::{GetModuleInformation, MODULEINFO};
 use windows::Win32::System::Threading::GetCurrentProcess;
 
+use crate::error::{HookError, HookResult};
+
 /// Validate a function pointer
 ///
 /// Checks:
 /// 1. Is not NULL
 /// 2. Is within the address space of the given module (if module handle provided)
+///
+/// # Safety
+/// When `module` is provided, it must be a valid handle to a loaded module and
+/// `ptr` must have been resolved from that module's export table.
 ///
 /// Note: Address-range validation is sufficient here because the pointers being validated
 /// are resolved from the module's export table via `GetProcAddress`. A pointer that falls
@@ -18,9 +24,9 @@ use windows::Win32::System::Threading::GetCurrentProcess;
 pub unsafe fn validate_function_pointer(
     ptr: FARPROC,
     module: Option<HMODULE>,
-) -> Result<(), String> {
+) -> HookResult<()> {
     if ptr.is_none() {
-        return Err("Function pointer is NULL".to_string());
+        return Err(HookError::Missing("function pointer"));
     }
 
     if let Some(h_module) = module {
@@ -33,22 +39,21 @@ pub unsafe fn validate_function_pointer(
         );
 
         if result.is_err() {
-            return Err("Failed to retrieve module information for validation".to_string());
+            return Err(HookError::ModuleInfo);
         }
 
         let base_addr = mod_info.lpBaseOfDll as usize;
         let end_addr = base_addr + mod_info.SizeOfImage as usize;
 
-        // Transmute FARPROC (Option<fn>) to address
         // SAFETY: ptr is guaranteed non-null by the is_none() check above.
-        // FARPROC is repr(Option<fn()>); transmute extracts the raw address for range comparison.
-        let func_addr: usize = std::mem::transmute(ptr.unwrap());
+        let func_addr: usize = ptr.unwrap() as usize;
 
         if func_addr < base_addr || func_addr >= end_addr {
-            return Err(format!(
-                "Function pointer {:p} is outside module address range [{:x} - {:x}]",
-                func_addr as *const (), base_addr, end_addr
-            ));
+            return Err(HookError::InvalidPointer {
+                address: func_addr,
+                base: base_addr,
+                end: end_addr,
+            });
         }
     }
 
@@ -68,7 +73,7 @@ pub unsafe fn validate_function_pointer(
 pub unsafe fn unsafe_transmute_validated<T: Copy>(
     ptr: FARPROC,
     module: Option<HMODULE>,
-) -> Result<T, String> {
+) -> HookResult<T> {
     // 1. Validate the pointer
     validate_function_pointer(ptr, module)?;
 
@@ -81,4 +86,16 @@ pub unsafe fn unsafe_transmute_validated<T: Copy>(
     let raw = ptr.unwrap();
     let func: T = std::mem::transmute_copy(&raw);
     Ok(func)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_null_function_pointer() {
+        // SAFETY: no module range is requested, so only the null check runs.
+        let result = unsafe { validate_function_pointer(None, None) };
+        assert!(result.is_err());
+    }
 }

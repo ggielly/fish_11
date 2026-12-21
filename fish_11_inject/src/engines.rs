@@ -631,7 +631,7 @@ mod tests {
         let safe_engine = safe_engine.unwrap();
         assert_eq!(safe_engine.version, FISH_INJECT_ENGINE_VERSION);
         assert_eq!(safe_engine.engine_name, "TestEngine");
-        assert_eq!(safe_engine.is_postprocessor, false);
+        assert!(!safe_engine.is_postprocessor);
     }
 
     #[test]

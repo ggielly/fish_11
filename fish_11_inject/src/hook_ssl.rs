@@ -9,6 +9,7 @@ use windows::Win32::Foundation::FARPROC;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
 use windows::core::PCSTR;
 
+use crate::error::{HookError, HookResult};
 use crate::hook_socket::get_or_create_socket;
 use crate::lock_utils::{InFlightGuard, try_lock_timeout, wait_for_in_flight};
 use crate::pointer_validation::validate_function_pointer;
@@ -21,6 +22,8 @@ use crate::zeroize_utils::zeroize_vec;
 static SSL_HOOKS_IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
 
 // OpenSSL opaque types.
+// Kept uppercase to match the OpenSSL C type name.
+#[allow(clippy::upper_case_acronyms)]
 #[repr(C)]
 pub struct SSL {
     _private: [u8; 0],
@@ -64,40 +67,40 @@ unsafe fn ssl_free_detour_original(hook: &GenericDetour<SslFreeFn>) -> SslFreeFn
     std::mem::transmute(hook.trampoline())
 }
 
-unsafe fn ssl_read_trampoline() -> Result<SslReadFn, String> {
+unsafe fn ssl_read_trampoline() -> HookResult<SslReadFn> {
     let guard = try_lock_timeout(&SSL_READ_HOOK, crate::lock_utils::DEFAULT_LOCK_TIMEOUT)
-        .map_err(|e| format!("SSL_read hook lock unavailable: {e}"))?;
+        .map_err(|e| HookError::Message(format!("SSL_read hook lock unavailable: {e}")))?;
     guard
         .as_ref()
         .map(|h| ssl_read_detour_original(h))
-        .ok_or_else(|| "Original SSL_read() function is not available".to_string())
+        .ok_or(HookError::Missing("Original SSL_read() function is not available"))
 }
 
-unsafe fn ssl_write_trampoline() -> Result<SslWriteFn, String> {
+unsafe fn ssl_write_trampoline() -> HookResult<SslWriteFn> {
     let guard = try_lock_timeout(&SSL_WRITE_HOOK, crate::lock_utils::DEFAULT_LOCK_TIMEOUT)
-        .map_err(|e| format!("SSL_write hook lock unavailable: {e}"))?;
+        .map_err(|e| HookError::Message(format!("SSL_write hook lock unavailable: {e}")))?;
     guard
         .as_ref()
         .map(|h| ssl_write_detour_original(h))
-        .ok_or_else(|| "Original SSL_write() function is not available".to_string())
+        .ok_or(HookError::Missing("Original SSL_write() function is not available"))
 }
 
-unsafe fn ssl_set_fd_trampoline() -> Result<SslSetFdFn, String> {
+unsafe fn ssl_set_fd_trampoline() -> HookResult<SslSetFdFn> {
     let guard = try_lock_timeout(&SSL_SET_FD_HOOK, crate::lock_utils::DEFAULT_LOCK_TIMEOUT)
-        .map_err(|e| format!("SSL_set_fd hook lock unavailable: {e}"))?;
+        .map_err(|e| HookError::Message(format!("SSL_set_fd hook lock unavailable: {e}")))?;
     guard
         .as_ref()
         .map(|h| ssl_set_fd_detour_original(h))
-        .ok_or_else(|| "Original SSL_set_fd() function is not available".to_string())
+        .ok_or(HookError::Missing("Original SSL_set_fd() function is not available"))
 }
 
-unsafe fn ssl_free_trampoline() -> Result<SslFreeFn, String> {
+unsafe fn ssl_free_trampoline() -> HookResult<SslFreeFn> {
     let guard = try_lock_timeout(&SSL_FREE_HOOK, crate::lock_utils::DEFAULT_LOCK_TIMEOUT)
-        .map_err(|e| format!("SSL_free hook lock unavailable: {e}"))?;
+        .map_err(|e| HookError::Message(format!("SSL_free hook lock unavailable: {e}")))?;
     guard
         .as_ref()
         .map(|h| ssl_free_detour_original(h))
-        .ok_or_else(|| "Original SSL_free() function is not available".to_string())
+        .ok_or(HookError::Missing("Original SSL_free() function is not available"))
 }
 
 unsafe extern "C" fn hooked_ssl_set_fd(ssl: *mut SSL, fd: c_int) -> c_int {
@@ -321,12 +324,13 @@ pub unsafe extern "C" fn hooked_ssl_read(ssl: *mut SSL, buf: *mut u8, num: c_int
             return processed.len() as c_int;
         }
 
-        if socket_info.received_len() > 1024 * 1024 {
-            let raw = socket_info.take_received_raw_bytes(max_len);
-            if !raw.is_empty() {
-                std::ptr::copy_nonoverlapping(raw.as_ptr(), buf, raw.len());
-                return raw.len() as c_int;
-            }
+        // No complete line yet: hand the partial bytes back unchanged
+        // instead of looping (and possibly blocking) until the line
+        // completes. They are drained, so they can never be processed twice.
+        let raw = socket_info.take_received_raw_bytes(max_len);
+        if !raw.is_empty() {
+            std::ptr::copy_nonoverlapping(raw.as_ptr(), buf, raw.len());
+            return raw.len() as c_int;
         }
     }
 }
@@ -425,24 +429,24 @@ unsafe extern "C" fn hooked_ssl_write(ssl: *mut SSL, buf: *const u8, num: c_int)
 fn lock_slot<'a, T: Function>(
     mutex: &'a StdMutex<Option<GenericDetour<T>>>,
     label: &str,
-) -> Result<std::sync::MutexGuard<'a, Option<GenericDetour<T>>>, String> {
-    mutex.lock().map_err(|_| format!("{label} hook mutex is poisoned"))
+) -> HookResult<std::sync::MutexGuard<'a, Option<GenericDetour<T>>>> {
+    mutex.lock().map_err(|_| HookError::Poisoned(format!("{label} hook")))
 }
 
 fn lock_value<'a, T>(
     mutex: &'a StdMutex<T>,
     label: &str,
-) -> Result<std::sync::MutexGuard<'a, T>, String> {
-    mutex.lock().map_err(|_| format!("{label} mutex is poisoned"))
+) -> HookResult<std::sync::MutexGuard<'a, T>> {
+    mutex.lock().map_err(|_| HookError::Poisoned(label.to_string()))
 }
 
 unsafe fn enable_hook<T: Copy + Function>(
     slot: &mut Option<GenericDetour<T>>,
     label: &str,
-) -> Result<(), String> {
+) -> HookResult<()> {
     match slot.as_mut() {
-        Some(hook) => hook.enable().map_err(|e| format!("Failed to enable {label} hook: {:?}", e)),
-        None => Err(format!("{label} hook vanished before enable")),
+        Some(hook) => hook.enable().map_err(|e| HookError::Detour(format!("failed to enable {label} hook: {e:?}"))),
+        None => Err(HookError::Missing("hook before enable")),
     }
 }
 
@@ -461,11 +465,11 @@ pub unsafe fn install_ssl_hooks(
     ssl_set_fd: SslSetFdFn,
     ssl_free: SslFreeFn,
     ssl_is_init_finished: SslIsInitFinishedProc,
-) -> Result<(), String> {
+) -> HookResult<()> {
     {
         let installed = lock_value(&SSL_HOOKS_INSTALLED, "SSL_HOOKS_INSTALLED")?;
         if *installed {
-            return Err("SSL hooks are already installed".to_string());
+            return Err(HookError::Message("SSL hooks are already installed".to_string()));
         }
     }
 
@@ -478,25 +482,25 @@ pub unsafe fn install_ssl_hooks(
 
     *ssl_read_hook = Some(
         GenericDetour::new(ssl_read, hooked_ssl_read)
-            .map_err(|e| format!("Failed to create SSL_read hook: {:?}", e))?,
+            .map_err(|e| HookError::Detour(format!("failed to create SSL_read hook: {e:?}")))?,
     );
     *ssl_write_hook = Some(
         GenericDetour::new(ssl_write, hooked_ssl_write)
-            .map_err(|e| format!("Failed to create SSL_write hook: {:?}", e))?,
+            .map_err(|e| HookError::Detour(format!("failed to create SSL_write hook: {e:?}")))?,
     );
     *ssl_set_fd_hook = Some(
         GenericDetour::new(ssl_set_fd, hooked_ssl_set_fd)
-            .map_err(|e| format!("Failed to create SSL_set_fd hook: {:?}", e))?,
+            .map_err(|e| HookError::Detour(format!("failed to create SSL_set_fd hook: {e:?}")))?,
     );
     *ssl_free_hook = Some(
         GenericDetour::new(ssl_free, hooked_ssl_free)
-            .map_err(|e| format!("Failed to create SSL_free hook: {:?}", e))?,
+            .map_err(|e| HookError::Detour(format!("failed to create SSL_free hook: {e:?}")))?,
     );
 
     *get_fd_slot = Some(ssl_get_fd);
     *is_init_slot = Some(ssl_is_init_finished);
 
-    let enable_result = (|| -> Result<(), String> {
+    let enable_result = (|| -> HookResult<()> {
         enable_hook(&mut ssl_read_hook, "SSL_read")?;
         enable_hook(&mut ssl_write_hook, "SSL_write")?;
         enable_hook(&mut ssl_set_fd_hook, "SSL_set_fd")?;
