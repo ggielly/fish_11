@@ -51,6 +51,72 @@ fn get_blowfish_ini_path() -> Result<PathBuf, DllError> {
     Ok(ini_path)
 }
 
+/// Default destination for a FiSH 10 migration: `blowfish.ini` in the mIRC
+/// directory, which is the file the FiSH 11 legacy engine reads.
+pub fn default_blowfish_ini_path() -> Result<PathBuf, DllError> {
+    get_blowfish_ini_path()
+}
+
+/// Names used by the old FiSH 10 settings section, which are not keys.
+fn is_legacy_setting(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "process_incoming"
+            | "process_outgoing"
+            | "plain_prefix"
+            | "encrypt_notice"
+            | "encrypt_action"
+            | "mark_position"
+            | "mark_encrypted"
+            | "myip_service"
+            | "no_legacy"
+            | "enforce_max_key_length"
+    )
+}
+
+/// Imports the keys of an old `blow.ini` into the FiSH 11 legacy store, merging
+/// them into `destination` (normally the mIRC `blowfish.ini`).
+///
+/// Old FiSH 10 settings and invalid entries are skipped. Returns the number of
+/// migrated keys. The in-memory legacy store of the current process is updated
+/// as well, so migrated keys are usable immediately.
+pub fn migrate_keys_from_ini(
+    source: &std::path::Path,
+    destination: &std::path::Path,
+) -> Result<usize, DllError> {
+    let keys = load_keys_from_blowfish_ini(source)?;
+    let destination_str = destination.to_string_lossy().into_owned();
+
+    let mut migrated = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for (target, key) in keys {
+        if is_legacy_setting(&target) || !seen.insert(target.clone()) {
+            continue;
+        }
+        migrated.push((target, key));
+    }
+
+    for (target, key) in &migrated {
+        save_key_to_blowfish_ini(target, key, &destination_str)?;
+    }
+
+    // Keep the in-memory store of this mIRC session in sync.
+    let config = super::LEGACY_CONFIG.read();
+    let mut store = config.legacy_keys.write();
+    for (target, key) in &migrated {
+        store.insert(target.clone(), key.clone());
+    }
+
+    log::info!(
+        "LEGACY: Migrated {} key(s) from {} to {}",
+        migrated.len(),
+        source.display(),
+        destination.display()
+    );
+
+    Ok(migrated.len())
+}
+
 /// Load keys from blowfish.ini file
 /// Supports both legacy format (target=hexkey) and FiSH 10 format with sections
 fn load_keys_from_blowfish_ini(

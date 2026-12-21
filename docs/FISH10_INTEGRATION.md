@@ -22,6 +22,25 @@ This document describes how to integrate the FiSH 10 legacy compatibility engine
 - The legacy DH1080 note below about "dummy DH operations" is obsolete: the
   DH1080 exports perform real X25519/Curve25519 key agreement.
 
+## Migrating from an old fish_10.mrc
+
+When `fish_11.mrc` starts and detects an older `fish_10.mrc` already loaded (the
+`fishdebug` alias exists without the `fish10_inert_with_fish11` marker), it no
+longer aborts silently: it opens a dialog offering to migrate the FiSH 10 keys.
+
+- **1 - migrate and restart (recommended)**: `blow.ini` is imported into the
+  FiSH 11 legacy store (`blowfish.ini` in the mIRC directory) through
+  `FiSH10_MigrateConfig <source>|<destination>`. Old FiSH 10 settings such as
+  `mark_encrypted` or `process_incoming` are skipped; only real keys are
+  copied. The in-memory legacy store is updated too.
+- **2 - restart without migrating**: keep the old file untouched.
+- **3 - cancel**: keep using FiSH 10; FiSH_11 does not start.
+
+A restart is required in every case: unloading `fish_10.mrc` does not unload
+`fish_inject.dll` from the mIRC process, and loading a second injector would
+crash mIRC. Remove `fish_10.mrc` from the script list (Alt+R -> Scripts) before
+restarting.
+
 ## Overview
 
 The FiSH 10 engine is designed to work seamlessly with the existing fish_inject architecture. It automatically detects and processes FiSH 10 messages (both encrypted messages and DH1080 key exchange) without requiring changes to the core fish_inject code.

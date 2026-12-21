@@ -1,10 +1,6 @@
-use std::ffi::c_char;
-use std::os::raw::c_int;
 
 use crate::dll_function_identifier;
 use crate::dll_interface::{CRATE_VERSION, CURRENT_YEAR};
-use crate::platform_types::{BOOL, HWND};
-use crate::unified_error::DllError;
 
 // Displays help information about the DLL, including version and available commands.
 //
@@ -31,6 +27,7 @@ dll_function_identifier!(FiSH11_Help, _data, {
             .to_string(),
         "  FiSH11_BncDetect <server> : detect a bouncer (znc/psybnc/bnc/none)".to_string(),
         "  FiSH11_BncNormalize <line> : strip bouncer replay decorations".to_string(),
+        "  FiSH10_MigrateConfig <blow.ini>|<blowfish.ini> : import FiSH 10 keys".to_string(),
         "  FiSH11_TestCrypt <message> : test encryption".to_string(),
     ];
 

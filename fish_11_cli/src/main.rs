@@ -10,7 +10,7 @@ use std::env;
 use std::ffi::CString;
 use std::os::raw::{c_char, c_int};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use fish_11_core::globals::{BUILD_DATE, BUILD_NUMBER, BUILD_TIME, BUILD_VERSION};
@@ -1842,7 +1842,7 @@ mod tests {
         let _data_buffer: Vec<u8> = vec![]; // Empty buffer
 
         // Simulate the length calculation logic with bounds check
-        let mut data_len = 0;
+        let data_len = 0;
         if buffer_size > 0 {
             // This condition should prevent execution
             // This block shouldn't execute when buffer_size is 0

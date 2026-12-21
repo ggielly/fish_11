@@ -1,9 +1,6 @@
 //! Provides statistics about encryption operations
 
-use std::ffi::c_char;
-use std::os::raw::c_int;
 
-use crate::platform_types::{BOOL, HWND};
 use crate::unified_error::DllError;
 use crate::{config, dll_function_identifier, log_debug, log_info};
 

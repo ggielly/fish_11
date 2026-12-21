@@ -1,6 +1,5 @@
 use crate::config::{get_fish11_config, update_fish11_config};
 use crate::dll_function_identifier;
-use crate::platform_types::{BOOL, HWND, c_char, c_int};
 use crate::unified_error::DllError;
 
 // Sets the encryption prefix in the configuration.

@@ -1,9 +1,6 @@
-use std::ffi::c_char;
-use std::os::raw::c_int;
 
 use base64::Engine;
 
-use crate::platform_types::{BOOL, HWND};
 use crate::unified_error::DllError;
 use crate::utils::normalize_nick;
 use crate::{buffer_utils, config, dll_function_identifier, log_debug};

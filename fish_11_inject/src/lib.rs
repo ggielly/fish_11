@@ -13,6 +13,9 @@
 ===============================================================================
 */
 #![cfg(windows)]
+// Some hooks and helpers are selected at runtime (OpenSSL vs Schannel, TLS vs
+// plain sockets), so the compiler cannot see every use in a given build.
+#![allow(dead_code)]
 mod buffer_pool;
 mod dll_interface;
 mod engines;

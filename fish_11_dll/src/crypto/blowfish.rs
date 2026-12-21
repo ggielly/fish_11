@@ -550,9 +550,6 @@ mod tests {
     #[test]
     fn test_utf8_lossy_conversion() {
         // Test the UTF-8 handling when decryption results in invalid UTF-8
-        let key = b"secretkey123456";
-        // Create ciphertext that will decrypt to invalid UTF-8 when using wrong key
-        // For this test, we'll directly test the lossy conversion
         let invalid_bytes = vec![0xFF, 0xFE, 0xFD]; // Invalid UTF-8 sequence
         let result = String::from_utf8(invalid_bytes);
         assert!(result.is_err());

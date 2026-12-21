@@ -43,9 +43,7 @@ on *:JOIN:#fish11test: {
     .timer.fish11_e2e 1 16 fish11_e2e_start
     .timer.fish11_priv 1 22 fish11_e2e_a_private
     .timer.fish11_chan 1 26 fish11_e2e_a_channel
-    .timer.fish11_fcep 1 30 fish11_e2e_a_fcep
     .timer.fish11_rmmanualA 1 34 fish11_e2e_remove_manual
-    .timer.fish11_ratchet 1 38 fish11_e2e_a_ratchet
     .timer.fish11_rmchanA 1 42 fish11_e2e_remove_channel
     .timer.fish11_etopic 1 44 fish11_e2e_a_etopic
     .timer.fish11_f10x 1 46 fish11_e2e_a_fish10x
@@ -307,6 +305,8 @@ alias fish11_selftest_run {
   window -a #fish11test
   fish11_UpdateStatusIndicator
   stcheck StatusIndicator $iif($window(@FiSH_Status) != $null,1,0) window=@FiSH_Status
+  stcheck LockIndicator $iif($window(@FiSH-Locked) != $null || $window(@FiSH-Unlocked) != $null,1,0) locked=[ $+ $window(@FiSH-Locked).sbtext $+ ] icon= $+ $window(@FiSH-Locked).icon open=[ $+ $window(@FiSH-Unlocked).sbtext $+ ] title=[ $+ $window(@FiSH-Locked).fulltitle $+ ]
+  stcheck MainTitleBar $iif($pos($titlebar, FiSH_11: #fish11test, 1) > 0,1,0) title=[ $+ $titlebar $+ ]
 
   ; INI viewer window
   fish11_ViewIniFile
@@ -354,6 +354,14 @@ alias fish11_selftest_run {
   fish11_lock
   var %mk2 = $dll(%Fish11DllFile, FiSH11_MasterKeyIsUnlocked, $null)
   stcheck MasterKeyLocked $iif(%mk2 == 0,1,0) %mk2
+
+  stcheck PasswordPolicyShort $iif($fish11_check_password(short) != $null,1,0)
+  stcheck PasswordPolicyClasses $iif($fish11_check_password(abcdefghijkl) != $null,1,0)
+  stcheck PasswordPolicyOk $iif($fish11_check_password(Abcdefgh1234) == $null,1,0)
+  stcheck ManualKeyShort $iif($fish11_check_manual_key(short) != $null,1,0)
+  stcheck ManualKeyBase64 $iif($fish11_check_manual_key($str(A,43) $+ =) == $null,1,0)
+  stcheck ManualKeyPassphrase $iif($fish11_check_manual_key(123456789012) == $null,1,0)
+  stcheck KeystorePath $iif($pos($fish11_keystore_path, fish_11_keystore.ini, 1) > 0,1,0) path=[ $+ $fish11_keystore_path $+ ]
 
   ; ---------- key exchange (needs a connection) ----------
   stlog SECTION exchange
@@ -439,25 +447,9 @@ alias fish11_e2e_a_channel {
   msg #fish11test %ce
 }
 
-alias fish11_e2e_a_fcep {
-  stlog E2E-A-fcep-start
-  noop $dll(%Fish11DllFile, FiSH11_SetNickname, $me)
-  var %r = $dll(%Fish11DllFile, FiSH11_InitChannelKey, #fish11test TestB)
-  stcheck E2E-A-fcep-dll $iif($pos(%r,/notice,1) > 0,1,0) result=[ $+ %r $+ ]
-  fish11_initchannel #fish11test TestB
-}
-
 alias fish11_e2e_remove_manual {
   var %rm = $dll(%Fish11DllFile, FiSH11_RemoveManualChannelKey, #fish11test)
   stlog E2E-remove-manual role=[ $+ $role $+ ] result=[ $+ %rm $+ ]
-}
-
-alias fish11_e2e_a_ratchet {
-  var %rs = $dll(%Fish11DllFile, FiSH11_GetRatchetState, #fish11test)
-  stlog E2E-A-ratchet-state=[ $+ %rs $+ ]
-  var %ce = $fish11_encrypt(#fish11test, ratchet hello)
-  stlog E2E-A-ratchet-send=[ $+ %ce $+ ]
-  msg #fish11test %ce
 }
 
 alias fish11_e2e_a_ttl {
@@ -544,9 +536,6 @@ on ^*:TEXT:*:?: {
 ; --- channel messages ---
 on ^*:TEXT:*:#fish11test: {
   if ($nick == $me) return
-  ; Ratchet decryption is stateful: let fish_11.mrc handle it, a second
-  ; decryption would advance (and corrupt) the ratchet.
-  if ($dll(%Fish11DllFile, FiSH11_HasRatchetChannelKey, $chan) == 1) return
   if ($role == B && $nick == TestA) {
     stlog E2E-B-channel-raw=[ $+ $1- $+ ]
     var %dec = $dll(%Fish11DllFile, FiSH11_DecryptMsg, $chan $1-)

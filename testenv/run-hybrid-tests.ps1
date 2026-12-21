@@ -35,6 +35,9 @@ foreach ($role in 'A', 'B') {
     Copy-Item $dll $dst -Force
     Copy-Item (Join-Path $repo 'scripts\mirc\fish_11.mrc') $dst -Force
     Copy-Item (Join-Path $repo 'testenv\selftest.mrc') $dst -Force
+    $assets = Join-Path $dst 'assets'
+    if (Test-Path $assets) { Remove-Item $assets -Recurse -Force }
+    Copy-Item (Join-Path $repo 'assets') $dst -Recurse -Force
 
     # Point the self-test at the dedicated IRC port.
     $st = Join-Path $dst 'selftest.mrc'

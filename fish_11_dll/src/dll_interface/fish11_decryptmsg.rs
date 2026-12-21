@@ -1,8 +1,5 @@
-use std::ffi::c_char;
-use std::os::raw::c_int;
 
 use crate::dll_interface::utility;
-use crate::platform_types::{BOOL, HWND};
 use crate::unified_error::DllError;
 use crate::{buffer_utils, config, crypto, dll_function_identifier, log_debug};
 
@@ -198,7 +195,7 @@ mod tests {
     #[test]
     fn test_decryptmsg_channel_valid() {
         let channel = "#testchan";
-        let original_message = "Hello channel!";
+        let _original_message = "Hello channel!";
 
         // Test the decryption process logic (we can't fully test the function without calling it directly)
         // but we can test that channel messages would be handled through the ratchet mechanism
@@ -307,7 +304,7 @@ mod tests {
     #[test]
     fn test_decryptmsg_replay_attack_detection() {
         // This tests the logic for nonce cache that would detect replay attacks
-        let channel = "#replaytest";
+        let _channel = "#replaytest";
         let dummy_nonce = [0u8; 12]; // A mock nonce
 
         // Would test that adding the same nonce twice triggers the replay detection

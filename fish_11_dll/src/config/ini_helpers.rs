@@ -128,6 +128,14 @@ pub fn load_fish11_section(ini: &Ini, sections: &HashMap<String, String>) -> Fis
         if let Some(v) = ini.get_from(Some(section), "use_elligator") {
             fish11.use_elligator = parse_bool(v);
         }
+        if let Some(v) = ini.get_from(Some(section), "mark_outgoing") {
+            fish11.mark_outgoing = parse_bool(v);
+        }
+        if let Some(v) = ini.get_from(Some(section), "mark_style") {
+            if let Some(style) = parse_i64(v) {
+                fish11.mark_style = style as u8;
+            }
+        }
         if let Some(v) = ini.get_from(Some(section), "nickname") {
             fish11.nickname = v.to_string();
         }
@@ -158,6 +166,8 @@ pub fn save_fish11_section(ini: &mut Ini, fish11: &Fish11Section) {
         .set("bnc_network", fish11.bnc_network.as_str())
         .set("bnc_strip_timestamps", fish11.bnc_strip_timestamps.to_string().as_str())
         .set("use_elligator", fish11.use_elligator.to_string().as_str())
+        .set("mark_outgoing", fish11.mark_outgoing.to_string().as_str())
+        .set("mark_style", fish11.mark_style.to_string().as_str())
         .set("nickname", fish11.nickname.as_str());
 }
 

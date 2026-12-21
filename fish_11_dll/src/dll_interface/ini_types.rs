@@ -1,8 +1,5 @@
-use std::ffi::c_char;
-use std::os::raw::c_int;
 
 use crate::config::{get_fish11_config, update_fish11_config};
-use crate::platform_types::{BOOL, HWND};
 use crate::unified_error::DllError;
 use crate::{config, dll_function_identifier, log_debug};
 
@@ -52,6 +49,7 @@ dll_function_identifier!(INI_GetBool, data, {
         "auto_rekey_join" => config.auto_rekey_join,
         "bnc_strip_timestamps" => config.bnc_strip_timestamps,
         "use_elligator" => config.use_elligator,
+        "mark_outgoing" => config.mark_outgoing,
         _ => default,
     };
 
@@ -116,6 +114,7 @@ dll_function_identifier!(INI_GetInt, data, {
 
     let value = match key.to_lowercase().as_str() {
         "mark_position" => config.mark_position as i32,
+        "mark_style" => config.mark_style as i32,
         _ => default,
     };
 
@@ -228,6 +227,12 @@ dll_function_identifier!(INI_SetInt, data, {
         "use_elligator" => {
             config.use_elligator = value != 0;
         }
+        "mark_outgoing" => {
+            config.mark_outgoing = value != 0;
+        }
+        "mark_style" => {
+            config.mark_style = value as u8;
+        }
         _ => {
             // Do not claim success for a setting that was not applied.
             log_debug!("INI_SetInt: unknown configuration key '{}'", key);
@@ -269,6 +274,8 @@ mod tests {
             bnc_network: String::new(),
             bnc_strip_timestamps: true,
             use_elligator: true,
+            mark_outgoing: false,
+            mark_style: 1,
         };
         update_fish11_config(config).unwrap();
     }

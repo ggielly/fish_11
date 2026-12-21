@@ -13,7 +13,9 @@
          mIRC folder to create mIRC/fish_11/) including the bot and every OS
          binary, then zip them with an explicit version+build name:
          FiSH_11-v<version>-build<build>-windows-i686[-debug].zip
-      5. write a SHA-256 checksum and build one zip per platform
+      5. write a SHA-256 checksum, build one zip per platform and, when
+         makensis is installed, a Windows setup executable
+         (FiSH_11-v<version>-build<build>-windows-i686-setup.exe)
       6. upload the combined zip, its checksum and every per-platform zip to
          the GitHub release v<version> (created as a draft when it does not
          exist)
@@ -374,6 +376,11 @@ try {
         Copy-Item (Join-Path $Root 'docs\FISH_11_BOT.md') $PkgDir -Force
     }
 
+    $assetDir = Join-Path $PkgDir 'assets\icons'
+    New-Item -ItemType Directory -Force -Path $assetDir | Out-Null
+    Copy-Item (Join-Path $Root 'assets\icons\*') $assetDir -Force
+    Write-Ok 'fish_11/assets/icons'
+
     # Bundled legacy FiSH 10 assets (standalone old DLLs + script), installed in fish_11\
     $legacyAssets = @(
         @{ Src = Join-Path $Root 'scripts\mirc\fish_10.mrc'; Dest = 'fish_10.mrc' },
@@ -479,6 +486,7 @@ Included files (inside fish_11\)
 - fish_11_cli.exe      command-line testing tool
 - fish_11.mrc          mIRC script interface
 - fish_11.ini.example  configuration template (never overwrites fish_11.ini)
+- assets\icons\       toolbar/switchbar padlock icons (ico + png)
 - fish_11_bot.exe      FCEP-2 IRC bot (Windows x86 static)
 - fish_11_bot.toml.example  bot configuration template
 - FISH_11_BOT.md       bot documentation
@@ -542,6 +550,7 @@ cross_targets=$(if ($CrossTargets.Count -eq 0) { 'skipped' } else { $CrossTarget
     if (Test-Path $PerArchDir) { Remove-Item $PerArchDir -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $PerArchDir | Out-Null
     $ArchZips = @()
+    $InstallerPath = $null
 
     # Windows/mIRC package: everything in fish_11\ except the cross-platform folders
     $winStage = Join-Path $PerArchDir 'stage-windows-i686-mirc'
@@ -552,6 +561,27 @@ cross_targets=$(if ($CrossTargets.Count -eq 0) { 'skipped' } else { $CrossTarget
     $winZip = Join-Path $PerArchDir "FiSH_11-v$Version-build$Build-windows-i686-mirc$ProfileSuffix.zip"
     if (Test-Path $winZip) { Remove-Item $winZip -Force }
     Compress-Archive -Path (Join-Path $winStage '*') -DestinationPath $winZip
+
+    # Optional NSIS installer built from the same Windows payload.
+    $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
+    $pf86 = ${env:ProgramFiles(x86)}
+    if (-not $makensis -and $pf86) {
+        $candidate = Join-Path $pf86 'NSIS\makensis.exe'
+        if (Test-Path $candidate) { $makensis = $candidate }
+    }
+    if ($makensis) {
+        $InstallerPath = Join-Path $PerArchDir "FiSH_11-v$Version-build$Build-windows-i686-setup$ProfileSuffix.exe"
+        if (Test-Path $InstallerPath) { Remove-Item $InstallerPath -Force }
+        & $makensis /V2 "/DVERSION=$Version" "/DSRCDIR=$winInner" "/DOUTFILE=$InstallerPath" (Join-Path $Root 'installer\fish_11.nsi')
+        if ($LASTEXITCODE -ne 0) { Fail 'NSIS installer build failed' }
+        $installerHash = (Get-FileHash $InstallerPath -Algorithm SHA256).Hash
+        "$installerHash  $(Split-Path $InstallerPath -Leaf)" | Out-File -FilePath "$InstallerPath.sha256" -Encoding ASCII
+        Write-Ok (Split-Path $InstallerPath -Leaf)
+    }
+    else {
+        Write-Warn 'makensis not found - NSIS installer skipped (zip packages only)'
+    }
+
     Remove-Item $winStage -Recurse -Force
     $ArchZips += @{ Path = $winZip; Platform = 'windows-i686-mirc' }
     Write-Ok (Split-Path $winZip -Leaf)
@@ -581,6 +611,10 @@ cross_targets=$(if ($CrossTargets.Count -eq 0) { 'skipped' } else { $CrossTarget
     # ---------------------------------------------------------------- upload
     $UploadPaths = @($ZipPath, $ShaPath)
     $UploadPaths += ($ArchZips | ForEach-Object { $_.Path })
+    if ($InstallerPath -and (Test-Path $InstallerPath)) {
+        $UploadPaths += $InstallerPath
+        if (Test-Path "$InstallerPath.sha256") { $UploadPaths += "$InstallerPath.sha256" }
+    }
     $QuotedUploadPaths = ($UploadPaths | ForEach-Object { '"' + $_ + '"' }) -join ' '
 
     if ($NoUpload) {

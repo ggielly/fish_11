@@ -13,9 +13,8 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use fish_11_mls::envelope::{EnvelopeTarget, Fcep2Envelope, Fcep2Type};
 use fish_11_mls::fragment::{Fragment, FragmentAssembler, fragment_payload};
 use fish_11_mls::group::{self, GroupMode, ProcessedFcep2Message};
-use fish_11_mls::identity::{self, GroupBinding, TrustState};
+use fish_11_mls::identity::{GroupBinding, TrustState};
 use fish_11_mls::keypackage::{self, KeyPackageStatus};
-use fish_11_mls::persistence::CommitConflictData;
 use fish_11_mls::provider::build_group_config;
 use once_cell::sync::Lazy;
 use openmls::prelude::*;
@@ -25,11 +24,9 @@ use serde::{Deserialize, Serialize};
 use tls_codec::Deserialize as TlsDeserialize;
 
 use crate::fcep2::state::{
-    GROUPS, GroupSession, KEYPOOL, PROVIDER, REMOTE_KEYPACKAGES, TRUST, casemapping,
+    GROUPS, GroupSession, KEYPOOL, REMOTE_KEYPACKAGES, TRUST, casemapping,
     find_member_by_device, hex16, member_devices, parse_hex16, to_dll, with_device, with_group,
-    with_provider,
 };
-use crate::platform_types::{BOOL, HWND};
 use crate::unified_error::DllError;
 use crate::{buffer_utils, dll_function_identifier};
 
@@ -108,6 +105,8 @@ fn group_target(group: &MlsGroup) -> EnvelopeTarget {
     EnvelopeTarget::GroupId(group.group_id().as_slice().to_vec())
 }
 
+// Kept for group-id lookups from the mIRC interface (may not be wired yet).
+#[allow(dead_code)]
 fn find_channel_by_group_id(gid: &[u8]) -> Option<String> {
     GROUPS
         .lock()
@@ -232,7 +231,7 @@ dll_function_identifier!(FiSH11_FCEP2_CreateGroup, data, {
             v
         };
 
-        let (mut group, welcome_raw, commit_raw) = if keypackages.is_empty() {
+        let (group, welcome_raw, commit_raw) = if keypackages.is_empty() {
             let group = MlsGroup::new(
                 provider,
                 &device.signer,

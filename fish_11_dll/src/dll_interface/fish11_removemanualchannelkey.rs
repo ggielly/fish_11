@@ -1,7 +1,4 @@
-use std::ffi::c_char;
-use std::os::raw::c_int;
 
-use crate::platform_types::{BOOL, HWND};
 use crate::unified_error::DllError;
 use crate::{buffer_utils, config, dll_function_identifier, log_debug};
 
@@ -37,6 +34,7 @@ mod tests {
     use std::ptr;
 
     use super::*;
+    use std::os::raw::c_int;
     use crate::dll_interface::MIRC_IDENTIFIER;
 
     fn call_remove_manual_channel_key(input: &str, buffer_size: usize) -> (c_int, String) {

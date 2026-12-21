@@ -1,7 +1,4 @@
-use std::ffi::c_char;
-use std::os::raw::c_int;
 
-use crate::platform_types::{BOOL, HWND};
 use crate::unified_error::DllError;
 use crate::utils::normalize_nick;
 use crate::{buffer_utils, config, dll_function_identifier};
@@ -55,6 +52,7 @@ mod tests {
     use std::ptr;
 
     use super::*;
+    use std::os::raw::c_int;
 
     fn call_delkey(input: &str, buffer_size: usize) -> (c_int, String) {
         let mut buffer = vec![0i8; buffer_size];

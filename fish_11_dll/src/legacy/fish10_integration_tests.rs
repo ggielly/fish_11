@@ -5,7 +5,6 @@
 
 #[cfg(test)]
 mod integration_tests {
-    use super::*;
     use crate::crypto::{blowfish, dh1080};
     use crate::legacy::fish10_config::{get_encrypt_topic_setting, set_encrypt_topic_setting};
     use crate::legacy::fish10_key_management::store_legacy_key;

@@ -3,12 +3,9 @@
 //! This function provides compatibility with the legacy FiSH 10 encryption
 //! using Blowfish encryption.
 
-use std::ffi::c_char;
-use std::os::raw::c_int;
 
 use crate::crypto::blowfish;
 use crate::dll_interface::utility;
-use crate::platform_types::{BOOL, HWND};
 use crate::unified_error::DllError;
 use crate::{buffer_utils, dll_function_identifier, legacy, log_debug};
 

@@ -33,6 +33,7 @@ mod utility;
 pub use fish_10::fish10_decryptmsg::FiSH10_DecryptMsg;
 pub use fish_10::fish10_encryptmsg::FiSH10_EncryptMsg;
 pub use fish_10::fish10_haskey::{FiSH10_GetKey, FiSH10_GetKeyInfo, FiSH10_HasKey};
+pub use fish_10::fish10_migrate::FiSH10_MigrateConfig;
 pub use fish_10::fish10_register_engine::{
     FiSH10_GetEngineVersion, FiSH10_IsEngineAvailable, FiSH10_RegisterEngine,
 };

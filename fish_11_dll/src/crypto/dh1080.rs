@@ -16,7 +16,6 @@ use rand::rngs::OsRng;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
-use crate::platform_types::{BOOL, HWND, c_char, c_int};
 use crate::unified_error::DllError;
 use crate::{buffer_utils, dll_function_identifier, legacy, log_debug};
 
@@ -505,7 +504,6 @@ mod tests {
         assert!(parse_dh1080_private_key_hex("0102").is_ok());
     }
 
-    use super::*;
     use crate::legacy::test_utils::clear_test_dh1080_keys;
 
     #[test]

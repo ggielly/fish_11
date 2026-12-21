@@ -3,7 +3,6 @@
 //! This module provides the DLL interface for getting the topic encryption setting
 //! for a specific network and channel.
 
-use crate::platform_types::{BOOL, HWND, c_char, c_int};
 use crate::unified_error::DllError;
 use crate::{buffer_utils, dll_function_identifier};
 

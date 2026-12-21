@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use fish_11_mls::envelope::{EnvelopeTarget, Fcep2Envelope, Fcep2Type};
+use fish_11_mls::envelope::{Fcep2Envelope, Fcep2Type};
 use fish_11_mls::fragment::{Fragment, FragmentAssembler};
 use fish_11_mls::keypackage::message_epoch;
 use irc::client::prelude::*;

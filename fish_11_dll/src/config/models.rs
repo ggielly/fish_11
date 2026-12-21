@@ -1,29 +1,7 @@
 //! Data models for the configuration system
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
-
-/// Maximum number of previous ratchet keys to retain.
-///
-/// This window allows decryption of out-of-order messages while maintaining
-/// forward secrecy. A window of 5 keys provides tolerance for typical IRC
-/// network conditions (reordering, multi-server routing, netsplits) while
-/// maintaining forward secrecy.
-///
-/// Security trade-off: Larger window = better reliability but slower FS.
-/// Set to 5 per RFC FCEP-1 Section 7.2 recommendation. This handles common
-/// IRC out-of-order scenarios (up to 5 messages displaced) while keeping
-/// the attack surface manageable : old keys are zeroized on eviction.
-const MAX_PREVIOUS_KEYS: usize = 5;
-
-/// Maximum number of nonces to cache per channel for replay detection.
-///
-/// Each nonce is 12 bytes. A cache of 100 nonces provides:
-/// - Memory: 1.2 KB per channel
-/// - Protection window: ~100 messages (depends on traffic)
-///
-/// Security trade-off: larger cache = longer replay protection but more memory.
-const MAX_NONCE_CACHE_SIZE: usize = 100;
 
 /// Data for an entry (user or channel)
 #[derive(Clone, Default, PartialEq)]
@@ -70,6 +48,10 @@ pub struct Fish11Section {
     pub bnc_strip_timestamps: bool,
     /// Send X25519 public keys as Elligator2 representatives when available.
     pub use_elligator: bool,
+    /// Add an encryption mark to locally echoed outgoing messages.
+    pub mark_outgoing: bool,
+    /// Outgoing mark style: 1 = suffix, 2 = prefix, 3 = colored brackets.
+    pub mark_style: u8,
 }
 
 impl Default for Fish11Section {
@@ -92,6 +74,8 @@ impl Default for Fish11Section {
             bnc_network: String::new(),
             bnc_strip_timestamps: true,
             use_elligator: true,
+            mark_outgoing: false,
+            mark_style: 1,
         }
     }
 }

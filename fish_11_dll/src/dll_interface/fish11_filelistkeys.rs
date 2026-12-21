@@ -1,8 +1,4 @@
-use std::ffi::c_char;
-use std::os::raw::c_int;
 
-use crate::platform_types::{BOOL, HWND};
-use crate::unified_error::DllError;
 use crate::{config, dll_function_identifier, log_debug};
 
 dll_function_identifier!(FiSH11_FileListKeys, data, {
@@ -54,7 +50,8 @@ mod tests {
     use std::ptr;
 
     use super::*;
-    use crate::dll_interface::MIRC_IDENTIFIER;
+    use std::ffi::c_char;
+    use std::os::raw::c_int;
 
     fn call_listkeys(buffer_size: usize) -> (c_int, String) {
         let mut buffer = vec![0i8; buffer_size];

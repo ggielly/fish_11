@@ -90,7 +90,7 @@ impl IrcClient {
             .await
             .map_err(|e| format!("connect {host}:{port}: {e}"))?;
         let _ = stream.set_nodelay(true);
-        let (read, mut writer) = stream.into_split();
+        let (read, writer) = stream.into_split();
         let mut client = Self { writer, reader: BufReader::new(read), nick: nick.to_string() };
 
         if let Some(pw) = password {

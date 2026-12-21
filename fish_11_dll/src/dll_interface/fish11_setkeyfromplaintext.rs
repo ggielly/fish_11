@@ -1,9 +1,6 @@
 // fish_11_dll/src/dll_interface/fish11_setkeyfromplaintext.rs
 
-use std::ffi::c_char;
-use std::os::raw::c_int;
 
-use crate::platform_types::{BOOL, HWND};
 use crate::unified_error::DllError;
 use crate::utils::key_derivation::{
     MIN_PASSWORD_LEN, SHARED_KDF_V1_LEGACY_HKDF, derive_shared_password_key,

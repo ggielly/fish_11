@@ -152,7 +152,8 @@ mod tests {
     #[test]
     fn test_socket_error_conversions() {
         // Test UTF-8 error conversion
-        let utf8_error = std::str::from_utf8(b"\xFF").unwrap_err();
+        let invalid = vec![0xFFu8];
+        let utf8_error = std::str::from_utf8(&invalid).unwrap_err();
         let socket_error: SocketError = utf8_error.into();
         match socket_error {
             SocketError::Utf8Error(_) => assert!(true), // Expected

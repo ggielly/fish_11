@@ -3,12 +3,9 @@
 //! This function provides compatibility with the legacy FiSH 10 decryption
 //! using Blowfish encryption.
 
-use std::ffi::c_char;
-use std::os::raw::c_int;
 
 use crate::crypto::blowfish;
 use crate::dll_interface::utility;
-use crate::platform_types::{BOOL, HWND};
 use crate::unified_error::DllError;
 use crate::{buffer_utils, dll_function_identifier, legacy, log_debug};
 
@@ -95,7 +92,7 @@ mod tests {
         setup_test_legacy_key("#test", b"testkey12345678");
 
         // Test with basic +OK message
-        let result = super::fish10_decrypt_msg_impl("#test +OK encrypteddata");
+        let _result = super::fish10_decrypt_msg_impl("#test +OK encrypteddata");
         // Add proper assertions once blowfish implementation is complete
     }
 }

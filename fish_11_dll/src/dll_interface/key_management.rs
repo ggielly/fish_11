@@ -339,9 +339,9 @@ mod tests {
 
     #[test]
     fn test_process_public_key_rejects_low_order() {
-        let keypair = crypto::generate_keypair();
+        let _keypair = crypto::generate_keypair();
         let low_order_hex = "0100000000000000000000000000000000000000000000000000000000000000";
-        let token = format!(
+        let _token = format!(
             "X25519_INIT:{}",
             base64::Engine::encode(
                 &base64::engine::general_purpose::STANDARD,

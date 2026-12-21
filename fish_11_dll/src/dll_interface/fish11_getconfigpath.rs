@@ -1,8 +1,4 @@
-use std::ffi::c_char;
-use std::os::raw::c_int;
 
-use crate::platform_types::{BOOL, HWND};
-use crate::unified_error::DllError;
 use crate::{config, dll_function_identifier};
 
 dll_function_identifier!(FiSH11_GetConfigPath, _data, {
@@ -16,6 +12,7 @@ mod tests {
     use std::ptr;
 
     use super::*;
+    use std::ffi::c_char;
 
     #[test]
     fn test_fish11_getconfigpath_normal() {

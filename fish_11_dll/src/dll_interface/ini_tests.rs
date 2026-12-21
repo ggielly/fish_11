@@ -29,6 +29,8 @@ mod tests {
             bnc_network: String::new(),
             bnc_strip_timestamps: true,
             use_elligator: true,
+            mark_outgoing: false,
+            mark_style: 1,
             no_fish10_legacy: true,
             key_ttl: Some(0),
         };

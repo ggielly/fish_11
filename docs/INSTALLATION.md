@@ -17,6 +17,7 @@ directory and does not collide with a legacy FiSH 10 installation.
     - `fish_11_bot.toml.example`, `FISH_11_BOT.md` (bot sample config and documentation)
     - `fish_11.mrc` (mIRC script interface)
     - `fish_11.ini.example` (configuration template)
+    - `assets\icons\` (toolbar/switchbar padlock icons)
     - `fish_10.mrc`, `fish_10.dll`, `fish_inject.dll`, `libcrypto-3.dll`,
       `libcrypto-legacy.dll`,
       `blow.ini-EXAMPLE`, `README.BLOWINI` (bundled legacy FiSH 10 files,
@@ -39,6 +40,20 @@ directory and does not collide with a legacy FiSH 10 installation.
    this version, the script looks for its DLLs and configuration in
    `<mIRC folder>\fish_11\`; a flat layout (DLLs directly in the mIRC folder)
    is still accepted as a fallback.
+
+### Windows installer (NSIS)
+
+Each release also ships `FiSH_11-v<version>-build<build>-windows-i686-setup.exe`.
+The installer:
+
+- detects the mIRC installation folder (mIRC uninstall registry entry, then
+  `%ProgramFiles(x86)%\mIRC`, `%LOCALAPPDATA%\mIRC`, ...) and lets you change it;
+- copies the whole `fish_11\` package into that folder;
+- registers an uninstaller in *Apps & features* (the uninstaller keeps
+  `fish_11.ini`, the keychain and `blowfish.ini` unless you explicitly ask to
+  delete them).
+
+After installation, load the script in mIRC with `/load -rs fish_11\fish_11.mrc`.
 
 ### Keychain and configuration files
 

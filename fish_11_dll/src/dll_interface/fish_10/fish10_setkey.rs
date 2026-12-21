@@ -3,13 +3,9 @@
 //! This function allows setting legacy Blowfish keys for compatibility
 //! with FiSH 10 encryption.
 
-use std::ffi::c_char;
-use std::os::raw::c_int;
 
 use crate::dll_interface::utility;
-use crate::platform_types::{BOOL, HWND};
-use crate::unified_error::DllError;
-use crate::{buffer_utils, dll_function_identifier, legacy, log_debug, log_info};
+use crate::{buffer_utils, dll_function_identifier, legacy, log_info};
 
 dll_function_identifier!(FiSH10_SetKey, data, {
     // Parse input: <target> <key>
@@ -30,6 +26,8 @@ dll_function_identifier!(FiSH10_SetKey, data, {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::log_debug;
+    use crate::unified_error::DllError;
 
     // Test helper that mirrors the logic used by the DLL entrypoint.
     fn fish10_set_key_impl(input: &str) -> Result<String, DllError> {

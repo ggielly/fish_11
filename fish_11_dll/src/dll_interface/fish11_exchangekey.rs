@@ -1,5 +1,3 @@
-use std::ffi::c_char;
-use std::os::raw::c_int;
 use std::time::Instant;
 
 use secrecy::ExposeSecret;
@@ -11,7 +9,6 @@ use crate::crypto::x25519::{
     X25519KeyExchange, X25519KeyPair, format_public_key, format_public_key_stealth,
 };
 use crate::dll_interface::KEY_EXCHANGE_TIMEOUT_SECONDS;
-use crate::platform_types::{BOOL, HWND};
 use crate::unified_error::{DllError, DllResult};
 use crate::utils::{is_socket_connected, normalize_nick};
 use crate::{buffer_utils, dll_function_identifier, log_debug, log_info, log_warn};
@@ -376,6 +373,7 @@ mod tests {
     use std::ptr;
 
     use super::*;
+    use std::ffi::c_char;
 
     /// Teardown: restore CONFIG keypair to None to prevent cross-test contamination
     fn teardown_keypair() {

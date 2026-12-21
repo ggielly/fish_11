@@ -11,6 +11,9 @@
 
 ; === INITIALIZATION AND STARTUP ===
 on *:START: {
+  ; A fresh mIRC process has no toolbar button yet, even though variables
+  ; persist across restarts.
+  unset %Fish11Toolbar
   .fish11_startup
 }
 
@@ -37,13 +40,6 @@ alias fish11_ok { return $+($chr(3), 03, $1-, $chr(15)) }
 alias fish11_bad { return $+($chr(3), 04, $1-, $chr(15)) }
 
 alias fish11_startup {
-  ; A legacy fish_10.mrc (old flat install) loads fish_inject.dll; loading the
-  ; new fish_11_inject.dll next to it crashes mIRC with a stack overflow.
-  ; The bundled fish_10.mrc defines fish10_inert_with_fish11 and stays inert.
-  if ($isalias(fishdebug) && !$isalias(fish10_inert_with_fish11)) {
-    echo 4 -a *** FiSH_11 ERROR: old fish_10.mrc is still loaded. Remove it from mIRC's script list (Alt+R -> Scripts), then restart mIRC. Aborting FiSH_11 startup to avoid a double injector crash.
-    halt
-  }
   echo 4 -a *** FiSH_11 SECURITY NOTiCE *** This script relies on 2 external DLL files. Only use trusted, signed versions from official sources.  ***
   echo 4 -a *** FiSH_11 SECURITY NOTiCE *** Never run this script if you suspect your system has been compromised.                                ***
 
@@ -60,6 +56,39 @@ alias fish11_startup {
   ; Set paths to DLLs
   %Fish11InjectDllFile = $qt(%fish11_dir $+ fish_11_inject.dll)
   %Fish11DllFile = $qt(%fish11_dir $+ fish_11.dll)
+
+  ; A legacy fish_10.mrc (old flat install) loads fish_inject.dll; loading the
+  ; new fish_11_inject.dll next to it crashes mIRC with a stack overflow.
+  ; The bundled fish_10.mrc defines fish10_inert_with_fish11 and stays inert.
+  ; Offer to migrate its keys instead of just aborting.
+  if ($isalias(fishdebug) && !$isalias(fish10_inert_with_fish11)) {
+    var %source = %blow_ini
+    if (!$isfile(%source)) %source = $mircdir $+ blow.ini
+    if (!$isfile(%source)) %source = %Fish11Dir $+ blow.ini
+    var %dest = $mircdir $+ blowfish.ini
+    var %choice = $input(FiSH 10 migration $crlf $crlf Source: $iif($isfile(%source), %source, not found) $crlf Destination: %dest $crlf $crlf Type 1 to migrate the keys, then restart mIRC (recommended) $crlf Type 2 to restart mIRC without migrating $crlf Type 3 to cancel and keep FiSH 10 (FiSH_11 will not start), eq, FiSH_11 - old fish_10.mrc detected)
+
+    if (%choice == 1) {
+      if (!$isfile(%source)) {
+        echo 4 -a *** FiSH_11: no blow.ini found - nothing to migrate.
+      }
+      else {
+        var %result = $dll(%Fish11DllFile, FiSH10_MigrateConfig, %source $+ $chr(124) $+ %dest)
+        echo 4 -a *** FiSH_11 migration: %result
+      }
+      echo 4 -a *** FiSH_11: remove fish_10.mrc from the script list (Alt+R -> Scripts), then restart mIRC.
+    }
+    elseif (%choice == 2) {
+      echo 4 -a *** FiSH_11: remove fish_10.mrc from the script list (Alt+R -> Scripts), then restart mIRC.
+    }
+    else {
+      echo 4 -a *** FiSH_11: cancelled - keeping FiSH 10. Unload fish_11.mrc or restart with a single injector.
+    }
+    halt
+  }
+
+  ; Toolbar padlock: mIRC only supports tooltips on toolbar buttons.
+  fish11_InitToolbar
 
   ; Relay bot nickname for FCEP-2 sync/backlog (set to your MLS test bot's nick)
   %Fish11RelayNick = fish11_mls_bot
@@ -154,8 +183,6 @@ alias fish11_startup {
 
   ; Initialize default settings if not already set
   if (%autokeyx == $null) { set %autokeyx [Off] }
-  if (%mark_outgoing == $null) { set %mark_outgoing [Off] }
-  if (%mark_style == $null) { set %mark_style 1 }
   if (%NickTrack == $null) { set %NickTrack [Off] }
   ; Key exchange timeout (seconds) - keep in sync with DLL constant; can be overridden by user
   if (%KEY_EXCHANGE_TIMEOUT_SECONDS == $null) { set %KEY_EXCHANGE_TIMEOUT_SECONDS 10 }
@@ -270,8 +297,13 @@ alias fish11_setkey_manual {
     return
   }
 
-  ; Validate key format (base64, 44 chars)
+  ; Validate key format (44-char base64 or passphrase of at least 12 chars)
   var %key = $2-
+  var %key_error = $fish11_check_manual_key(%key)
+  if (%key_error != $null) {
+    echo -at $fish11_bad(*** FiSH_11: %key_error)
+    return
+  }
   
   if ($len(%key) == 44 && $regex(%key, /^[A-Za-z0-9+\/=]+$/)) {
     ; Valid base64 key - use standard function
@@ -285,11 +317,11 @@ alias fish11_setkey_manual {
   }
 
   if (%msg && $left(%msg, 6) != Error:) {
-    echo -a *** FiSH_11: manual channel key set for %channel
+    echo -at $+($fish11_ok(*** FiSH_11:), $chr(32), $fish11_dim(manual channel key set for), $chr(32), $fish11_cmd(%channel))
   }
   else {
-    var %error_msg = $iif(%msg, %msg, "Unknown error - could not set manual key for %channel")
-    echo -a *** FiSH_11: error setting manual key for %channel - %error_msg
+    var %error_msg = $iif(%msg, %msg, Unknown error - could not set manual key for %channel)
+    echo -at $fish11_bad(*** FiSH_11: error setting manual key for %channel - %error_msg)
   }
 }
 
@@ -1066,18 +1098,22 @@ on *:INPUT:*: {
     ; Save active window for display (echo needs the actual window, not the target)
     var %display_win = $active
 
-    if (%mark_outgoing == [On]) {
-      if (%mark_style == 1) {
-        ; Suffix style
-        echo $color(own text) -t %display_win < $+ $me $+ > %message $+ $chr(183)
-      }
-      elseif (%mark_style == 2) {
+    var %mark_out = $dll(%Fish11DllFile, INI_GetBool, mark_outgoing 0)
+    var %mark_style = $dll(%Fish11DllFile, INI_GetInt, mark_style 1)
+
+    if (%mark_out == 1) {
+      if (%mark_style == 2) {
         ; Prefix style
         echo $color(own text) -t %display_win $chr(183) $+ < $+ $me $+ > %message
       }
       elseif (%mark_style == 3) {
-        ; Colored brackets style
-        echo $color(own text) -t %display_win $chr(91) $+ $chr(43) $+ $chr(93) < $+ $me $+ > %message
+        ; Colored brackets style: red brackets, green plus
+        var %mark3 = $+($chr(3), 04, [, $chr(3), 03, +, $chr(3), 04, ], $chr(15))
+        echo $color(own text) -t %display_win %mark3 < $+ $me $+ > %message
+      }
+      else {
+        ; Suffix style (default)
+        echo $color(own text) -t %display_win < $+ $me $+ > %message $+ $chr(183)
       }
     }
     else {
@@ -1430,20 +1466,9 @@ alias fdec { fish11_decrypt_msg $1- }
 
 ; === CHANNEL JOIN HANDLING ===
 on *:JOIN:#:{
-  ; Member addition: a new member cannot read the channel until they get the
-  ; current key. Re-keying is opt-in (auto_rekey_join) to avoid re-key storms
-  ; during netsplit rejoins.
-  if ($nick != $me) {
-    if ($fish11_GetIniBoolValue(auto_rekey_join 0) != 1) return
-    if ($dll(%Fish11DllFile, FiSH11_HasRatchetChannelKey, $chan) != 1) return
-    var %peerkey = $dll(%Fish11DllFile, FiSH11_FileGetKey, $nick)
-    if (!$fish11_isvalidkey(%peerkey)) {
-      echo $color(Mode text) -at *** FiSH_11 FCEP-1: $nick joined $chan - establish a key with /fish11_X25519_INIT $nick to include them in the channel encryption
-      return
-    }
-    fish11_maybe_rekey $chan join $nick
-    return
-  }
+  ; Membership on FCEP-2/MLS groups is handled by MLS commits, not by the
+  ; legacy FCEP-1 re-key path.
+  if ($nick != $me) return
 
   ; Get channel key if it exists
   var %theKey = $dll(%Fish11DllFile, FiSH11_FileGetKey, $chan)
@@ -1485,13 +1510,29 @@ alias fish11_set_manual_key_dialog {
     echo $color(Error) -at *** FiSH_11: Manual key can only be set for channels. Current window: $active (type: $window($active).type)
     return
   }
-  
-  var %channel = $active
-  var %key = $input(Enter 44-character base64 manual key for %channel $+ :, pvq, FiSH_11 Manual Channel Key)
 
-  if (%key != $null && %key != $cancel) {
-    fish11_setkey_manual %channel %key
+  var %channel = $active
+  while (1) {
+    var %key = $input(Enter a manual channel key for %channel $+ : $crlf $crlf Either a 44-character base64 key, or a passphrase of at least 12 characters., pvq, FiSH_11 Manual Channel Key)
+    if (%key == $null || %key == $cancel) return
+
+    var %key_error = $fish11_check_manual_key(%key)
+    if (%key_error == $null) {
+      fish11_setkey_manual %channel %key
+      return
+    }
+    echo -at $fish11_bad(*** FiSH_11: %key_error)
   }
+}
+
+; Returns $null for a usable manual channel key, otherwise the reason.
+; A manual key is either a 44-character base64 32-byte key, or a passphrase
+; expanded by the DLL (minimum 12 characters).
+alias fish11_check_manual_key {
+  var %key = $1-
+  if (($len(%key) == 44) && ($regex(%key, /^[A-Za-z0-9+\/=]+$/))) return
+  if ($len(%key) < 12) return A passphrase must be at least 12 characters long, or use a 44-character base64 key.
+  return
 }
 
 
@@ -1509,8 +1550,6 @@ alias fish11_show_channel_key_info {
   aline @FiSH-ChannelInfo $chr(160)
   aline @FiSH-ChannelInfo Manual Key: $iif(%hasManualKey == 1, Set, Not set)
   aline @FiSH-ChannelInfo Topic Encryption: $iif(%encryptTopic == 1, Enabled, Disabled)
-  aline @FiSH-ChannelInfo Auto re-key (departure): $iif($fish11_GetIniBoolValue(auto_rekey 1) == 1, Enabled, Disabled)
-  aline @FiSH-ChannelInfo Auto re-key (join): $iif($fish11_GetIniBoolValue(auto_rekey_join 0) == 1, Enabled, Disabled)
   aline @FiSH-ChannelInfo $chr(160)
 
   if (%hasManualKey == 1) {
@@ -1564,8 +1603,13 @@ alias fish11_check_masterkey {
   }
 
   if (%is_unlocked != 1) {
-    echo $color(Mode text) -at *** FiSH_11: keychain is locked. Configuration and logs are NOT encrypted.
-    echo $color(Mode text) -at *** FiSH_11: use /fish11_unlock to unlock the keychain.
+    if (!$isfile($fish11_keystore_path)) {
+      echo $color(Mode text) -at *** FiSH_11: no keychain yet. Use /fish11_init to create one.
+    }
+    else {
+      echo $color(Mode text) -at *** FiSH_11: keychain is locked. Configuration and logs are NOT encrypted.
+      echo $color(Mode text) -at *** FiSH_11: use /fish11_unlock to unlock the keychain.
+    }
   }
   else {
     echo $color(Mode text) -at *** FiSH_11: keychain is unlocked. Configuration and logs ARE encrypted.
@@ -1573,41 +1617,32 @@ alias fish11_check_masterkey {
 }
 
 alias fish11_init {
-  var %password = $1-
-  if (%password == $null) {
-    %password = $input(Choose a keychain password:, pvq, FiSH_11 Keychain Init, )
-  }
-  if (%password == $null || %password == $cancel) {
-    echo $color(Error) -at *** FiSH_11: keychain initialization cancelled.
+  if ($1- != $null) {
+    var %result = $dll(%Fish11DllFile, FiSH11_MasterKeyInit, $1-)
+    if (%result == 1) {
+      echo $color(Mode text) -at *** FiSH_11: keychain initialized (keystore: $fish11_keystore_path $+ )
+    }
+    else {
+      echo $color(Error) -at *** FiSH_11: failed to initialize keychain - %result
+    }
     return
   }
-  var %result = $dll(%Fish11DllFile, FiSH11_MasterKeyInit, %password)
-  unset %password
-  if (%result == 1) {
-    var %path = $iif(%Fish11Dir != $null, %Fish11Dir, $mircdir) $+ fish_11_keystore.ini
-    echo $color(Mode text) -at *** FiSH_11: keychain initialized (keystore: %path $+ )
-  }
-  else {
-    echo $color(Error) -at *** FiSH_11: failed to initialize keychain - %result
-  }
+  noop $fish11_create_keychain
 }
 
 alias fish11_unlock {
-  var %password = $1-
-  
-  if (%password == $null) {
-    %password = $input(Enter keychain password:, pvq, FiSH_11 Keychain, )
-  }
-  
-  if (%password == $null || %password == $cancel) {
-    echo $color(Error) -at *** FiSH_11: master key unlock cancelled.
+  if (!$isfile($fish11_keystore_path)) {
+    echo $color(Mode text) -at *** FiSH_11: no keychain yet - creating one.
+    noop $fish11_create_keychain
     return
   }
-  
-  var %result = $dll(%Fish11DllFile, FiSH11_MasterKeyUnlock, %password)
 
-  unset %password
+  if ($1- == $null) {
+    noop $fish11_unlock_keychain
+    return
+  }
 
+  var %result = $dll(%Fish11DllFile, FiSH11_MasterKeyUnlock, $1-)
   if ($left(%result, 6) == Error:) {
     echo $color(Error) -at *** FiSH_11: %result
   }
@@ -1615,7 +1650,7 @@ alias fish11_unlock {
     echo $color(Mode text) -at *** FiSH_11: master key unlocked
   }
   else {
-    echo $color(Error) -at *** FiSH_11: failed to unlock keychain - incorrect password or no keychain initialized
+    echo $color(Error) -at *** FiSH_11: failed to unlock keychain - incorrect password
   }
 }
 
@@ -1647,25 +1682,88 @@ alias fish11_masterkey_status {
 }
 
 alias fish11_require_masterkey {
-  var %is_unlocked = $dll(%Fish11DllFile, FiSH11_MasterKeyIsUnlocked, $null)
-  
-  while (%is_unlocked != 1) {
-    var %password = $input(Keychain is locked. Enter password to unlock:, pvq, FiSH_11 Keychain Unlock Required, )
-    
-    if (%password == $null || %password == $cancel) {
-      echo $color(Error) -at *** FiSH_11: master key unlock is required. Cancelling operation.
-      return
-    }
-    
-    var %result = $dll(%Fish11DllFile, FiSH11_MasterKeyUnlock, %password)
-    unset %password
+  if ($dll(%Fish11DllFile, FiSH11_MasterKeyIsUnlocked, $null) == 1) return 1
+  return $fish11_unlock_keychain
+}
 
-    %is_unlocked = $dll(%Fish11DllFile, FiSH11_MasterKeyIsUnlocked, $null)
+; Path of the keychain keystore.
+alias fish11_keystore_path {
+  return $+($iif(%Fish11Dir != $null, %Fish11Dir, $mircdir), fish_11_keystore.ini)
+}
 
-    if (%is_unlocked == 1) {
-      echo $color(Mode text) -at *** FiSH_11: master key unlocked successfully
+; Local password policy, mirrors the DLL: returns $null when valid.
+alias fish11_check_password {
+  var %pw = $1-
+  if ($len(%pw) < 12) return Password must be at least 12 characters long.
+  var %classes = 0
+  if ($regex(%pw, /[a-z]/)) inc %classes
+  if ($regex(%pw, /[A-Z]/)) inc %classes
+  if ($regex(%pw, /[0-9]/)) inc %classes
+  if ($regex(%pw, /[^A-Za-z0-9]/)) inc %classes
+  if (%classes < 3) return Password must contain at least 3 of: lowercase / uppercase / digits / special characters.
+  return
+}
+
+; Prompts for a new keychain password until it is accepted. Returns 1 on success.
+alias fish11_create_keychain {
+  var %path = $fish11_keystore_path
+
+  while (1) {
+    unset %pw %confirm
+    var %pw = $input(Create a keychain password. It protects your keys.$crlf $crlf At least 12 characters with 3 of: lowercase / uppercase / digits / special characters., pvq, FiSH_11 - Create Keychain, )
+    if (%pw == $null || %pw == $cancel) {
+      echo $color(Error) -at *** FiSH_11: keychain creation cancelled.
+      return 0
     }
-    else if ($left(%result, 6) == Error:) {
+
+    var %confirm = $input(Confirm the keychain password:, pvq, FiSH_11 - Create Keychain, )
+    if (%confirm == $null || %confirm == $cancel) {
+      echo $color(Error) -at *** FiSH_11: keychain creation cancelled.
+      return 0
+    }
+
+    if (%pw != %confirm) {
+      echo $color(Error) -at *** FiSH_11: the two passwords do not match.
+    }
+    else {
+      var %error = $fish11_check_password(%pw)
+      if (%error != $null) {
+        echo $color(Error) -at *** FiSH_11: %error
+      }
+      else {
+        var %result = $dll(%Fish11DllFile, FiSH11_MasterKeyInit, %pw)
+        unset %pw %confirm
+        if (%result == 1) {
+          echo $color(Mode text) -at *** FiSH_11: keychain created (keystore: %path $+ )
+          return 1
+        }
+        echo $color(Error) -at *** FiSH_11: failed to initialize keychain - %result
+      }
+    }
+  }
+}
+
+; Prompts for the existing keychain password until it unlocks. Returns 1 on success.
+alias fish11_unlock_keychain {
+  if (!$isfile($fish11_keystore_path)) return $fish11_create_keychain
+
+  while (1) {
+    unset %pw
+    var %pw = $input(Enter the keychain password:, pvq, FiSH_11 - Unlock Keychain, )
+    if (%pw == $null || %pw == $cancel) {
+      echo $color(Error) -at *** FiSH_11: keychain unlock is required. Cancelling operation.
+      return 0
+    }
+
+    var %result = $dll(%Fish11DllFile, FiSH11_MasterKeyUnlock, %pw)
+    unset %pw
+
+    if ($dll(%Fish11DllFile, FiSH11_MasterKeyIsUnlocked, $null) == 1) {
+      echo $color(Mode text) -at *** FiSH_11: keychain unlocked.
+      return 1
+    }
+
+    if ($left(%result, 6) == Error:) {
       echo $color(Error) -at *** FiSH_11: %result
     }
     else {
@@ -2190,25 +2288,13 @@ menu status,channel,nicklist,query {
   ...Prefix :fish11_SetIniIntValue mark_position 2
   ...Suffix :fish11_SetIniIntValue mark_position 1
   ...Disable :fish11_SetIniIntValue mark_position 0
-  ..Crypt-mark (Outgoing) $+ $chr(32) $+ %mark_outgoing
-  ...Enable :set %mark_outgoing [On]
-  ...Disable :set %mark_outgoing [Off]
+  ..Crypt-mark (Outgoing)
+  ...Enable :fish11_SetIniIntValue mark_outgoing 1
+  ...Disable :fish11_SetIniIntValue mark_outgoing 0
   ...-
-  ...Style 1 :{
-    set %mark_style 1
-    set %mark_outgoing [On]
-    echo $color(Mode text) -at *** FiSH: outgoing mark style set to 1 (suffix)
-  }
-  ...Style 2 :{
-    set %mark_style 2
-    set %mark_outgoing [On]
-    echo $color(Mode text) -at *** FiSH: outgoing mark style set to 2 (prefix)
-  }
-  ...Style 3 :{
-    set %mark_style 3
-    set %mark_outgoing [On]
-    echo $color(Mode text) -at *** FiSH: outgoing mark style set to 3 (colored brackets)
-  }
+  ...Style 1 - suffix :fish11_SetIniIntValue mark_style 1
+  ...Style 2 - prefix :fish11_SetIniIntValue mark_style 2
+  ...Style 3 - colored brackets :fish11_SetIniIntValue mark_style 3
   ..NickTracker $+ $chr(32) $+ %NickTrack
   ...Enable :{ set %NickTrack [On] | echo $color(Mode text) -at *** FiSH: nick tracking enabled }
   ...Disable :{ set %NickTrack [Off] | echo $color(Mode text) -at *** FiSH: nick tracking disabled }
@@ -2218,12 +2304,6 @@ menu status,channel,nicklist,query {
   ..Encrypt ACTION [Status]
   ...Enable :fish11_SetIniIntValue encrypt_action 1
   ...Disable :fish11_SetIniIntValue encrypt_action 0
-  ..Auto re-key on member departure [Status]
-  ...Enable :fish11_SetIniIntValue auto_rekey 1
-  ...Disable :fish11_SetIniIntValue auto_rekey 0
-  ..Auto re-key on member join [Status]
-  ...Enable :fish11_SetIniIntValue auto_rekey_join 1
-  ...Disable :fish11_SetIniIntValue auto_rekey_join 0
   ..BNC network override... :{
     var %net = $?="Network name used through a bouncer:"
     if (%net != $null) fish11_SetIniValue bnc_network %net
@@ -2341,12 +2421,14 @@ on *:ACTIVE:*: {
 
 
 ; === STATUS INDICATOR ===
+; mIRC has no scriptable per-window status-bar icon. The closest native place
+; is the switchbar at the bottom of the main window: a tiny custom window whose
+; button shows a padlock for the active window. The main window is never
+; spammed; the @FiSH_Status window keeps the detailed history.
 alias fish11_UpdateStatusIndicator {
   var %active = $active
 
   if (($window(%active).type == $null) || ($window(%active).type !isin query channel)) return
-
-  if (!$hget(fish11.status)) hmake fish11.status 10
 
   var %key = $dll(%Fish11DllFile, FiSH11_FileGetKey, %active)
 
@@ -2356,30 +2438,142 @@ alias fish11_UpdateStatusIndicator {
     if (%colored_fp != $null) {
       if (!$window(@FiSH_Status)) { window -hn @FiSH_Status }
       aline -p @FiSH_Status * $timestamp $+ %active is encrypted (Key: %colored_fp $+ )
-
-      ; Only announce a fingerprint when it changes for this window: the
-      ; ACTIVE event fires on every focus/message and repeating the same line
-      ; is pure noise.
-      if ($qt($hget(fish11.status, %active)) != $qt(%colored_fp)) {
-        hadd fish11.status %active %colored_fp
-        echo -at ** FiSH_11: %active [Fingerprint: %colored_fp $+ ]
-      }
+      fish11_UpdateLockButton %active locked
     }
   }
   else {
     if (!$window(@FiSH_Status)) { window -hn @FiSH_Status }
     aline -p @FiSH_Status * $timestamp $+ %active is not encrypted
-
-    ; The "[No encryption]" line used to be echoed on every activation. It is
-    ; now silent: the status window still records the state, and only a
-    ; change is worth a single notice.
-    if ($qt($hget(fish11.status, %active)) != $qt(plain)) {
-      hadd fish11.status %active plain
-      echo -at *** FiSH_11: %active [No encryption]
-    }
+    fish11_UpdateLockButton %active open
 
     if ($hget(fish11.fp)) hdel fish11.fp %active
   }
+}
+
+; Updates the switchbar padlock. $1 = window, $2 = locked|open
+; mIRC shows the window name as the switchbar button text, so the state is
+; represented by two windows (each with its own .ico) toggled in the switchbar.
+alias fish11_UpdateLockButton {
+  var %locked = @FiSH-Locked
+  var %open = @FiSH-Unlocked
+  ; Resolve the icons next to the script/DLL directory.
+  var %assets = $fish11_asset_dir
+  var %lock_icon = %assets $+ fish11-lock.ico
+  var %open_icon = %assets $+ fish11-unlock.ico
+
+  if (!$window(%locked)) {
+    if ($isfile(%lock_icon)) { window -w0zk0 %locked 0 0 300 100 %lock_icon }
+    else { window -w0zk0 %locked 0 0 300 100 }
+    aline %locked FiSH_11: the active window is ENCRYPTED.
+  }
+  if (!$window(%open)) {
+    if ($isfile(%open_icon)) { window -w0zk0 %open 0 0 300 100 %open_icon }
+    else { window -w0zk0 %open 0 0 300 100 }
+    aline %open FiSH_11: the active window is NOT encrypted.
+  }
+
+  if ($2 == locked) {
+    window -w1 %locked
+    window -w0 %open
+  }
+  else {
+    window -w0 %locked
+    window -w1 %open
+  }
+
+  ; mIRC only exposes tooltips for toolbar buttons, not for switchbar
+  ; buttons. The switchbar tooltip, when the theme shows one, comes from the
+  ; window title: put the algorithm there so hovering can display it.
+  var %label = $fish11_crypto_label($1)
+  clear %locked
+  aline %locked FiSH_11 - $1
+  aline %locked Encryption: %label
+  clear %open
+  aline %open FiSH_11 - $1
+  aline %open Encryption: %label
+
+  titlebar %locked $fish11_lock_glyph(1) $+ $chr(32) $+ $1 $+ $chr(32) $+ - $+ $chr(32) $+ %label
+  titlebar %open $fish11_lock_glyph(0) $+ $chr(32) $+ $1 $+ $chr(32) $+ - $+ $chr(32) $+ %label
+
+  fish11_UpdateToolbar $1 $2 %label
+  fish11_UpdateMainTitlebar $1 %label
+}
+
+; Human-readable encryption algorithm for a window.
+alias fish11_crypto_label {
+  var %target = $1
+
+  var %f2state = $dll(%Fish11DllFile, FiSH11_FCEP2_GetGroupState, %target)
+  if ($left(%f2state, 5) == STATE) return FiSH 11 - MLS - FCEP-2 group
+
+  if ($dll(%Fish11DllFile, FiSH11_HasManualChannelKey, %target) == 1) return FiSH 11 - XChaCha20-Poly1305 - manual channel key
+
+  var %key = $dll(%Fish11DllFile, FiSH11_FileGetKey, %target)
+  if ($fish11_isvalidkey(%key)) return FiSH 11 - XChaCha20-Poly1305
+
+  var %legacy = $dll(%Fish11DllFile, FiSH10_GetKey, %target)
+  if ($fish11_isvalidkey(%legacy)) return FiSH 10 - Blowfish - legacy
+
+  return not encrypted
+}
+
+; Padlock glyphs: U+1F512 (closed) / U+1F513 (open), built as UTF-8 and
+; decoded by mIRC. Falls back to ASCII text if the glyph cannot be built.
+alias fish11_lock_glyph {
+  var %bytes = $iif($1 == 1, $+($chr(240), $chr(159), $chr(148), $chr(146)), $+($chr(240), $chr(159), $chr(148), $chr(147)))
+  var %glyph = $utfdecode(%bytes)
+  if (%glyph == $null) return $iif($1 == 1, [LOCK], [OPEN])
+  return %glyph
+}
+
+; Directory holding the toolbar/switchbar icons.
+alias fish11_asset_dir {
+  var %dir = $iif(%Fish11Dir != $null, %Fish11Dir, $nofile($script))
+  if ($right(%dir, 1) != \) %dir = %dir $+ \
+  return %dir $+ assets\icons\
+}
+
+; Adds the toolbar padlock button once per mIRC session.
+alias fish11_InitToolbar {
+  ; Already added in this mIRC session (script reload): keep the button and
+  ; only refresh it later.
+  if (%Fish11Toolbar == 1) return
+  var %png = $+($fish11_asset_dir, fish11-lock.png)
+  if (!$isfile(%png)) { set %Fish11Toolbar 0 | return }
+  toolbar -avu Fish11Lock $qt(FiSH_11 encryption status) %png $qt(/fish11_show_lock_status)
+  set %Fish11Toolbar 1
+}
+
+; Refreshes the toolbar tooltip and icon. $1 = window, $2 = locked|open,
+; $3 = algorithm label.
+alias fish11_UpdateToolbar {
+  if (%Fish11Toolbar != 1) return
+  var %png = $+($fish11_asset_dir, $iif($2 == locked, fish11-lock.png, fish11-unlock.png))
+  toolbar -t Fish11Lock $qt(FiSH_11: $1 - $3)
+  if ($isfile(%png)) toolbar -p Fish11Lock %png
+}
+
+; Appends the encryption state to mIRC's main titlebar without losing the
+; text mIRC itself maintains there.
+alias fish11_UpdateMainTitlebar {
+  var %cur = $titlebar
+  if (%Fish11TitleSuffix != $null) {
+    var %len = $len(%Fish11TitleSuffix)
+    if ($right(%cur, %len) == %Fish11TitleSuffix) {
+      %cur = $left(%cur, $calc($len(%cur) - %len))
+    }
+  }
+  var %info = $+(FiSH_11:, $chr(32), $1, $chr(32), $chr(45), $chr(32), $2-)
+  var %suffix = $iif(%cur == $null, %info, $+($chr(32), $chr(124), $chr(32), %info))
+  set %Fish11TitleSuffix %suffix
+  titlebar %cur $+ %suffix
+}
+
+; Clicking the toolbar padlock.
+alias fish11_show_lock_status {
+  var %label = $fish11_crypto_label($active)
+  var %state = $iif(%label == not encrypted, $fish11_bad(not encrypted), $fish11_ok(%label))
+  echo -at $+($fish11_hdr(*** FiSH_11:), $chr(32), $fish11_cmd($active), $chr(32), $fish11_dim(-), $chr(32), %state)
 }
 
 
@@ -2427,6 +2621,9 @@ alias fish11_GetChannelIniValue {
 }
 
 alias fish11_SetChannelIniValue {
+  ; The table may be missing if startup was interrupted (or the script was
+  ; loaded after the startup event): create it on demand.
+  if (!$hget(fish11.chansettings)) hmake fish11.chansettings 20
   hadd fish11.chansettings $1 $+ . $+ $2 $3-
   echo -at $+($fish11_ok(*** FiSH_11:), $chr(32), $fish11_cmd($2), $chr(32), $fish11_dim(= $3-), $fish11_dim( for ), $fish11_cmd($1))
 }
@@ -2441,6 +2638,14 @@ alias -l fish11_mark_encrypted {
     var %v = $replace(%v, %pat, $chr(%code))
   }
   return %v
+}
+
+; Applies an incoming crypt-mark around $3-.
+; $1 = mark_position (0 = none, 1 = suffix, 2 = prefix), $2 = mark.
+alias -l fish11_apply_mark {
+  if ($1 == 0) return $3-
+  if ($1 == 2) return $+($2, $3-)
+  return $+($3-, $chr(32), $2)
 }
 
 
@@ -2778,6 +2983,10 @@ alias fish_stats { fish11_stats }
 ; === FCEP-2 DEVICE INITIALIZATION ===
 alias fish11_fcep2_init_device {
   var %label = $iif($1-, $1-, mIRC_User)
+  ; Device initialization writes to the keychain: unlock it first instead of
+  ; failing with "keychain is locked".
+  fish11_require_masterkey
+  if ($dll(%Fish11DllFile, FiSH11_MasterKeyIsUnlocked, $null) != 1) return
   var %result = $dll(%Fish11DllFile, FiSH11_FCEP2_InitDevice, %label)
   if ($left(%result, 2) == OK) {
     var %dev_id = $gettok(%result, 2, 32)

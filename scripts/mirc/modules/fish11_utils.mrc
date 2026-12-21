@@ -30,15 +30,12 @@ alias fish11_UpdateStatusIndicator {
     if (%colored_fp != $null) {
       if (!$window(@FiSH_Status)) { window -hn @FiSH_Status }
       aline -p @FiSH_Status * $timestamp $+ %active is encrypted (Key: %colored_fp $+ )
-      
-      echo -at ** FiSH_11: %active [Fingerprint: %colored_fp $+ ]
     }
   }
   else {
     if (!$window(@FiSH_Status)) { window -hn @FiSH_Status }
     aline -p @FiSH_Status * $timestamp $+ %active is not encrypted
-    echo -at *** FiSH_11: %active [No encryption]
-    
+    ; No echo in the main window: see fish_11.mrc for the switchbar padlock.
     ; Clear any stored fingerprint
     unset %fish11.lastfingerprint. $+ [ %active ]
   }
