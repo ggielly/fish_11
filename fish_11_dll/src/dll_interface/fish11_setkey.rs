@@ -1,4 +1,3 @@
-
 use base64::Engine;
 
 use crate::unified_error::DllError;

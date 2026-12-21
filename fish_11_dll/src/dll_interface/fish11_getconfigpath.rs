@@ -1,4 +1,3 @@
-
 use crate::{config, dll_function_identifier};
 
 dll_function_identifier!(FiSH11_GetConfigPath, _data, {

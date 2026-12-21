@@ -1,4 +1,3 @@
-
 use crate::unified_error::{DllError, DllResult};
 use crate::{buffer_utils, config, dll_function_identifier, log_debug};
 
@@ -72,8 +71,8 @@ mod tests {
     use std::ptr;
 
     use super::*;
-    use std::os::raw::c_int;
     use crate::dll_interface::MIRC_IDENTIFIER;
+    use std::os::raw::c_int;
 
     fn call_set_manual_channel_key_from_password(
         input: &str,

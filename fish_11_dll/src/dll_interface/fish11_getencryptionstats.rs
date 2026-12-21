@@ -1,6 +1,5 @@
 //! Provides statistics about encryption operations
 
-
 use crate::unified_error::DllError;
 use crate::{config, dll_function_identifier, log_debug, log_info};
 

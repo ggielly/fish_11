@@ -46,8 +46,8 @@ mod tests {
     use std::ptr;
 
     use super::*;
-    use std::os::raw::c_int;
     use crate::dll_interface::MIRC_IDENTIFIER;
+    use std::os::raw::c_int;
 
     fn call(input: &str, buffer_size: usize) -> (c_int, String) {
         let mut buffer = vec![0i8; buffer_size];

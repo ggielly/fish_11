@@ -1,4 +1,3 @@
-
 use crate::{bnc, buffer_utils, config, dll_function_identifier};
 
 // BNC helpers. These are called by the mIRC script to detect a bouncer and to
@@ -34,10 +33,10 @@ mod tests {
     use std::ptr;
 
     use super::*;
+    use crate::dll_interface::MIRC_IDENTIFIER;
+    use crate::platform_types::BOOL;
     use std::ffi::c_char;
     use std::os::raw::c_int;
-    use crate::platform_types::BOOL;
-    use crate::dll_interface::MIRC_IDENTIFIER;
 
     fn call(
         f: unsafe extern "system" fn(

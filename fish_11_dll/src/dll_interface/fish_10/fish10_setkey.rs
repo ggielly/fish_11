@@ -3,7 +3,6 @@
 //! This function allows setting legacy Blowfish keys for compatibility
 //! with FiSH 10 encryption.
 
-
 use crate::dll_interface::utility;
 use crate::{buffer_utils, dll_function_identifier, legacy, log_info};
 

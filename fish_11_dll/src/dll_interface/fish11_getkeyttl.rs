@@ -17,7 +17,6 @@
 //! - Display key expiration status to users in the UI
 //! - Determine if a new key exchange is needed
 
-
 use crate::config::key_management::get_key_ttl;
 use crate::unified_error::DllError;
 use crate::utils::normalize_nick;

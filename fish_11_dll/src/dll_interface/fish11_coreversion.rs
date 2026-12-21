@@ -1,4 +1,3 @@
-
 use fish_11_core::globals::{BUILD_DATE, BUILD_NUMBER, BUILD_TIME, BUILD_VERSION};
 
 use crate::{dll_function_identifier, log_debug};

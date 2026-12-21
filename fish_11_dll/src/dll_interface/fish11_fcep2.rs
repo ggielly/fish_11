@@ -24,8 +24,8 @@ use serde::{Deserialize, Serialize};
 use tls_codec::Deserialize as TlsDeserialize;
 
 use crate::fcep2::state::{
-    GROUPS, GroupSession, KEYPOOL, REMOTE_KEYPACKAGES, TRUST, casemapping,
-    find_member_by_device, hex16, member_devices, parse_hex16, to_dll, with_device, with_group,
+    GROUPS, GroupSession, KEYPOOL, REMOTE_KEYPACKAGES, TRUST, casemapping, find_member_by_device,
+    hex16, member_devices, parse_hex16, to_dll, with_device, with_group,
 };
 use crate::unified_error::DllError;
 use crate::{buffer_utils, dll_function_identifier};

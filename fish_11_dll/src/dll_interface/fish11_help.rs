@@ -1,4 +1,3 @@
-
 use crate::dll_function_identifier;
 use crate::dll_interface::{CRATE_VERSION, CURRENT_YEAR};
 

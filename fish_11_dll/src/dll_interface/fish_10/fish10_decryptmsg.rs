@@ -3,7 +3,6 @@
 //! This function provides compatibility with the legacy FiSH 10 decryption
 //! using Blowfish encryption.
 
-
 use crate::crypto::blowfish;
 use crate::dll_interface::utility;
 use crate::unified_error::DllError;
