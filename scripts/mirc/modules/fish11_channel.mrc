@@ -236,8 +236,9 @@ alias fish11_show_channel_key_info {
   ; Check if we have a manual key
   var %hasManualKey = $dll(%Fish11DllFile, FiSH11_HasManualChannelKey, %channel)
 
-  ; Check if we have a FCEP/ratchet key
-  var %hasRatchetKey = $dll(%Fish11DllFile, FiSH11_HasRatchetChannelKey, %channel)
+  ; Check if we have a FCEP-2/MLS group for this channel
+  var %f2state = $dll(%Fish11DllFile, FiSH11_FCEP2_GetGroupState, %channel)
+  var %hasRatchetKey = $iif($left(%f2state, 5) == STATE, 1, 0)
 
   ; Check if topic encryption is enabled
   var %encryptTopic = $fish11_GetChannelIniValue(%channel, encrypt_topic)
@@ -248,7 +249,7 @@ alias fish11_show_channel_key_info {
   aline @FiSH-ChannelInfo Channel: %channel
   aline @FiSH-ChannelInfo $chr(160)
   aline @FiSH-ChannelInfo Manual Key: $iif(%hasManualKey == 1, Set, Not set)
-  aline @FiSH-ChannelInfo FCEP/Ratchet Key: $iif(%hasRatchetKey == 1, Set, Not set)
+  aline @FiSH-ChannelInfo FCEP-2 group: $iif(%hasRatchetKey == 1, Active, Not active)
   aline @FiSH-ChannelInfo Topic Encryption: $iif(%encryptTopic == 1, Enabled, Disabled)
   aline @FiSH-ChannelInfo $chr(160)
 

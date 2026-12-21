@@ -297,22 +297,22 @@ alias fish11_setkey_manual {
     return
   }
 
-  ; Validate key format (44-char base64 or passphrase of at least 12 chars)
-  var %key = $2-
-  var %key_error = $fish11_check_manual_key(%key)
-  if (%key_error != $null) {
-    echo -at $fish11_bad(*** FiSH_11: %key_error)
-    return
-  }
-  
-  if ($len(%key) == 44 && $regex(%key, /^[A-Za-z0-9+\/=]+$/)) {
-    ; Valid base64 key - use standard function
+  ; 44-char base64 keys go straight to the channel key store; longer
+  ; passphrases use the DLL's KDF; short keys are padded and base64-encoded.
+  var %raw = $2-
+  var %is_b64 = $iif(((($len(%raw) == 43) || ($len(%raw) == 44)) && ($regex(%raw, /^[A-Za-z0-9+\/=]+$/))), 1, 0)
+
+  if (%is_b64 || ($len(%raw) < 12)) {
+    var %key = $fish11_normalize_manual_key(%raw)
+    if ($left(%key, 6) == Error:) {
+      echo -at $fish11_bad(*** FiSH_11: could not convert the key: %key)
+      return
+    }
     var %input = $+(%channel, $chr(32), %key)
     var %msg = $dll(%Fish11DllFile, FiSH11_SetManualChannelKey, %input)
   }
   else {
-    ; Non-base64 or different length - use password derivation function
-    var %input = $+(%channel, $chr(32), %key)
+    var %input = $+(%channel, $chr(32), %raw)
     var %msg = $dll(%Fish11DllFile, FiSH11_SetManualChannelKeyFromPassword, %input)
   }
 
@@ -1526,13 +1526,26 @@ alias fish11_set_manual_key_dialog {
 }
 
 ; Returns $null for a usable manual channel key, otherwise the reason.
-; A manual key is either a 44-character base64 32-byte key, or a passphrase
-; expanded by the DLL (minimum 12 characters).
+; Any non-empty key is accepted: short keys are repeat-padded to 32 bytes and
+; base64-encoded by fish11_normalize_manual_key.
 alias fish11_check_manual_key {
-  var %key = $1-
-  if (($len(%key) == 44) && ($regex(%key, /^[A-Za-z0-9+\/=]+$/))) return
-  if ($len(%key) < 12) return A passphrase must be at least 12 characters long, or use a 44-character base64 key.
+  if ($1- == $null) return Enter a key or passphrase.
   return
+}
+
+; Converts a manual key to a valid base64 key:
+; - 43/44-character base64 input: add the missing '=' padding;
+; - anything else: repeat the text up to 32 bytes, then base64-encode it.
+alias fish11_normalize_manual_key {
+  var %k = $1-
+  if (%k == $null) return $null
+  if (($len(%k) == 44) && ($regex(%k, /^[A-Za-z0-9+\/=]+$/))) return %k
+  if (($len(%k) == 43) && ($regex(%k, /^[A-Za-z0-9+\/]+$/))) return %k $+ =
+
+  var %padded = %k
+  while ($len(%padded) < 32) { %padded = %padded $+ %k }
+  %padded = $left(%padded, 32)
+  return $dll(%Fish11DllFile, FiSH11_Base64Encode, %padded)
 }
 
 
@@ -2642,7 +2655,7 @@ alias -l fish11_mark_encrypted {
 
 ; Applies an incoming crypt-mark around $3-.
 ; $1 = mark_position (0 = none, 1 = suffix, 2 = prefix), $2 = mark.
-alias -l fish11_apply_mark {
+alias fish11_apply_mark {
   if ($1 == 0) return $3-
   if ($1 == 2) return $+($2, $3-)
   return $+($3-, $chr(32), $2)

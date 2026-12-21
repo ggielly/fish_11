@@ -358,7 +358,9 @@ alias fish11_selftest_run {
   stcheck PasswordPolicyShort $iif($fish11_check_password(short) != $null,1,0)
   stcheck PasswordPolicyClasses $iif($fish11_check_password(abcdefghijkl) != $null,1,0)
   stcheck PasswordPolicyOk $iif($fish11_check_password(Abcdefgh1234) == $null,1,0)
-  stcheck ManualKeyShort $iif($fish11_check_manual_key(short) != $null,1,0)
+  stcheck ManualKeyShort $iif($fish11_check_manual_key(short) == $null,1,0)
+  stcheck ManualKeyNormalizeShort $iif($len($fish11_normalize_manual_key(short)) == 44,1,0) [ $+ $fish11_normalize_manual_key(short) $+ ]
+  stcheck ManualKeyNormalizePad $iif($len($fish11_normalize_manual_key($str(A,43))) == 44,1,0)
   stcheck ManualKeyBase64 $iif($fish11_check_manual_key($str(A,43) $+ =) == $null,1,0)
   stcheck ManualKeyPassphrase $iif($fish11_check_manual_key(123456789012) == $null,1,0)
   stcheck KeystorePath $iif($pos($fish11_keystore_path, fish_11_keystore.ini, 1) > 0,1,0) path=[ $+ $fish11_keystore_path $+ ]

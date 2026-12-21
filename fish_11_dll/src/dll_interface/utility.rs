@@ -10,6 +10,13 @@ use crate::unified_error::DllError;
 use crate::utils::normalize_nick;
 use crate::{buffer_utils, config, dll_function_identifier, log_debug};
 
+// Encodes arbitrary text as standard base64. Used by the mIRC script to turn a
+// short manual channel key into a 32-byte base64 key.
+dll_function_identifier!(FiSH11_Base64Encode, data, {
+    let input = unsafe { buffer_utils::parse_buffer_input(data)? };
+    Ok(BASE64.encode(input.as_bytes()))
+});
+
 dll_function_identifier!(FiSH11_GetKeyFingerprint, data, {
     // Parse input to get the nickname
     let input = unsafe { buffer_utils::parse_buffer_input(data)? };
