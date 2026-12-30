@@ -366,6 +366,7 @@ alias fish11_selftest_run {
   stcheck MarkSuffix $iif($qt($fish11_apply_mark(1, X, msg)) == $qt(msg X),1,0)
   stcheck MarkPrefix $iif($qt($fish11_apply_mark(2, X, msg)) == $qt(Xmsg),1,0)
   stcheck MarkNone $iif($qt($fish11_apply_mark(0, X, msg)) == $qt(msg),1,0)
+  stcheck MarkUpgraded $iif($remove($fish11_GetIniValue(mark_encrypted), $chr(32)) != 12 $+ $chr(36) $+ chr $+ $chr(40) $+ 183 $+ $chr(41),1,0) mark=[ $+ $fish11_GetIniValue(mark_encrypted) $+ ] pos= $+ $fish11_GetIniIntValue(mark_position 1)
   stcheck AskWithArg $iif($fish11_ask(hello, Prompt:) == hello,1,0)
   stcheck MenuModeSimple $iif(%Fish11MenuMode == simple,1,0) %Fish11MenuMode
   fish11_set_menu_mode expert

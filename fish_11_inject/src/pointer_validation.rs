@@ -21,10 +21,7 @@ use crate::error::{HookError, HookResult};
 /// pointer points to executable code without disassembling the instruction stream, which
 /// would add complexity without security benefit in this context (the functions are loaded
 /// from known, trusted OpenSSL libraries).
-pub unsafe fn validate_function_pointer(
-    ptr: FARPROC,
-    module: Option<HMODULE>,
-) -> HookResult<()> {
+pub unsafe fn validate_function_pointer(ptr: FARPROC, module: Option<HMODULE>) -> HookResult<()> {
     if ptr.is_none() {
         return Err(HookError::Missing("function pointer"));
     }

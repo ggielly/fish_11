@@ -445,7 +445,9 @@ unsafe fn enable_hook<T: Copy + Function>(
     label: &str,
 ) -> HookResult<()> {
     match slot.as_mut() {
-        Some(hook) => hook.enable().map_err(|e| HookError::Detour(format!("failed to enable {label} hook: {e:?}"))),
+        Some(hook) => hook
+            .enable()
+            .map_err(|e| HookError::Detour(format!("failed to enable {label} hook: {e:?}"))),
         None => Err(HookError::Missing("hook before enable")),
     }
 }

@@ -39,11 +39,7 @@ impl SocketInfo {
                 }
 
                 buffer.extend_from_slice(data);
-                debug!(
-                    "Socket {}: write_received_data called, {} bytes",
-                    self.socket,
-                    data.len()
-                );
+                debug!("Socket {}: write_received_data called, {} bytes", self.socket, data.len());
             }
             None => {
                 warn!("Socket {}: could not acquire lock on received_buffer", self.socket);
@@ -131,7 +127,10 @@ impl SocketInfo {
         match self.processed_incoming_buffer.try_lock() {
             Some(processed) => processed.iter().cloned().collect(),
             None => {
-                warn!("Socket {}: could not acquire lock on processed_incoming_buffer", self.socket);
+                warn!(
+                    "Socket {}: could not acquire lock on processed_incoming_buffer",
+                    self.socket
+                );
                 Vec::new()
             }
         }
@@ -151,7 +150,10 @@ impl SocketInfo {
         let mut processed = match self.processed_incoming_buffer.try_lock() {
             Some(guard) => guard,
             None => {
-                warn!("Socket {}: could not acquire lock on processed_incoming_buffer", self.socket);
+                warn!(
+                    "Socket {}: could not acquire lock on processed_incoming_buffer",
+                    self.socket
+                );
                 return Vec::new();
             }
         };
@@ -190,7 +192,10 @@ impl SocketInfo {
         let mut processed = match self.processed_incoming_buffer.try_lock() {
             Some(guard) => guard,
             None => {
-                warn!("Socket {}: could not acquire lock on processed_incoming_buffer", self.socket);
+                warn!(
+                    "Socket {}: could not acquire lock on processed_incoming_buffer",
+                    self.socket
+                );
                 return Vec::new();
             }
         };

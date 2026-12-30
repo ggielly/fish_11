@@ -59,6 +59,13 @@ alias fish11_startup {
   %Fish11InjectDllFile = $qt(%fish11_dir $+ fish_11_inject.dll)
   %Fish11DllFile = $qt(%fish11_dir $+ fish_11.dll)
 
+  ; Set the mIRC directory before anything that can need the configuration:
+  ; the FiSH 10 migration popup runs before the rest of the startup and may
+  ; halt it, leaving MIRCDIR unset for later commands.
+  if ($exists(%Fish11DllFile)) {
+    noop $dll(%Fish11DllFile, FiSH11_SetMircDir, %fish11_dir)
+  }
+
   ; A legacy fish_10.mrc (old flat install) loads fish_inject.dll; loading the
   ; new fish_11_inject.dll next to it crashes mIRC with a stack overflow.
   ; The bundled fish_10.mrc defines fish10_inert_with_fish11 and stays inert.
@@ -68,7 +75,7 @@ alias fish11_startup {
     if (!$isfile(%source)) %source = $mircdir $+ blow.ini
     if (!$isfile(%source)) %source = %Fish11Dir $+ blow.ini
     var %dest = $mircdir $+ blowfish.ini
-    var %choice = $input(FiSH 10 migration $crlf $crlf Source: $iif($isfile(%source), %source, not found) $crlf Destination: %dest $crlf $crlf Type 1 to migrate the keys, then restart mIRC (recommended) $crlf Type 2 to restart mIRC without migrating $crlf Type 3 to cancel and keep FiSH 10 (FiSH_11 will not start), eq, FiSH_11 - old fish_10.mrc detected)
+    var %choice = $input(FiSH 10 migration $crlf $crlf Source: $iif($isfile(%source), %source, not found) $crlf Destination: %dest $crlf $crlf Type 1 to migrate the keys and move the old script to backup, then restart mIRC (recommended) $crlf Type 2 to restart mIRC without migrating $crlf Type 3 to cancel and keep FiSH 10 (FiSH_11 will not start), eq, FiSH_11 - old fish_10.mrc detected)
 
     if (%choice == 1) {
       if (!$isfile(%source)) {
@@ -78,7 +85,21 @@ alias fish11_startup {
         var %result = $dll(%Fish11DllFile, FiSH10_MigrateConfig, %source $+ $chr(124) $+ %dest)
         echo 4 -a *** FiSH_11 migration: %result
       }
-      echo 4 -a *** FiSH_11: remove fish_10.mrc from the script list (Alt+R -> Scripts), then restart mIRC.
+
+      ; Retire the old script so the next start does not detect it again.
+      var %old_script = $iif(%blow_ini != $null, $+($nofile(%blow_ini), fish_10.mrc), $+($mircdir, fish_10.mrc))
+      if (!$isfile(%old_script)) %old_script = $+($mircdir, fish_10.mrc)
+      if ($isfile(%old_script) && $lower($nofile(%old_script)) != $lower(%Fish11Dir)) {
+        var %backup = $+(%Fish11Dir, backup\fish_10-, $replace($date, $chr(47), -), -, $replace($time, $chr(58), -))
+        echo 4 -a *** FiSH_11: moving old fish_10.mrc to %backup
+        ; Timers isolate errors: /unload on a script that is not loaded must not
+        ; abort the startup before the halt below.
+        .timer.fish11_unload_fish10 1 0 unload -rs $qt(%old_script)
+        .timer.fish11_move_fish10 1 2 fish11_move_fish10 $qt(%old_script) $qt(%backup)
+      }
+      else {
+        echo 4 -a *** FiSH_11: remove fish_10.mrc from the script list (Alt+R -> Scripts), then restart mIRC.
+      }
     }
     elseif (%choice == 2) {
       echo 4 -a *** FiSH_11: remove fish_10.mrc from the script list (Alt+R -> Scripts), then restart mIRC.
@@ -129,11 +150,6 @@ alias fish11_startup {
     hmake fish11.chansettings 20
   }
 
-  ; Set configuration path in DLL
-  echo 4 -a DEBUG : calling fish_11.dll FiSH11_SetMircDir to set configuration path...
-  noop $dll(%Fish11DllFile, FiSH11_SetMircDir, %fish11_dir)
-  echo 4 -a DEBUG : MIRCDIR set to: %fish11_dir
-
   ; Initialize config file path (ask the DLL, which knows %Fish11Dir)
   %fish_config_file = $dll(%Fish11DllFile, FiSH11_GetConfigPath, $null)
   if ($left(%fish_config_file, 6) == Error: || %fish_config_file == $null) {
@@ -141,6 +157,15 @@ alias fish11_startup {
   }
   ; mIRC's file identifiers do not understand the \\?\ extended-length prefix.
   %fish_config_file = $remove(%fish_config_file, $+($chr(92),$chr(92),?, $chr(92)))
+
+  ; Upgrade the historical default mark ("12$chr(183)": literal color digits
+  ; without the $chr(3) control code) to a visible lock prefix.
+  var %raw_mark = $remove($fish11_GetIniValue(mark_encrypted), $chr(32))
+  var %old_mark = 12 $+ $chr(36) $+ chr $+ $chr(40) $+ 183 $+ $chr(41)
+  if (($fish11_GetIniIntValue(mark_position 1) != 0) && (%raw_mark == %old_mark)) {
+    fish11_SetIniValue mark_encrypted $+($fish11_lock_glyph(1), $chr(32))
+    fish11_SetIniIntValue mark_position 2
+  }
 
   ; Get and display inject DLL version
   var %inject_version = $dll(%Fish11InjectDllFile, FiSH11_InjectVersion, $null)
@@ -192,6 +217,26 @@ alias fish11_startup {
 
   ; Initialize FCEP-2 device identity
   .fish11_fcep2_init_device
+}
+
+; Runs from a timer after the old fish_10 script has been unloaded: moves the
+; script (and its blow.ini) into the FiSH_11 backup folder.
+; $1 = old fish_10.mrc path, $2 = backup folder.
+alias fish11_move_fish10 {
+  var %script = $1
+  var %backup = $2
+  if (!$isfile(%script)) return
+
+  if (!$isdir($+($Fish11Dir, backup))) mkdir $+($Fish11Dir, backup)
+  if (!$isdir(%backup)) mkdir %backup
+
+  var %name = $remove(%script, $nofile(%script))
+  .rename $qt(%script) $qt($+($backup, $chr(92), %name))
+
+  var %blow = $+($nofile(%script), blow.ini)
+  if ($isfile(%blow)) .rename $qt(%blow) $qt($+($backup, $chr(92), blow.ini))
+
+  echo 4 -a *** FiSH_11: old FiSH 10 files moved to %backup
 }
 
 
@@ -838,7 +883,7 @@ alias fish11_timeout_keyexchange {
     hdel fish11.dh %contact
     
     ; Notify user of timeout with instructions.
-    echo $color(Mode text) -at *** FiSH_11: key exchange with %contact timed out after $KEY_EXCHANGE_TIMEOUT_SECONDS seconds
+    echo $color(Mode text) -at *** FiSH_11: key exchange with %contact timed out after %KEY_EXCHANGE_TIMEOUT_SECONDS seconds
     echo $color(Mode text) -at *** FiSH_11: to try again, use: /fish11_X25519_INIT %contact
   }
 }
@@ -2684,6 +2729,8 @@ alias -l fish11_mark_encrypted {
     var %pat = $+($chr(36),chr,$chr(40),%code,$chr(41))
     var %v = $replace(%v, %pat, $chr(%code))
   }
+  ; Old configs stored the color digits without the $chr(3) control code.
+  if ($asc($left(%v, 1)) != 3 && $regex(%v, /^\s*\d{1,2}/)) { %v = $chr(3) $+ %v }
   return %v
 }
 

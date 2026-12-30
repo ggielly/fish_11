@@ -158,7 +158,7 @@ mod tests {
         assert!(matches!(socket_error, SocketError::Utf8Error(_)));
 
         // Test IO error conversion
-        let io_error = std::io::Error::other( "test error");
+        let io_error = std::io::Error::other("test error");
         let socket_error: SocketError = io_error.into();
         assert!(matches!(socket_error, SocketError::IoError(_)));
     }

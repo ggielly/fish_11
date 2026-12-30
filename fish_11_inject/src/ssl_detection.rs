@@ -140,10 +140,7 @@ mod tests {
     #[test]
     fn test_openssl_info_struct() {
         // Just verify that our OpenSslInfo struct has the expected fields
-        let info = OpenSslInfo {
-            dll_name: "test.dll".to_string(),
-            version: "1.0.0".to_string(),
-        };
+        let info = OpenSslInfo { dll_name: "test.dll".to_string(), version: "1.0.0".to_string() };
 
         assert_eq!(info.dll_name, "test.dll");
         assert_eq!(info.version, "1.0.0");
