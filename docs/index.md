@@ -1,5 +1,7 @@
 <div class="hero" markdown>
 
+![FiSH_11 logo](assets/fish_11_logo.png){ width="200" }
+
 # FiSH_11
 
 **Modern end-to-end encryption for IRC.** Post-quantum hybrid key exchange, MLS channels and a transparent drop-in integration for mIRC — written in Rust.

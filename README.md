@@ -1,7 +1,7 @@
 # FiSH_11, a modern IRC encryption
 
-[![CI](https://github.com/ggielly/fish_11/workflows/Build%20Release/badge.svg)](https://github.com/ggielly/fish_11/actions)
-[![Release](https://github.com/ggielly/fish_11/workflows/Build%20Release/badge.svg)](https://github.com/ggielly/fish_11/releases)
+[![CI](https://github.com/ggielly/fish_11/workflows/Build%20and%20Release/badge.svg)](https://github.com/ggielly/fish_11/actions)
+[![Release](https://img.shields.io/github/v/release/ggielly/fish_11)](https://github.com/ggielly/fish_11/releases)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 
 FiSH_11 is an IRC encryption plugin/addon written in Rust. It provides strong end-to-end encryption for both private messages and multi-user channels, built on [X25519](https://en.wikipedia.org/wiki/Curve25519), [ML-KEM-768](https://csrc.nist.gov/pubs/fips/203/final) (FIPS 203) for post-quantum protection, [ChaCha20-Poly1305](https://en.wikipedia.org/wiki/ChaCha20-Poly1305) and HKDF-SHA256. The message is also hidden with [ElligatorSwift](https://elligator.org/).
