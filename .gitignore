@@ -46,3 +46,6 @@ fish_11_dll/fish_11.ini
 .aider*
 
 testenv/
+
+# MkDocs build output
+site/

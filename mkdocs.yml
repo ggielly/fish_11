@@ -1,0 +1,97 @@
+site_name: FiSH_11
+site_url: https://ggielly.github.io/fish_11/
+site_description: Modern end-to-end encryption for IRC — post-quantum hybrid key exchange, MLS channels and transparent mIRC integration.
+repo_url: https://github.com/ggielly/fish_11
+repo_name: ggielly/fish_11
+edit_uri: edit/stable/docs/
+docs_dir: docs
+copyright: FiSH_11 — released under the GNU GPL v3
+exclude_docs: |
+  ROADMAP.md
+  PQC_HYBRID_DESIGN.md
+  FCEP-1_DRAFT.txt
+  FCEP-2_DRAFT.txt
+  759.pdf
+  fish_relay.*
+  fish_10/
+  IRCSRP/
+  znc/
+
+theme:
+  name: material
+  logo: assets/logo.svg
+  favicon: assets/logo.svg
+  font: false
+  palette:
+    - media: "(prefers-color-scheme)"
+      toggle:
+        icon: material/brightness-auto
+        name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-4
+        name: Switch to system preference
+  icon:
+    repo: fontawesome/brands/github
+  features:
+    - navigation.sections
+    - navigation.instant
+    - navigation.top
+    - navigation.footer
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+    - toc.follow
+
+extra_css:
+  - stylesheets/extra.css
+
+markdown_extensions:
+  - admonition
+  - md_in_html
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+  - pymdownx.tabbed:
+      alternate_style: true
+  - tables
+  - attr_list
+  - toc:
+      permalink: true
+
+nav:
+  - Home: index.md
+  - Getting started:
+      - Installation: INSTALLATION.md
+      - CLI reference: CLI_REFERENCE.md
+  - Features:
+      - Hybrid post-quantum key exchange: PQC_HYBRID.md
+      - Elligator2 stealth encoding: ELLIGATOR.md
+      - FCEP-2 / MLS channels: FCEP-2_IMPLEMENTATION.md
+      - Channel member lifecycle: CHANNEL_MEMBER_LIFECYCLE.md
+      - BNC support: BNC_SUPPORT.md
+      - FiSH 10 compatibility: FISH10_INTEGRATION.md
+  - Ecosystem:
+      - FiSH_11 bot: FISH_11_BOT.md
+      - Project structure: PROJECT_STRUCTURE.md
+      - API reference: API_REFERENCE.md
+  - Development:
+      - Runtime audit: RUNTIME_AUDIT.md
+      - Error handling: ERROR_HANDLING.md
+      - Master key analysis: master_key_analysis.md
+  - Contributing: https://github.com/ggielly/fish_11/blob/stable/CONTRIBUTING.md

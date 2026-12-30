@@ -1,0 +1,39 @@
+:root {
+  --md-primary-fg-color: #0b6e99;
+  --md-primary-fg-color--light: #2a9dc4;
+  --md-primary-fg-color--dark: #074b69;
+  --md-accent-fg-color: #12b5cb;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-primary-fg-color: #0b6e99;
+  --md-primary-fg-color--light: #2a9dc4;
+  --md-primary-fg-color--dark: #074b69;
+  --md-accent-fg-color: #29d3e8;
+}
+
+.hero {
+  text-align: center;
+  padding: 1.5rem 0 2.5rem;
+}
+
+.hero h1 {
+  font-size: 2.6rem;
+  font-weight: 700;
+  margin-bottom: 0.4rem;
+}
+
+.hero p {
+  font-size: 1.15rem;
+  max-width: 44rem;
+  margin: 0 auto 1.5rem;
+  opacity: 0.85;
+}
+
+.hero .md-button {
+  margin: 0.25rem;
+}
+
+.grid.cards > ul > li {
+  border-radius: 0.4rem;
+}
