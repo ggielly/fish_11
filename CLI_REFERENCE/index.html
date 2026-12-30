@@ -1,0 +1,2150 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Modern end-to-end encryption for IRC — post-quantum hybrid key exchange, MLS channels and transparent mIRC integration.">
+      
+      
+      
+        <link rel="canonical" href="https://ggielly.github.io/fish_11/CLI_REFERENCE/">
+      
+      
+        <link rel="prev" href="../INSTALLATION/">
+      
+      
+        <link rel="next" href="../PQC_HYBRID/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/logo.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>CLI reference - FiSH_11</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#fish-11-cli-reference" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="FiSH_11" class="md-header__button md-logo" aria-label="FiSH_11" data-md-component="logo">
+      
+  <img src="../assets/logo.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            FiSH_11
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              CLI reference
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m14.3 16-.7-2h-3.2l-.7 2H7.8L11 7h2l3.2 9zM20 8.69V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12zm-9.15 3.96h2.3L12 9z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_2" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to system preference"  type="radio" name="__palette" id="__palette_2">
+    
+      <label class="md-header__button md-icon" title="Switch to system preference" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/ggielly/fish_11" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    ggielly/fish_11
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="FiSH_11" class="md-nav__button md-logo" aria-label="FiSH_11" data-md-component="logo">
+      
+  <img src="../assets/logo.svg" alt="logo">
+
+    </a>
+    FiSH_11
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/ggielly/fish_11" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    ggielly/fish_11
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../INSTALLATION/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI reference
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#usage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Usage
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Usage">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#options" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Options
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#arguments" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Arguments
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#available-commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Available Commands
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Available Commands">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#core" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Core
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#configuration-ini" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Configuration (INI)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#keychain-master-key" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Keychain / master key
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fcep-2-mls-channel-encryption" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        FCEP-2 (MLS channel encryption)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#legacy-fish-10-compatibility" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Legacy FiSH 10 compatibility
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#channel-keys-and-topics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Channel keys and topics
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#bouncer-helpers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Bouncer helpers
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#examples" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Examples
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Examples">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#general-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        General Checks
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#key-management" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Key Management
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#encryption-decryption" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Encryption &amp; Decryption
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#keychain-and-fcep-2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Keychain and FCEP-2
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#session-management" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Session Management
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Features
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Features
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../PQC_HYBRID/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hybrid post-quantum key exchange
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ELLIGATOR/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Elligator2 stealth encoding
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../FCEP-2_IMPLEMENTATION/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    FCEP-2 / MLS channels
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CHANNEL_MEMBER_LIFECYCLE/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Channel member lifecycle
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../BNC_SUPPORT/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BNC support
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../FISH10_INTEGRATION/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    FiSH 10 compatibility
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ecosystem
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Ecosystem
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../FISH_11_BOT/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    FiSH_11 bot
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../PROJECT_STRUCTURE/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Project structure
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../API_REFERENCE/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Development
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RUNTIME_AUDIT/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runtime audit
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ERROR_HANDLING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Error handling
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../master_key_analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Master key analysis
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://github.com/ggielly/fish_11/blob/stable/CONTRIBUTING.md" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#usage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Usage
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Usage">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#options" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Options
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#arguments" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Arguments
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#available-commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Available Commands
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Available Commands">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#core" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Core
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#configuration-ini" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Configuration (INI)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#keychain-master-key" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Keychain / master key
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fcep-2-mls-channel-encryption" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        FCEP-2 (MLS channel encryption)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#legacy-fish-10-compatibility" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Legacy FiSH 10 compatibility
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#channel-keys-and-topics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Channel keys and topics
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#bouncer-helpers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Bouncer helpers
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#examples" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Examples
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Examples">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#general-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        General Checks
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#key-management" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Key Management
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#encryption-decryption" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Encryption &amp; Decryption
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#keychain-and-fcep-2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Keychain and FCEP-2
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#session-management" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Session Management
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/ggielly/fish_11/edit/stable/docs/CLI_REFERENCE.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="fish-11-cli-reference">FiSH 11 CLI Reference<a class="headerlink" href="#fish-11-cli-reference" title="Permanent link">&para;</a></h1>
+<p>The <code>fish_11_cli</code> is a command-line interface tool designed to interact with the <code>fish_11.dll</code> (on Windows), <code>libfish_11.so</code> (Linux/FreeBSD) or <code>libfish_11.dylib</code> (macOS). It allows users to test cryptographic functions, manage keys, and verify system behavior without needing an IRC client like mIRC.</p>
+<h2 id="usage">Usage<a class="headerlink" href="#usage" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>fish_11_cli<span class="w"> </span><span class="o">[</span>options<span class="o">]</span><span class="w"> </span>&lt;library_path&gt;<span class="w"> </span>&lt;command&gt;<span class="w"> </span><span class="o">[</span>parameters...<span class="o">]</span>
+</code></pre></div>
+<h3 id="options">Options<a class="headerlink" href="#options" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>-q</code>, <code>--quiet</code>: Minimize output messages (useful for scripting).</li>
+<li><code>-v</code>, <code>--version</code>: Display version information.</li>
+<li><code>--debug</code>: Write a debug log to <code>fish11_cli_debug.log</code>.</li>
+<li><code>--mircdir &lt;path&gt;</code>: Directory used for the configuration and state files
+    (default: the current directory). The DLL requires it for FCEP-2.</li>
+<li><code>--unlock &lt;password&gt;</code>: Unlock the keychain in this process before running
+    the command (needed by FCEP-2 and master-key commands). Use
+    <code>--unlock -</code> to read the password from <code>FISH11_KEYCHAIN_PASSWORD</code>.</li>
+<li><code>--batch &lt;file&gt;</code>: Run commands from a file in the same process (one command
+    per line, <code>#</code>/<code>;</code> comments allowed). FCEP-2 group state lives in the process,
+    so a sequence like device init -&gt; group creation -&gt; encryption must run in
+    one batch. <code>$LAST</code> in a line is replaced by the previous command output.</li>
+</ul>
+<h3 id="arguments">Arguments<a class="headerlink" href="#arguments" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>&lt;library_path&gt;</code>: Path to the <code>fish_11.dll</code>, <code>libfish_11.so</code> or <code>libfish_11.dylib</code> file.</li>
+<li><code>&lt;command&gt;</code>: The specific command to execute.</li>
+<li><code>[parameters...]</code>: Arguments required by the command.</li>
+</ul>
+<h2 id="available-commands">Available Commands<a class="headerlink" href="#available-commands" title="Permanent link">&para;</a></h2>
+<h3 id="core">Core<a class="headerlink" href="#core" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Command</th>
+<th style="text-align: left;">Description</th>
+<th style="text-align: left;">Parameters</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>help</code></td>
+<td style="text-align: left;">Show the help message</td>
+<td style="text-align: left;">None</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>list</code></td>
+<td style="text-align: left;">List available functions in the library</td>
+<td style="text-align: left;">None</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>getversion</code></td>
+<td style="text-align: left;">Get the DLL version</td>
+<td style="text-align: left;">None</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>genkey</code></td>
+<td style="text-align: left;">Generate a new encryption key for a target</td>
+<td style="text-align: left;"><code>&lt;target_name&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>setkey</code></td>
+<td style="text-align: left;">Set a specific key for a target</td>
+<td style="text-align: left;"><code>&lt;target_name&gt; &lt;key&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>setkeyfromplaintext</code></td>
+<td style="text-align: left;">Derive and set a key from plaintext</td>
+<td style="text-align: left;"><code>&lt;target_name&gt; &lt;key&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>getkey</code></td>
+<td style="text-align: left;">Get the key for a target</td>
+<td style="text-align: left;"><code>&lt;target_name&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>delkey</code></td>
+<td style="text-align: left;">Delete a key for a target</td>
+<td style="text-align: left;"><code>&lt;target_name&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>listkeys</code></td>
+<td style="text-align: left;">List all stored keys</td>
+<td style="text-align: left;"><code>[config_path]</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>listkeysitem</code></td>
+<td style="text-align: left;">List a specific key item</td>
+<td style="text-align: left;"><code>&lt;index&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>encrypt</code></td>
+<td style="text-align: left;">Encrypt a message</td>
+<td style="text-align: left;"><code>&lt;target_name&gt; &lt;message&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>decrypt</code></td>
+<td style="text-align: left;">Decrypt a message</td>
+<td style="text-align: left;"><code>&lt;target_name&gt; &lt;ciphertext&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>testcrypt</code></td>
+<td style="text-align: left;">Test encryption/decryption cycle</td>
+<td style="text-align: left;"><code>&lt;message&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>exchangekey</code></td>
+<td style="text-align: left;">Start an X25519 key exchange</td>
+<td style="text-align: left;"><code>&lt;nickname&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>processkey</code></td>
+<td style="text-align: left;">Process received exchange data</td>
+<td style="text-align: left;"><code>&lt;nickname&gt; &lt;data&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>hybridinit</code></td>
+<td style="text-align: left;">Start a hybrid PQ exchange (X25519 + ML-KEM-768)</td>
+<td style="text-align: left;"><code>&lt;nickname&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>kexnext</code></td>
+<td style="text-align: left;">Continue a hybrid exchange</td>
+<td style="text-align: left;"><code>&lt;nickname&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>kexreceive</code></td>
+<td style="text-align: left;">Process hybrid exchange data</td>
+<td style="text-align: left;"><code>&lt;nickname&gt; &lt;data&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>getkeyttl</code></td>
+<td style="text-align: left;">Get the time-to-live for a key</td>
+<td style="text-align: left;"><code>&lt;target_name&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>getkeyfingerprint</code></td>
+<td style="text-align: left;">Get the SHA-256 fingerprint of a key</td>
+<td style="text-align: left;"><code>&lt;target_name&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>getencryptionstats</code></td>
+<td style="text-align: left;">Show encryption statistics</td>
+<td style="text-align: left;">None</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>setnetwork</code></td>
+<td style="text-align: left;">Set the current IRC network</td>
+<td style="text-align: left;"><code>&lt;network_name&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>setnickname</code></td>
+<td style="text-align: left;">Set the current nickname</td>
+<td style="text-align: left;"><code>&lt;nickname&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>setencryptionprefix</code></td>
+<td style="text-align: left;">Set the encryption prefix</td>
+<td style="text-align: left;"><code>&lt;prefix&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>setfishprefix</code></td>
+<td style="text-align: left;">Set the FiSH prefix flag</td>
+<td style="text-align: left;"><code>&lt;0\|1&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>getconfigpath</code></td>
+<td style="text-align: left;">Get the configuration file path</td>
+<td style="text-align: left;">None</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>setmircdir</code></td>
+<td style="text-align: left;">Set the mIRC directory</td>
+<td style="text-align: left;"><code>&lt;path&gt;</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="configuration-ini">Configuration (INI)<a class="headerlink" href="#configuration-ini" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Command</th>
+<th style="text-align: left;">Description</th>
+<th style="text-align: left;">Parameters</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>ini_getbool</code></td>
+<td style="text-align: left;">Get a boolean value from the config</td>
+<td style="text-align: left;"><code>&lt;key&gt; [default]</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>ini_getstring</code></td>
+<td style="text-align: left;">Get a string value from the config</td>
+<td style="text-align: left;"><code>&lt;key&gt; [default]</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>ini_getint</code></td>
+<td style="text-align: left;">Get an integer value from the config</td>
+<td style="text-align: left;"><code>&lt;key&gt; [default]</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>ini_setint</code></td>
+<td style="text-align: left;">Set an integer value in the config</td>
+<td style="text-align: left;"><code>&lt;key&gt; &lt;value&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>ini_setstring</code></td>
+<td style="text-align: left;">Set a string value in the config</td>
+<td style="text-align: left;"><code>&lt;key&gt; &lt;value&gt;</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="keychain-master-key">Keychain / master key<a class="headerlink" href="#keychain-master-key" title="Permanent link">&para;</a></h3>
+<p>The keystore is <code>fish_11_keystore.ini</code>, stored next to <code>fish_11.ini</code> (the
+<code>--mircdir</code> directory, e.g. <code>mIRC\fish_11\</code>).</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Command</th>
+<th style="text-align: left;">Description</th>
+<th style="text-align: left;">Parameters</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>masterkey_init</code></td>
+<td style="text-align: left;">Initialize the keychain</td>
+<td style="text-align: left;"><code>&lt;password&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>masterkey_unlock</code></td>
+<td style="text-align: left;">Unlock the keychain</td>
+<td style="text-align: left;"><code>&lt;password&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>masterkey_lock</code></td>
+<td style="text-align: left;">Lock the keychain</td>
+<td style="text-align: left;">None</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>masterkey_status</code></td>
+<td style="text-align: left;">Show the keychain status</td>
+<td style="text-align: left;">None</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>masterkey_isunlocked</code></td>
+<td style="text-align: left;">Return 1 when unlocked</td>
+<td style="text-align: left;">None</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>masterkey_changepassword</code></td>
+<td style="text-align: left;">Change the keychain password</td>
+<td style="text-align: left;"><code>&lt;old&gt; &lt;new&gt;</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="fcep-2-mls-channel-encryption">FCEP-2 (MLS channel encryption)<a class="headerlink" href="#fcep-2-mls-channel-encryption" title="Permanent link">&para;</a></h3>
+<p>Unlock the keychain first (<code>--unlock</code>, or <code>masterkey_unlock</code> in the same
+batch). The group state is kept in memory: use <code>--batch</code> for multi-step
+sequences.</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Command</th>
+<th style="text-align: left;">Description</th>
+<th style="text-align: left;">Parameters</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>fcep2_initdevice</code></td>
+<td style="text-align: left;">Initialize the FCEP-2 device</td>
+<td style="text-align: left;"><code>[label]</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fcep2_genkeypackage</code></td>
+<td style="text-align: left;">Generate a KeyPackage</td>
+<td style="text-align: left;"><code>[label]</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fcep2_fillpool</code></td>
+<td style="text-align: left;">Fill the KeyPackage pool</td>
+<td style="text-align: left;"><code>[count]</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fcep2_requestkp</code></td>
+<td style="text-align: left;">Request KeyPackage(s)</td>
+<td style="text-align: left;"><code>&lt;#channel&gt; &lt;device_id\|ALL&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fcep2_creategroup</code></td>
+<td style="text-align: left;">Create a group</td>
+<td style="text-align: left;"><code>&lt;#channel&gt; [keypackage...]</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fcep2_state</code></td>
+<td style="text-align: left;">Show the group state (alias <code>getratchetstate</code>)</td>
+<td style="text-align: left;"><code>&lt;#channel&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fcep2_settrust</code></td>
+<td style="text-align: left;">Set device trust</td>
+<td style="text-align: left;"><code>&lt;device_hex&gt; &lt;UNKNOWN\|TOFU\|VERIFIED\|CHANGED\|REVOKED&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fcep2_submitproposal</code></td>
+<td style="text-align: left;">Submit an MLS proposal</td>
+<td style="text-align: left;"><code>&lt;#channel&gt; ...</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fcep2_sendcommit</code></td>
+<td style="text-align: left;">Send an MLS commit</td>
+<td style="text-align: left;"><code>&lt;#channel&gt; ...</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fcep2_removedevice</code></td>
+<td style="text-align: left;">Remove a device from the group</td>
+<td style="text-align: left;"><code>&lt;#channel&gt; &lt;device_id&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fcep2_processmessage</code></td>
+<td style="text-align: left;">Process an incoming <code>+FCEP2</code> line</td>
+<td style="text-align: left;"><code>&lt;nick&gt; &lt;#channel&gt; &lt;line&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fcep2_encrypt</code></td>
+<td style="text-align: left;">Encrypt with MLS</td>
+<td style="text-align: left;"><code>&lt;#channel&gt; &lt;message&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fcep2_decrypt</code></td>
+<td style="text-align: left;">Decrypt an MLS line</td>
+<td style="text-align: left;"><code>&lt;#channel&gt; &lt;line&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fcep2_syncgroup</code></td>
+<td style="text-align: left;">Sync the group</td>
+<td style="text-align: left;"><code>&lt;#channel&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fcep2_processsync</code></td>
+<td style="text-align: left;">Process a sync line</td>
+<td style="text-align: left;"><code>&lt;line&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fcep2_exportstate</code></td>
+<td style="text-align: left;">Export the group state</td>
+<td style="text-align: left;"><code>&lt;#channel&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fcep2_importstate</code></td>
+<td style="text-align: left;">Import a group state</td>
+<td style="text-align: left;"><code>&lt;#channel&gt; &lt;data&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fcep2_diagnostics</code></td>
+<td style="text-align: left;">Show FCEP-2 diagnostics</td>
+<td style="text-align: left;">None</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fcep2_setpolicy</code></td>
+<td style="text-align: left;">Set the encryption policy</td>
+<td style="text-align: left;"><code>&lt;#channel&gt; &lt;policy&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fcep2_resolveconflict</code></td>
+<td style="text-align: left;">Resolve a commit conflict</td>
+<td style="text-align: left;"><code>&lt;#channel&gt;</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="legacy-fish-10-compatibility">Legacy FiSH 10 compatibility<a class="headerlink" href="#legacy-fish-10-compatibility" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Command</th>
+<th style="text-align: left;">Description</th>
+<th style="text-align: left;">Parameters</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>fish10_haskey</code></td>
+<td style="text-align: left;">Check for a legacy key</td>
+<td style="text-align: left;"><code>&lt;target&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fish10_getkey</code></td>
+<td style="text-align: left;">Get a legacy key</td>
+<td style="text-align: left;"><code>&lt;target&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fish10_getkeyinfo</code></td>
+<td style="text-align: left;">Get legacy key info</td>
+<td style="text-align: left;"><code>&lt;target&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fish10_setkey</code></td>
+<td style="text-align: left;">Set a legacy key</td>
+<td style="text-align: left;"><code>&lt;target&gt; &lt;key&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fish10_delkey</code></td>
+<td style="text-align: left;">Delete a legacy key</td>
+<td style="text-align: left;"><code>&lt;target&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fish10_encrypt</code></td>
+<td style="text-align: left;">Encrypt with FiSH 10 (Blowfish)</td>
+<td style="text-align: left;"><code>&lt;target&gt; &lt;message&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fish10_decrypt</code></td>
+<td style="text-align: left;">Decrypt with FiSH 10</td>
+<td style="text-align: left;"><code>&lt;target&gt; &lt;message&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fish10_dh1080_gen</code></td>
+<td style="text-align: left;">Generate a DH1080 key pair</td>
+<td style="text-align: left;"><code>&lt;target&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fish10_dh1080_secret</code></td>
+<td style="text-align: left;">Compute a DH1080 shared secret</td>
+<td style="text-align: left;"><code>&lt;target&gt; &lt;pubkey&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fish10_dh1080_setkey</code></td>
+<td style="text-align: left;">Set a DH1080 key</td>
+<td style="text-align: left;"><code>&lt;target&gt; &lt;key&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fish10_engineversion</code></td>
+<td style="text-align: left;">Show the legacy engine version</td>
+<td style="text-align: left;">None</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fish10_isavailable</code></td>
+<td style="text-align: left;">Check if the legacy engine exists</td>
+<td style="text-align: left;">None</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fish10_registerengine</code></td>
+<td style="text-align: left;">Register the legacy engine</td>
+<td style="text-align: left;">None</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fish10_settopic</code></td>
+<td style="text-align: left;">Set an encrypted topic</td>
+<td style="text-align: left;"><code>&lt;#channel&gt; &lt;topic&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fish10_gettopic</code></td>
+<td style="text-align: left;">Get the topic</td>
+<td style="text-align: left;"><code>&lt;#channel&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fish10_removetopic</code></td>
+<td style="text-align: left;">Remove the topic</td>
+<td style="text-align: left;"><code>&lt;#channel&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fish10_gettopicsetting</code></td>
+<td style="text-align: left;">Get the topic encryption setting</td>
+<td style="text-align: left;"><code>&lt;#channel&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fish10_settopicsetting</code></td>
+<td style="text-align: left;">Set the topic encryption setting</td>
+<td style="text-align: left;"><code>&lt;#channel&gt; &lt;0\|1&gt;</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="channel-keys-and-topics">Channel keys and topics<a class="headerlink" href="#channel-keys-and-topics" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Command</th>
+<th style="text-align: left;">Description</th>
+<th style="text-align: left;">Parameters</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>setmanualchannelkey</code></td>
+<td style="text-align: left;">Set a manual channel key</td>
+<td style="text-align: left;"><code>&lt;#channel&gt; &lt;key&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>setmanualchannelkeyfrompassword</code></td>
+<td style="text-align: left;">Derive a manual channel key</td>
+<td style="text-align: left;"><code>&lt;#channel&gt; &lt;password&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>hasmanualchannelkey</code></td>
+<td style="text-align: left;">Check a manual channel key</td>
+<td style="text-align: left;"><code>&lt;#channel&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>removemanualchannelkey</code></td>
+<td style="text-align: left;">Remove a manual channel key</td>
+<td style="text-align: left;"><code>&lt;#channel&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>settopic</code></td>
+<td style="text-align: left;">Set the topic</td>
+<td style="text-align: left;"><code>&lt;#channel&gt; &lt;topic&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>gettopic</code></td>
+<td style="text-align: left;">Get the topic</td>
+<td style="text-align: left;"><code>&lt;#channel&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>removetopic</code></td>
+<td style="text-align: left;">Remove the topic</td>
+<td style="text-align: left;"><code>&lt;#channel&gt;</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="bouncer-helpers">Bouncer helpers<a class="headerlink" href="#bouncer-helpers" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Command</th>
+<th style="text-align: left;">Description</th>
+<th style="text-align: left;">Parameters</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>bncdetect</code></td>
+<td style="text-align: left;">Detect a bouncer</td>
+<td style="text-align: left;"><code>&lt;server&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>bncnorm</code></td>
+<td style="text-align: left;">Normalize bouncer playback</td>
+<td style="text-align: left;"><code>&lt;line&gt;</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="examples">Examples<a class="headerlink" href="#examples" title="Permanent link">&para;</a></h2>
+<h3 id="general-checks">General Checks<a class="headerlink" href="#general-checks" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><span class="c1"># Check version</span>
+fish_11_cli<span class="w"> </span>fish_11.dll<span class="w"> </span>getversion
+
+<span class="c1"># List all functions</span>
+fish_11_cli<span class="w"> </span>fish_11.dll<span class="w"> </span>list
+</code></pre></div>
+<h3 id="key-management">Key Management<a class="headerlink" href="#key-management" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><span class="c1"># Generate a key for a user or channel</span>
+fish_11_cli<span class="w"> </span>fish_11.dll<span class="w"> </span>genkey<span class="w"> </span><span class="c1">#channel</span>
+
+<span class="c1"># Set a specific key (manual)</span>
+fish_11_cli<span class="w"> </span>fish_11.dll<span class="w"> </span>setkey<span class="w"> </span>alice<span class="w"> </span><span class="s2">"+OK 123456..."</span>
+
+<span class="c1"># Get a key</span>
+fish_11_cli<span class="w"> </span>fish_11.dll<span class="w"> </span>getkey<span class="w"> </span>alice
+
+<span class="c1"># List all keys</span>
+fish_11_cli<span class="w"> </span>fish_11.dll<span class="w"> </span>listkeys<span class="w"> </span>c:<span class="se">\p</span>ath<span class="se">\t</span>o<span class="se">\f</span>ish_11.ini
+</code></pre></div>
+<h3 id="encryption-decryption">Encryption &amp; Decryption<a class="headerlink" href="#encryption-decryption" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><span class="c1"># Encrypt a message</span>
+fish_11_cli<span class="w"> </span>fish_11.dll<span class="w"> </span>encrypt<span class="w"> </span><span class="c1">#channel "Hello World"</span>
+
+<span class="c1"># Decrypt a message</span>
+fish_11_cli<span class="w"> </span>fish_11.dll<span class="w"> </span>decrypt<span class="w"> </span><span class="c1">#channel "+OK ...encrypted..."</span>
+</code></pre></div>
+<h3 id="keychain-and-fcep-2">Keychain and FCEP-2<a class="headerlink" href="#keychain-and-fcep-2" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><span class="c1"># Initialize the keychain once (creates fish_11_keystore.ini)</span>
+fish_11_cli<span class="w"> </span>fish_11.dll<span class="w"> </span>masterkey_init<span class="w"> </span><span class="s2">"My strong password"</span>
+
+<span class="c1"># Run an FCEP-2 sequence in one process (group state is in memory)</span>
+fish_11_cli<span class="w"> </span>fish_11.dll<span class="w"> </span>--unlock<span class="w"> </span><span class="s2">"My strong password"</span><span class="w"> </span>--batch<span class="w"> </span>fcep2-seq.txt
+</code></pre></div>
+<p><code>fcep2-seq.txt</code> example:</p>
+<div class="highlight"><pre><span></span><code>fcep2_initdevice mIRC_User
+fcep2_genkeypackage mIRC_User
+fcep2_creategroup #secret
+fcep2_state #secret
+fcep2_encrypt #secret hello
+fcep2_decrypt #secret $LAST
+</code></pre></div>
+<h2 id="session-management">Session Management<a class="headerlink" href="#session-management" title="Permanent link">&para;</a></h2>
+<p>The CLI supports checking session key status:</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># Check time-to-live for an exchange key</span>
+fish_11_cli<span class="w"> </span>fish_11.dll<span class="w"> </span>getkeyttl<span class="w"> </span>alice
+</code></pre></div>
+<p>Exchange keys are valid for 24 hours by default.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../INSTALLATION/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Installation">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Installation
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../PQC_HYBRID/" class="md-footer__link md-footer__link--next" aria-label="Next: Hybrid post-quantum key exchange">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Hybrid post-quantum key exchange
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      FiSH_11 — released under the GNU GPL v3
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "navigation.instant", "navigation.top", "navigation.footer", "search.suggest", "search.highlight", "content.code.copy", "content.action.edit", "toc.follow"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
