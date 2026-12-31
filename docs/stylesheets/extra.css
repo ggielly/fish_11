@@ -12,6 +12,15 @@
   --md-accent-fg-color: #29d3e8;
 }
 
+.migration-banner {
+  border-left: 4px solid var(--md-accent-fg-color);
+  background: rgba(18, 181, 203, 0.12);
+  padding: 0.75rem 1rem;
+  border-radius: 0.3rem;
+  margin-bottom: 1rem;
+  font-size: 0.9rem;
+}
+
 .hero {
   text-align: center;
   padding: 1.5rem 0 2.5rem;

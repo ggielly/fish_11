@@ -19,8 +19,8 @@ exclude_docs: |
 
 theme:
   name: material
-  logo: assets/logo.svg
-  favicon: assets/logo.svg
+  logo: assets/fish_11_logo_notext.png
+  favicon: assets/fish_11_logo_notext.png
   font: false
   palette:
     - media: "(prefers-color-scheme)"

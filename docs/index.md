@@ -1,3 +1,7 @@
+<div class="migration-banner" markdown>
+:material-transition: **Cryptographic transition in progress.** FiSH_11 is progressively migrating its cryptography to follow the [NIST Crypto Transitions](https://csrc.nist.gov/projects/crypto-transitions) recommendation, while keeping legacy interoperability for existing peers.
+</div>
+
 <div class="hero" markdown>
 
 ![FiSH_11 logo](assets/fish_11_logo.png){ width="200" }
