@@ -127,7 +127,7 @@ fn process_outgoing_fish10_message(line: &str) -> Option<String> {
     let parts: Vec<&str> = line.splitn(3, ' ').collect();
 
     if parts.len() < 3 {
-        debug!("FiSH10 Engine: line is too short for encryption: {}", line);
+        debug!("FiSH10 Engine: line is too short for encryption");
         return None;
     }
 
@@ -158,7 +158,7 @@ fn process_outgoing_fish10_message(line: &str) -> Option<String> {
     match legacy_encrypt(target, message) {
         Ok(encrypted) => {
             #[cfg(debug_assertions)]
-            debug!("FiSH10 Engine: encrypted message for {}: {}", target, encrypted);
+            debug!("FiSH10 Engine: encrypted message for {} ({} bytes)", target, encrypted.len());
             Some(format!("{} {} {}", command, target, encrypted))
         }
         Err(e) => {
@@ -190,7 +190,7 @@ fn process_outgoing_fish10_topic(_line: &str, target: &str, topic: &str) -> Opti
     match crate::legacy::fish10_encryption::legacy_encrypt_topic(target, topic) {
         Ok(encrypted) => {
             #[cfg(debug_assertions)]
-            debug!("FiSH10 Engine: encrypted topic for {}: {}", target, encrypted);
+            debug!("FiSH10 Engine: encrypted topic for {} ({} bytes)", target, encrypted.len());
             Some(format!("TOPIC {} {}", target, encrypted))
         }
         Err(e) => {
@@ -266,7 +266,7 @@ fn handle_fish10_topic_message(line: &str) -> Option<String> {
 
     if parts.len() < 3 {
         #[cfg(debug_assertions)]
-        debug!("FiSH10 Engine: TOPIC line is too short: {}", line);
+        debug!("FiSH10 Engine: TOPIC line is too short");
         return None;
     }
 
@@ -291,7 +291,7 @@ fn handle_fish10_topic_message(line: &str) -> Option<String> {
     } else if let Some(stripped) = payload.strip_prefix("mcps ") {
         stripped
     } else {
-        error!("FiSH10 Engine: topic does not have +OK or mcps prefix: {}", topic_payload);
+        error!("FiSH10 Engine: topic does not have +OK or mcps prefix");
         return None;
     };
 
@@ -304,7 +304,7 @@ fn handle_fish10_topic_message(line: &str) -> Option<String> {
     match crate::legacy::fish10_encryption::legacy_decrypt_topic(target, &payload) {
         Ok(decrypted) => {
             #[cfg(debug_assertions)]
-            info!("FiSH10 Engine: decrypted topic from {}: {}", target, decrypted);
+            info!("FiSH10 Engine: decrypted topic from {} ({} bytes)", target, decrypted.len());
             Some(format!("{} {} {}", command, target, decrypted))
         }
         Err(e) => {
@@ -321,7 +321,7 @@ fn handle_fish10_encrypted_message(line: &str) -> Option<String> {
 
     if parts.len() < 3 {
         #[cfg(debug_assertions)]
-        debug!("FiSH10 Engine: FiSH10 is line too short: {}", line);
+        debug!("FiSH10 Engine: FiSH10 line is too short");
         return None;
     }
 
@@ -336,7 +336,7 @@ fn handle_fish10_encrypted_message(line: &str) -> Option<String> {
     } else if let Some(stripped) = payload.strip_prefix("mcps ") {
         stripped
     } else {
-        error!("FiSH10 Engine: message does not have +OK or mcps prefix: {}", encrypted_payload);
+        error!("FiSH10 Engine: message does not have +OK or mcps prefix");
         return None;
     };
 
@@ -349,7 +349,7 @@ fn handle_fish10_encrypted_message(line: &str) -> Option<String> {
     match legacy_decrypt(target, &payload) {
         Ok(decrypted) => {
             #[cfg(debug_assertions)]
-            info!("FiSH10 Engine: decrypted message from {}: {}", target, decrypted);
+            info!("FiSH10 Engine: decrypted message from {} ({} bytes)", target, decrypted.len());
             Some(format!("{} {} {}", command, target, decrypted))
         }
         Err(_e) => {
@@ -366,7 +366,7 @@ fn handle_dh1080_message(line: &str) -> Option<String> {
 
     if parts.len() < 3 {
         #[cfg(debug_assertions)]
-        debug!("FiSH10 Engine: DH1080 line is too short: {}", line);
+        debug!("FiSH10 Engine: DH1080 line is too short");
         return None;
     }
 

@@ -234,7 +234,7 @@ async fn process_fcep2_line(
                 debug!("Sync object received for group {}", target_id);
             }
             "X" => {
-                debug!("ACK from {}: {}", source_nick, payload);
+                debug!("ACK from {} ({} bytes)", source_nick, payload.len());
             }
             _ => {}
         }
@@ -254,11 +254,14 @@ async fn process_fcep2_line(
                 }
             }
         }
-        Ok(output) => debug!("DLL ProcessMessage result: {}", output),
-        Err(e) => {
+        Ok(output) => debug!(
+            "DLL ProcessMessage result: {}",
+            output.split_whitespace().next().unwrap_or("")
+        ),
+        Err(_e) => {
             // DLL processed the envelope but returned a warning (e.g. unknown group).
             // The relay-level handlers above already dealt with it.
-            debug!("DLL ProcessMessage result (non-fatal): {}", e);
+            debug!("DLL ProcessMessage result (non-fatal)");
         }
     }
 

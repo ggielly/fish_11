@@ -542,8 +542,7 @@ mod tests {
         assert!(result.is_ok());
         // The function should return false by default when the setting is not found
         let value = result.unwrap();
-        eprintln!("DEBUG: encrypt_topic setting value: {}", value);
-        assert!(!value); // Should default to false
+                assert!(!value); // Should default to false
     }
 
     #[test]

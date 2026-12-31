@@ -215,8 +215,7 @@ async fn handle_standard_envelope(
         Fcep2Type::Ack => {
             // §13.3: ACK for Welcome consumption : log but the Welcome was already
             // removed from the store upon JOIN delivery (get_pending_welcomes removes on read)
-            let ack_body = String::from_utf8_lossy(&raw_payload);
-            trace!("Received ACK from {}: {}", source_nick, ack_body);
+            trace!("Received ACK from {}", source_nick);
         }
         Fcep2Type::Sync => {
             trace!("Received Sync object for group {}", target_b64);

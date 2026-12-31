@@ -15,6 +15,12 @@ pub fn mask_sensitive_data(input: &str) -> String {
     // Third pass: mask potential keys
     result = mask_potential_keys(&result);
 
+    // Fourth pass: <redacted> bearer tokens
+    result = mask_bearer_tokens(&result);
+
+    // Fifth pass: <redacted> long hex secrets
+    result = mask_hex_secrets(&result);
+
     result
 }
 
@@ -24,7 +30,7 @@ fn mask_x25519_keys(input: &str) -> String {
         // - Exactly 43 base64 characters (32 bytes encoded)
         // - Optional padding (0-2 = signs)
         // - Word boundaries to avoid matching substrings
-        static ref X25519_PATTERN: Regex = Regex::new(r"\b[A-Za-z0-9+/]{43}={0,2}\b").unwrap();
+        static ref X25519_PATTERN: Regex = Regex::new(r"\b[A-Za-z0-9+/_-]{43}={0,2}\b").unwrap();
     }
 
     X25519_PATTERN
@@ -48,8 +54,10 @@ fn is_valid_base64(input: &str) -> bool {
         return false;
     }
 
-    // Check that all characters are valid base64
-    base64_chars.chars().all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '/')
+    // Check that all characters are valid base64 or base64url
+    base64_chars
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '-' | '_'))
 }
 
 fn mask_ip_addresses(input: &str) -> String {
@@ -63,20 +71,40 @@ fn mask_ip_addresses(input: &str) -> String {
 
 fn mask_potential_keys(input: &str) -> String {
     lazy_static! {
-        // Pattern for potential key-like strings (longer base64 patterns)
-    static ref KEY_PATTERN: Regex = Regex::new(r"(?i)(key|token|secret|password)\s*[:=]\s*[A-Za-z0-9+/]{20,}={0,2}").unwrap();
+        // Match key/token/secret/password assignments including short values
+        // and optionally quoted values: `password=hunter2`, `key: "..."`.
+        static ref KEY_PATTERN: Regex = Regex::new(
+            r#"(?i)\b(key|token|secret|password|passphrase|master[_-]?key)\b\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s"',;]+)"#
+        )
+        .unwrap();
     }
 
     KEY_PATTERN
         .replace_all(input, |caps: &regex::Captures| {
             if let Some(prefix) = caps.get(1) {
-                format!("{}REDACTED_VALUE", prefix.as_str())
+                format!("{}=REDACTED_VALUE", prefix.as_str())
             } else {
                 // Fallback if capture groups don't match as expected
                 "REDACTED_KEY_VALUE".to_string()
             }
         })
         .to_string()
+}
+
+fn mask_bearer_tokens(input: &str) -> String {
+    lazy_static! {
+        static ref BEARER_PATTERN: Regex = Regex::new(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{8,}").unwrap();
+    }
+
+    BEARER_PATTERN.replace_all(input, "Bearer REDACTED").to_string()
+}
+
+fn mask_hex_secrets(input: &str) -> String {
+    lazy_static! {
+        static ref HEX_SECRET_PATTERN: Regex = Regex::new(r"\b[0-9a-fA-F]{64,}\b").unwrap();
+    }
+
+    HEX_SECRET_PATTERN.replace_all(input, "HEX_SECRET_REDACTED").to_string()
 }
 
 #[cfg(test)]
@@ -96,4 +124,16 @@ mod tests {
         let result = mask_ip_addresses(input);
         assert!(result.contains("IP_REDACTED"));
     }
+
+    #[test]
+    fn test_mask_assignments_tokens_and_hex() {
+        let input = "password=hunter2 token: \"abc123\" Authorization: Bearer abcdef0123456789 key=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+        let result = mask_sensitive_data(input);
+        assert!(!result.contains("hunter2"));
+        assert!(!result.contains("abc123"));
+        assert!(!result.contains("abcdef0123456789"));
+        assert!(!result.contains("0011223344556677"));
+        assert!(result.contains("REDACTED"));
+    }
+
 }

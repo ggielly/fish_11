@@ -19,6 +19,11 @@ pub struct Logger {
 impl Logger {
     pub fn new(dir: PathBuf, console: bool) -> Result<Self, String> {
         fs::create_dir_all(&dir).map_err(|e| format!("create log dir {}: {e}", dir.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+        }
         Ok(Self { dir, console, lock: Mutex::new(()) })
     }
 
@@ -36,7 +41,19 @@ impl Logger {
         let ts = Self::timestamp().0;
         let full = format!("[{ts}] {line}\n");
         let path = self.dir.join(file);
-        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&path) {
+        let mut options = OpenOptions::new();
+        options.create(true).append(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        if let Ok(mut f) = options.open(&path) {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+            }
             let _ = f.write_all(full.as_bytes());
         }
         if self.console {

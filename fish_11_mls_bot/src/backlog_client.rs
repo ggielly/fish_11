@@ -110,12 +110,12 @@ impl BacklogClient {
                             let _ = w.write_all(&json).await;
                         }
                     }
-                    Ok(BacklogMessage::Disconnect { reason }) => {
-                        info!("Peer {} disconnected: {}", addr_clone, reason);
+                    Ok(BacklogMessage::Disconnect { reason: _ }) => {
+                        info!("Peer {} disconnected", addr_clone);
                         break;
                     }
-                    Ok(msg) => {
-                        debug!("Received backlog message from {}: {:?}", addr_clone, msg);
+                    Ok(_msg) => {
+                        debug!("Received backlog message from {}", addr_clone);
                     }
                     Err(e) => {
                         debug!("Invalid message from {}: {}", addr_clone, e);

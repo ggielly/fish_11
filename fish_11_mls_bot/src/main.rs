@@ -263,7 +263,16 @@ fn init_logging(level: &str, log_file: Option<&std::path::Path>) {
             if let Some(parent) = path.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
-            let file_appender = tracing_appender::rolling::never(
+            #[cfg(unix)]
+        {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            let mut options = std::fs::OpenOptions::new();
+            options.create(true).append(true).mode(0o600);
+            if options.open(path).is_ok() {
+                let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+            }
+        }
+        let file_appender = tracing_appender::rolling::never(
                 path.parent().unwrap_or(std::path::Path::new(".")),
                 path.file_name().unwrap_or_default(),
             );

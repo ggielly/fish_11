@@ -504,7 +504,7 @@ fn attempt_decryption(line: &str, network: Option<&str>) -> Option<String> {
 
             let parts: Vec<&str> = line.split_whitespace().collect();
             if parts.len() < 5 {
-                log_warn!("Engine: malformed encrypted topic line (not enough parts): {}", line);
+                log_warn!("Engine: malformed encrypted topic line (not enough parts)");
                 return None;
             }
 
@@ -776,7 +776,7 @@ fn attempt_decryption(line: &str, network: Option<&str>) -> Option<String> {
 
     if parts.len() < 4 {
         #[cfg(debug_assertions)]
-        log_warn!("Engine: malformed IRC line (not enough parts): {}", line);
+        log_warn!("Engine: malformed IRC line (not enough parts)");
         return None;
     }
 

@@ -388,13 +388,13 @@ impl Bot {
         }
         let is_channel = target.starts_with('#') || target.starts_with('&');
 
-        // Log plaintext channel traffic (protocol frames are never logged as text).
+        // Log channel traffic metadata (message content is never logged).
         if is_channel
             && command == "PRIVMSG"
             && !text.starts_with("+FCEP2 ")
             && !text.starts_with("+FISHBOT ")
         {
-            self.logger.channel(target, format!("<{nick}> {text}"));
+            self.logger.channel(target, format!("<{nick}> [message content redacted]"));
         }
 
         // 1. Cluster frames.
@@ -482,7 +482,7 @@ impl Bot {
                         for ev in events {
                             match ev {
                                 MlsEvent::Decrypted { channel, sender, text } => {
-                                    self.logger.channel(&channel, format!("[{sender}] {text}"));
+                                    self.logger.channel(&channel, format!("[{sender}] [message content redacted]"));
                                     // Allow owners to run commands sent encrypted.
                                     let cp = self.cmd_prefix().to_string();
                                     if !cp.is_empty() && text.starts_with(&cp) {
@@ -759,10 +759,10 @@ impl Bot {
             for line in lines {
                 self.privmsg(chan, &line).await;
             }
-            self.logger.channel(chan, format!("<{}> {text} (encrypted)", self.my_nick()));
+            self.logger.channel(chan, format!("<{}> [message content redacted] (encrypted)", self.my_nick()));
         } else {
             self.privmsg(chan, text).await;
-            self.logger.channel(chan, format!("<{}> {text}", self.my_nick()));
+            self.logger.channel(chan, format!("<{}> [message content redacted]", self.my_nick()));
         }
     }
 
