@@ -4,7 +4,7 @@
 
 <div class="hero" markdown>
 
-![FiSH_11 logo](assets/fish_11_logo.png){ width="200" }
+![FiSH_11 logo](assets/fish_11_logo.png){ width="600" }
 
 # FiSH_11
 
