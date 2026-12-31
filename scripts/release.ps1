@@ -608,6 +608,29 @@ cross_targets=$(if ($CrossTargets.Count -eq 0) { 'skipped' } else { $CrossTarget
 
     Remove-Item $StageDir -Recurse -Force
 
+    # ---------------------------------------------------------------- changelog
+    $PreviousTag = (& git describe --tags --abbrev=0 --exclude $Tag HEAD 2>$null)
+    if ($LASTEXITCODE -ne 0) { $PreviousTag = $null }
+    if ($PreviousTag) {
+        $ChangelogLines = @(& git log "$PreviousTag..HEAD" --no-merges --pretty=format:"- %s (%h)" 2>$null)
+        $ChangelogTitle = "Modifications depuis $PreviousTag"
+    } else {
+        $ChangelogLines = @(& git log -20 --no-merges --pretty=format:"- %s (%h)" 2>$null)
+        $ChangelogTitle = "Derniers changements"
+    }
+    if (-not $ChangelogLines -or $ChangelogLines.Count -eq 0) {
+        $ChangelogLines = @("- Aucun changement détecté")
+    }
+    $ReleaseNotes = @(
+        "FiSH_11 $Version - build $Build ($Commit)",
+        "",
+        "## Changelog",
+        "",
+        "### $ChangelogTitle",
+        "",
+        $ChangelogLines
+    ) -join "`n"
+
     # ---------------------------------------------------------------- upload
     $UploadPaths = @($ZipPath, $ShaPath)
     $UploadPaths += ($ArchZips | ForEach-Object { $_.Path })
@@ -663,8 +686,11 @@ cross_targets=$(if ($CrossTargets.Count -eq 0) { 'skipped' } else { $CrossTarget
         if ($DryRun) {
             Write-Host "    [dry-run] gh release view $Tag --repo $RepoOwner/$RepoName"
             $draftFlag = if ($Publish) { '' } else { ' --draft' }
-            Write-Host "    [dry-run] gh release create $Tag --title `"FiSH_11 $Version`" --notes `"build $Build`" --target $TargetRef$draftFlag --repo $RepoOwner/$RepoName"
+            Write-Host "    [dry-run] gh release create $Tag --title `"FiSH_11 $Version`" --notes `"<ReleaseNotes>`" --target $TargetRef$draftFlag --repo $RepoOwner/$RepoName"
+            Write-Host "    [dry-run] gh release edit $Tag --notes `"<ReleaseNotes>`" --repo $RepoOwner/$RepoName"
             Write-Host "    [dry-run] gh release upload $Tag $QuotedUploadPaths --repo $RepoOwner/$RepoName --clobber"
+            Write-Host "    [dry-run] changelog:"
+            Write-Host ($ReleaseNotes -split "`n" | ForEach-Object { "      $_" })
         } else {
             & gh release view $Tag --repo "$RepoOwner/$RepoName" *> $null
             if ($LASTEXITCODE -ne 0) {
@@ -672,12 +698,15 @@ cross_targets=$(if ($CrossTargets.Count -eq 0) { 'skipped' } else { $CrossTarget
                     'release', 'create', $Tag,
                     '--repo', "$RepoOwner/$RepoName",
                     '--title', "FiSH_11 $Version",
-                    '--notes', "FiSH_11 $Version - build $Build ($Commit)",
+                    '--notes', $ReleaseNotes,
                     '--target', $TargetRef
                 )
                 if (-not $Publish) { $createArgs += '--draft' }
                 & gh @createArgs
                 if ($LASTEXITCODE -ne 0) { Fail "gh release create failed for $Tag" }
+            } else {
+                & gh release edit $Tag --repo "$RepoOwner/$RepoName" --notes $ReleaseNotes
+                if ($LASTEXITCODE -ne 0) { Fail "gh release edit failed for $Tag" }
             }
             & gh release upload $Tag @UploadPaths --repo "$RepoOwner/$RepoName" --clobber
             if ($LASTEXITCODE -ne 0) { Fail "gh release upload failed for $Tag" }
@@ -688,6 +717,7 @@ cross_targets=$(if ($CrossTargets.Count -eq 0) { 'skipped' } else { $CrossTarget
         if ($DryRun) {
             Write-Host "    [dry-run] GET  https://api.github.com/repos/$RepoOwner/$RepoName/releases/tags/$Tag"
             Write-Host "    [dry-run] POST https://api.github.com/repos/$RepoOwner/$RepoName/releases (if missing)"
+            Write-Host "    [dry-run] PATCH https://api.github.com/repos/$RepoOwner/$RepoName/releases/<id> (if existing, updates changelog)"
             foreach ($uploadPath in $UploadPaths) {
                 Write-Host "    [dry-run] POST <upload_url>?name=$(Split-Path $uploadPath -Leaf)"
             }
@@ -709,10 +739,14 @@ cross_targets=$(if ($CrossTargets.Count -eq 0) { 'skipped' } else { $CrossTarget
                     tag_name         = $Tag
                     target_commitish = $TargetRef
                     name             = "FiSH_11 $Version"
-                    body             = "FiSH_11 $Version - build $Build ($Commit)"
+                    body             = $ReleaseNotes
                     draft            = (-not $Publish)
                 } | ConvertTo-Json
                 $release = Invoke-RestMethod "$api/releases" -Headers $headers -Method Post `
+                    -Body $body -ContentType 'application/json'
+            } else {
+                $body = @{ body = $ReleaseNotes } | ConvertTo-Json
+                $release = Invoke-RestMethod "$api/releases/$($release.id)" -Headers $headers -Method Patch `
                     -Body $body -ContentType 'application/json'
             }
 

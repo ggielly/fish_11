@@ -6,7 +6,8 @@
 .DESCRIPTION
     Thin entry point over release.ps1, kept for the existing workflow
     (create-release.ps1 calls it). The version+build package is created and
-    uploaded to the release tagged v<Version>.
+    uploaded to the release tagged v<Version>. The release notes include a
+    Changelog generated from the git commits since the previous tag.
 
 .PARAMETER Version
     Release version, without the 'v' prefix (e.g. 11.26.2).
