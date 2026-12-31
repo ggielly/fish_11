@@ -116,7 +116,7 @@ pub fn with_group<R>(
     with_device("mIRC_User", |provider, device| {
         let mut groups = GROUPS.lock();
         let group = groups.get_mut(channel).ok_or_else(|| {
-            DllError::KeyNotFound(format!("no FCEP-2 group for channel {channel}"))
+            DllError::KeyNotFound("no FCEP-2 group for channel".to_string())
         })?;
         f(provider, device, group)
     })

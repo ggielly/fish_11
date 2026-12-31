@@ -60,17 +60,17 @@ pub static CONFIG: Lazy<RwLock<FishConfig>> = Lazy::new(|| {
     match file_storage::get_config_path() {
         Ok(path) => {
             #[cfg(debug_assertions)]
-            log::info!("CONFIG: config path obtained: {}", path.display());
+            log::info!("CONFIG: config path obtained: {}", fish_11_core::logging::security::redact_ident(path.display()));
 
             match file_storage::load_config(Some(path.clone())) {
                 Ok(config) => {
                     #[cfg(debug_assertions)]
-                    log::info!("CONFIG: configuration loaded successfully from {}", path.display());
+                    log::info!("CONFIG: configuration loaded successfully from {}", fish_11_core::logging::security::redact_ident(path.display()));
                     RwLock::new(config)
                 }
                 Err(e) => {
                     #[cfg(debug_assertions)]
-                    log::error!("CONFIG: failed to load config from {}: {}", path.display(), e);
+                    log::error!("CONFIG: failed to load config from {}: {}", fish_11_core::logging::security::redact_ident(path.display()), e);
 
                     log::warn!("CONFIG: using default configuration due to load error");
                     RwLock::new(FishConfig::new())

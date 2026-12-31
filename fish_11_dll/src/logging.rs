@@ -49,10 +49,10 @@ pub fn init_logger(level: LevelFilter) -> Result<(), LogError> {
         log_info!(
             "*********** *********** FiSH_11 : core dll logger initialized *************** ***********"
         );
-        log_info!("Logger initialized - writing to: {}", log_path.display());
+        log_info!("Logger initialized - writing to: {}", fish_11_core::logging::security::redact_ident(log_path.display()));
 
         if let Ok(cwd) = std::env::current_dir() {
-            log_info!("Current working directory: {}", cwd.display());
+            log_info!("Current working directory: {}", fish_11_core::logging::security::redact_ident(cwd.display()));
         }
 
         log_info!("FiSH_11 DLL version: {}", BUILD_VERSION);

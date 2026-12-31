@@ -13,12 +13,12 @@ use chrono::Local;
 use sha2::{Digest, Sha256};
 
 #[cfg(debug_assertions)]
-pub fn redact_ident(ident: impl AsRef<str>) -> String {
-    ident.as_ref().to_string()
+pub fn redact_ident(value: impl std::fmt::Display) -> String {
+    value.to_string()
 }
 
 #[cfg(not(debug_assertions))]
-pub fn redact_ident(_ident: impl AsRef<str>) -> String {
+pub fn redact_ident(_value: impl std::fmt::Display) -> String {
     "[redacted]".to_string()
 }
 
@@ -53,6 +53,7 @@ impl Logger {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         let ts = Self::timestamp().0;
         let full = format!("[{ts}] {line}\n");
+        let full = fish_11_core::logging::security::mask_release_sensitive(&full);
         let path = self.dir.join(file);
         let mut options = OpenOptions::new();
         options.create(true).append(true);

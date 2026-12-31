@@ -402,7 +402,7 @@ dll_function_identifier!(FiSH11_FCEP2_SubmitProposal, data, {
             "REMOVE" => {
                 let device_id = parse_hex16(&arg)?;
                 let index = find_member_by_device(&gs.group, &device_id).ok_or_else(|| {
-                    DllError::KeyNotFound(format!("device {} not in group", hex16(&device_id)))
+                    DllError::KeyNotFound("device not in group".to_string())
                 })?;
                 gs.pending_remove.push(index);
             }
@@ -510,7 +510,7 @@ dll_function_identifier!(FiSH11_FCEP2_RemoveDevice, data, {
     let device_id = parse_hex16(parts[1])?;
     with_group(channel, |provider, device, gs| {
         let index = find_member_by_device(&gs.group, &device_id).ok_or_else(|| {
-            DllError::KeyNotFound(format!("device {} not in group", hex16(&device_id)))
+            DllError::KeyNotFound("device not in group".to_string())
         })?;
         let (commit, _mode) = group::remove_member(
             &mut gs.group,
@@ -796,7 +796,7 @@ dll_function_identifier!(FiSH11_FCEP2_ExportState, data, {
     let groups = GROUPS.lock();
     let gs = groups
         .get(channel)
-        .ok_or_else(|| DllError::KeyNotFound(format!("no group for {channel}")))?;
+        .ok_or_else(|| DllError::KeyNotFound("no group for channel".to_string()))?;
     let devices = member_devices(&gs.group).iter().map(|(id, _)| hex16(id)).collect::<Vec<_>>();
     let data = ExportData {
         channel: channel.to_string(),
@@ -832,7 +832,7 @@ dll_function_identifier!(FiSH11_FCEP2_ImportState, data, {
     let mut groups = GROUPS.lock();
     let gs = groups
         .get_mut(channel)
-        .ok_or_else(|| DllError::KeyNotFound(format!("no group for {channel}")))?;
+        .ok_or_else(|| DllError::KeyNotFound("no group for channel".to_string()))?;
     let local_gid: String = gs.binding.mls_group_id.iter().map(|b| format!("{:02x}", b)).collect();
     if local_gid != imported.group_id_hex {
         return Err(DllError::ProtocolMismatch { expected: local_gid, got: imported.group_id_hex });
@@ -855,7 +855,7 @@ dll_function_identifier!(FiSH11_FCEP2_GetDiagnostics, data, {
     let groups = GROUPS.lock();
     let gs = groups
         .get(channel)
-        .ok_or_else(|| DllError::KeyNotFound(format!("no group for {channel}")))?;
+        .ok_or_else(|| DllError::KeyNotFound("no group for channel".to_string()))?;
     let lines: Vec<String> = gs.diagnostics.iter().rev().take(last_n).cloned().collect();
     Ok(format!("DIAGNOSTICS {} | {}", lines.len(), lines.join(" | ")))
 });

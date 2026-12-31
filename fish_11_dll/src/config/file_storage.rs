@@ -116,7 +116,7 @@ pub fn get_config_path() -> Result<PathBuf> {
             if path.to_string_lossy().contains("..") {
                 log_error!(
                     "get_config_path: Invalid path containing directory traversal: {}",
-                    path.display()
+                    fish_11_core::logging::security::redact_ident(path.display())
                 );
                 return Err(FishError::ConfigError(
                     "Invalid config path: potential directory traversal".to_string(),
@@ -126,7 +126,7 @@ pub fn get_config_path() -> Result<PathBuf> {
             path.push("fish_11.ini");
 
             #[cfg(debug_assertions)]
-            log_info!("get_config_path: using config path from MIRCDIR: {}", path.display());
+            log_info!("get_config_path: using config path from MIRCDIR: {}", fish_11_core::logging::security::redact_ident(path.display()));
 
             Ok(path)
         }
@@ -147,7 +147,7 @@ pub fn get_config_path() -> Result<PathBuf> {
 
             log_warn!(
                 "get_config_path: using fallback config path (current directory): {}",
-                path.display()
+                fish_11_core::logging::security::redact_ident(path.display())
             );
 
             Ok(path)
@@ -245,7 +245,7 @@ pub(crate) fn load_plaintext_config(path_override: Option<PathBuf>) -> Result<Fi
     let ini = Ini::load_from_file(&config_path).map_err(|e| {
         FishError::ConfigError(format!(
             "Failed to load INI file from {}: {}",
-            config_path.display(),
+            fish_11_core::logging::security::redact_ident(config_path.display()),
             e
         ))
     })?;

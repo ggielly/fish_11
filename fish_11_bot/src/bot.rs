@@ -136,7 +136,7 @@ impl Bot {
             b.password.as_deref(),
         )
         .await?;
-        self.logger.system(format!("connected to {}:{} as {}", b.server, b.port, crate::logging::redact_ident(&client.nick)));
+        self.logger.system(format!("connected to {}:{} as {}", crate::logging::redact_ident(&b.server), b.port, crate::logging::redact_ident(&client.nick)));
         self.client = Some(client);
         let channels = self.cfg.bot.channels.clone();
         for ch in &channels {
@@ -440,7 +440,7 @@ impl Bot {
                             self.logger.system(format!(
                                 "stored FCEP-2 KeyPackage for {} (device {}) in {}",
                                 crate::logging::redact_ident(&nick),
-                                dev,
+                                crate::logging::redact_ident(&dev),
                                 crate::logging::redact_ident(&target)
                             ));
                         }
@@ -504,8 +504,9 @@ impl Bot {
                                 }
                                 MlsEvent::Joined { channel, group_id_hex } => {
                                     self.logger.system(format!(
-                                        "joined FCEP-2 group in {} (gid {group_id_hex})",
-                                        crate::logging::redact_ident(&channel)
+                                        "joined FCEP-2 group in {} (gid {})",
+                                        crate::logging::redact_ident(&channel),
+                                        crate::logging::redact_ident(&group_id_hex)
                                     ));
                                 }
                                 MlsEvent::Commit { channel, epoch } => {

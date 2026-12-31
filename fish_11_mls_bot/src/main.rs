@@ -147,11 +147,11 @@ async fn main() -> Result<()> {
     // Initialize encrypted database
     let enc_key = config.derive_storage_key()?;
     let store = EncryptedStore::open(&config.database.path, &enc_key)?;
-    info!("Encrypted database opened at {}", config.database.path);
+    info!("Encrypted database opened at {}", crate::redact_ident(&config.database.path));
 
     // Initialize device identity via DLL
     let init_res = bridge.call_dll_fn("FiSH11_FCEP2_InitDevice", "MLS_Bot_CLI")?;
-    info!("Device initialized: {}", init_res);
+    info!("Device initialized: {}", crate::redact_ident(&init_res));
 
     // Handle export command
     if let Some(Commands::ExportBackup { output }) = &cli.command {
@@ -195,12 +195,12 @@ async fn main() -> Result<()> {
 
         info!(
             "Backlog server starting on {}:{} (NAT: {})",
-            config.backlog.bind_address,
+            crate::redact_ident(&config.backlog.bind_address),
             config.backlog.listen_port,
             if config.backlog.external_address.is_empty() {
-                "auto"
+                "auto".to_string()
             } else {
-                &config.backlog.external_address
+                crate::redact_ident(&config.backlog.external_address)
             },
         );
 
@@ -224,7 +224,7 @@ async fn main() -> Result<()> {
 
     // Start IRC client
     let irc_client = IrcClient::new(config.clone(), bridge, store.clone());
-    info!("Connecting to IRC server {}:{} ...", config.server.address, config.server.port);
+    info!("Connecting to IRC server {}:{} ...", crate::redact_ident(&config.server.address), config.server.port);
 
     match irc_client.run(shutdown_rx).await {
         Ok(()) => info!("IRC client exited normally"),
@@ -251,13 +251,76 @@ async fn main() -> Result<()> {
 }
 
 #[cfg(debug_assertions)]
-pub fn redact_ident(ident: impl AsRef<str>) -> String {
-    ident.as_ref().to_string()
+pub fn redact_ident(value: impl std::fmt::Display) -> String {
+    value.to_string()
 }
 
 #[cfg(not(debug_assertions))]
-pub fn redact_ident(_ident: impl AsRef<str>) -> String {
+pub fn redact_ident(_value: impl std::fmt::Display) -> String {
     "[redacted]".to_string()
+}
+
+struct SanitizingWriter<W: std::io::Write> {
+    inner: W,
+    buf: Vec<u8>,
+}
+
+impl<W: std::io::Write> SanitizingWriter<W> {
+    fn new(inner: W) -> Self {
+        Self { inner, buf: Vec::new() }
+    }
+
+    fn flush_complete_lines(&mut self) -> std::io::Result<()> {
+        while let Some(pos) = self.buf.iter().position(|&b| b == b'\n') {
+            let line: Vec<u8> = self.buf.drain(..=pos).collect();
+            let text = String::from_utf8_lossy(&line);
+            let masked = fish_11_core::logging::security::mask_release_sensitive(&text);
+            self.inner.write_all(masked.as_bytes())?;
+        }
+        Ok(())
+    }
+
+    fn flush_rest(&mut self) -> std::io::Result<()> {
+        self.flush_complete_lines()?;
+        if !self.buf.is_empty() {
+            let text = String::from_utf8_lossy(&self.buf).to_string();
+            self.buf.clear();
+            let masked = fish_11_core::logging::security::mask_release_sensitive(&text);
+            self.inner.write_all(masked.as_bytes())?;
+        }
+        self.inner.flush()
+    }
+}
+
+impl<W: std::io::Write> std::io::Write for SanitizingWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.buf.extend_from_slice(buf);
+        self.flush_complete_lines()?;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.flush_rest()
+    }
+}
+
+impl<W: std::io::Write> Drop for SanitizingWriter<W> {
+    fn drop(&mut self) {
+        let _ = self.flush_rest();
+    }
+}
+
+struct SanitizingMakeWriter<M>(M);
+
+impl<'a, M> tracing_subscriber::fmt::MakeWriter<'a> for SanitizingMakeWriter<M>
+where
+    M: tracing_subscriber::fmt::MakeWriter<'a>,
+{
+    type Writer = SanitizingWriter<M::Writer>;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        SanitizingWriter::new(self.0.make_writer())
+    }
 }
 
 // ── Logging ───────────────────────────────────────────────────────────────
@@ -289,11 +352,11 @@ fn init_logging(level: &str, log_file: Option<&std::path::Path>) {
             let (non_blocking, _guard) = tracing_appender::non_blocking(file_appender);
             // Leak the guard : it must live for the process lifetime
             let guard: &'static _ = Box::leak(Box::new(_guard));
-            subscriber.with_writer(non_blocking).init();
+            subscriber.with_writer(SanitizingMakeWriter(non_blocking)).init();
             let _ = guard; // suppress unused warning
         }
         None => {
-            subscriber.init();
+            subscriber.with_writer(SanitizingMakeWriter(std::io::stdout)).init();
         }
     }
 }
@@ -420,7 +483,7 @@ async fn export_backup(store: &EncryptedStore, output: &std::path::Path) -> Resu
 
     let json = serde_json::to_string_pretty(&backup)?;
     std::fs::write(output, &json)?;
-    info!("Exported backup to {}", output.display());
+    info!("Exported backup to {}", crate::redact_ident(output.display()));
     println!("Backup exported to {}", output.display());
     Ok(())
 }

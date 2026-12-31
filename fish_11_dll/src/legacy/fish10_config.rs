@@ -12,7 +12,7 @@ pub fn load_legacy_config() -> Result<(), DllError> {
     // Get the blowfish.ini path
     let ini_path = get_blowfish_ini_path()?;
 
-    log::info!("LEGACY: Loading configuration from {}", ini_path.display());
+    log::info!("LEGACY: Loading configuration from {}", fish_11_core::logging::security::redact_ident(ini_path.display()));
 
     // Update the global legacy configuration
     {
@@ -110,8 +110,8 @@ pub fn migrate_keys_from_ini(
     log::info!(
         "LEGACY: Migrated {} key(s) from {} to {}",
         migrated.len(),
-        source.display(),
-        destination.display()
+        fish_11_core::logging::security::redact_ident(source.display()),
+        fish_11_core::logging::security::redact_ident(destination.display())
     );
 
     Ok(migrated.len())
@@ -353,9 +353,9 @@ fn update_blowfish_ini_key(
 
     #[cfg(debug_assertions)]
     if let Some(_) = key {
-        log::debug!("LEGACY: Updated key for '{}' in {}", fish_11_core::logging::security::redact_ident(target), path_str);
+        log::debug!("LEGACY: Updated key for '{}' in {}", fish_11_core::logging::security::redact_ident(target), fish_11_core::logging::security::redact_ident(path_str));
     } else {
-        log::debug!("LEGACY: Removed key for '{}' from {}", fish_11_core::logging::security::redact_ident(target), path_str);
+        log::debug!("LEGACY: Removed key for '{}' from {}", fish_11_core::logging::security::redact_ident(target), fish_11_core::logging::security::redact_ident(path_str));
     }
 
     Ok(())

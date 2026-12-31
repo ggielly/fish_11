@@ -43,7 +43,7 @@ impl EncryptedStore {
         let p = path.as_ref();
         if !p.exists() {
             std::fs::create_dir_all(p)
-                .with_context(|| format!("Failed to create database directory: {}", p.display()))?;
+                .with_context(|| "Failed to create database directory")?;
         }
 
         let db = sled::Config::new()
@@ -51,9 +51,9 @@ impl EncryptedStore {
             .cache_capacity(64 * 1024 * 1024) // 64 MiB cache
             .flush_every_ms(Some(1000)) // Flush every second
             .open()
-            .with_context(|| format!("Failed to open Sled database at {}", p.display()))?;
+            .with_context(|| "Failed to open Sled database")?;
 
-        info!("Opened encrypted database at {}", p.display());
+        info!("Opened encrypted database at {}", crate::redact_ident(p.display()));
 
         // Ensure all collections exist
         for coll in &[

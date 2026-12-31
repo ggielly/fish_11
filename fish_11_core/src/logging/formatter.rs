@@ -10,7 +10,7 @@ pub fn format_record(record: &Record, context: &LogContext, config: &LogConfig) 
     if config.mask_sensitive {
         message = security::mask_sensitive_data(&message);
     }
-    message = security::mask_release_channels(&message);
+    message = security::mask_release_sensitive(&message);
 
     if config.enable_context {
         message = add_context(&message, context);

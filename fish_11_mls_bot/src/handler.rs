@@ -177,7 +177,7 @@ async fn process_fcep2_line(
                         .as_bytes(),
                     )
                     .await?;
-                info!("Stored KeyPackage for device {}", target_id);
+                info!("Stored KeyPackage for device {}", crate::redact_ident(target_id));
 
                 // §9.2: Send X acknowledgement
                 let ack = format!(
@@ -205,7 +205,7 @@ async fn process_fcep2_line(
                 store
                     .put("welcomes", key.as_bytes(), serde_json::to_vec(&welcomes)?.as_slice())
                     .await?;
-                info!("Stored Welcome for {} (group {})", crate::redact_ident(source_nick), target_id);
+                info!("Stored Welcome for {} (group {})", crate::redact_ident(source_nick), crate::redact_ident(target_id));
             }
             "C" => {
                 // §15.2: Commit logged for sync history
@@ -231,7 +231,7 @@ async fn process_fcep2_line(
                 handle_request(client, store, source_nick, target_id, &payload).await?;
             }
             "S" => {
-                debug!("Sync object received for group {}", target_id);
+                debug!("Sync object received for group {}", crate::redact_ident(target_id));
             }
             "X" => {
                 debug!("ACK from {} ({} bytes)", crate::redact_ident(source_nick), payload.len());
@@ -287,7 +287,7 @@ pub async fn handle_backlog_message(store: &EncryptedStore, msg: &BacklogMessage
                 )
                 .await
                 .ok();
-            info!("Backlog: stored KeyPackage for device {}", device_id);
+            info!("Backlog: stored KeyPackage for device {}", crate::redact_ident(device_id));
         }
         BacklogMessage::Welcome { device_id, group_id_b64, welcome_b64 } => {
             let key = format!("welcome:{}", device_id.to_lowercase());
@@ -313,10 +313,10 @@ pub async fn handle_backlog_message(store: &EncryptedStore, msg: &BacklogMessage
                 )
                 .await
                 .ok();
-            info!("Backlog: stored Welcome for device {}", device_id);
+            info!("Backlog: stored Welcome for device {}", crate::redact_ident(device_id));
         }
         BacklogMessage::Commit { group_id_b64, epoch, .. } => {
-            debug!("Backlog: Commit for group {} epoch {}", group_id_b64, epoch);
+            debug!("Backlog: Commit for group {} epoch {}", crate::redact_ident(group_id_b64), epoch);
         }
         _ => {}
     }
@@ -390,7 +390,7 @@ async fn handle_request(
                         }
                     }
                 }
-                info!("Served {} sync commits to {} (group {})", count, crate::redact_ident(source_nick), group_id_b64);
+                info!("Served {} sync commits to {} (group {})", count, crate::redact_ident(source_nick), crate::redact_ident(group_id_b64));
                 return Ok(());
             }
 

@@ -47,7 +47,7 @@ impl BacklogClient {
         let peer_addr = stream.peer_addr().ok();
         info!(
             "Connected to backlog peer {} ({})",
-            self.addr,
+            crate::redact_ident(&self.addr),
             peer_addr.map(|a| a.to_string()).unwrap_or_else(|| "unknown".into())
         );
 
@@ -67,7 +67,7 @@ impl BacklogClient {
             w.write_all(&len).await?;
             w.write_all(&json).await?;
         }
-        debug!("Sent PeerAnnounce to {}", self.addr);
+        debug!("Sent PeerAnnounce to {}", crate::redact_ident(&self.addr));
 
         // Reader task
         let addr_clone = self.addr.clone();
@@ -80,18 +80,18 @@ impl BacklogClient {
                 match reader.read_exact(&mut len_buf).await {
                     Ok(_) => {}
                     Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
-                        debug!("Backlog peer {} closed connection", addr_clone);
+                        debug!("Backlog peer {} closed connection", crate::redact_ident(&addr_clone));
                         break;
                     }
                     Err(e) => {
-                        warn!("Backlog read error from {}: {}", addr_clone, e);
+                        warn!("Backlog read error from {}: {}", crate::redact_ident(&addr_clone), e);
                         break;
                     }
                 }
 
                 let payload_len = u32::from_be_bytes(len_buf) as usize;
                 if payload_len > 16 * 1024 * 1024 {
-                    warn!("Oversized message from {}, skipping", addr_clone);
+                    warn!("Oversized message from {}, skipping", crate::redact_ident(&addr_clone));
                     continue;
                 }
 
@@ -111,14 +111,14 @@ impl BacklogClient {
                         }
                     }
                     Ok(BacklogMessage::Disconnect { reason: _ }) => {
-                        info!("Peer {} disconnected", addr_clone);
+                        info!("Peer {} disconnected", crate::redact_ident(&addr_clone));
                         break;
                     }
                     Ok(_msg) => {
-                        debug!("Received backlog message from {}", addr_clone);
+                        debug!("Received backlog message from {}", crate::redact_ident(&addr_clone));
                     }
                     Err(e) => {
-                        debug!("Invalid message from {}: {}", addr_clone, e);
+                        debug!("Invalid message from {}: {}", crate::redact_ident(&addr_clone), e);
                     }
                 }
             }
@@ -138,11 +138,11 @@ impl BacklogClient {
                                 let len = (json.len() as u32).to_be_bytes();
                                 let mut w = writer_for_writer.lock().await;
                                 if let Err(e) = w.write_all(&len).await {
-                                    error!("Failed to write to backlog peer {}: {}", addr_clone, e);
+                                    error!("Failed to write to backlog peer {}: {}", crate::redact_ident(&addr_clone), e);
                                     break;
                                 }
                                 if let Err(e) = w.write_all(&json).await {
-                                    error!("Failed to write payload to {}: {}", addr_clone, e);
+                                    error!("Failed to write payload to {}: {}", crate::redact_ident(&addr_clone), e);
                                     break;
                                 }
                             }
@@ -165,7 +165,7 @@ impl BacklogClient {
                 }
             }
 
-            warn!("Backlog client writer task ended for {}", addr_clone);
+            warn!("Backlog client writer task ended for {}", crate::redact_ident(&addr_clone));
         });
 
         Ok(tx)
@@ -182,7 +182,7 @@ impl BacklogClient {
                 Err(e) => {
                     warn!(
                         "Backlog connection to {} failed (retry in {}s): {}",
-                        self.addr, self.reconnect_secs, e
+                        crate::redact_ident(&self.addr), self.reconnect_secs, e
                     );
                     tokio::time::sleep(Duration::from_secs(self.reconnect_secs)).await;
                 }

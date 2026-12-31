@@ -25,6 +25,7 @@ chacha20poly1305 = "0.11.0"
 
 # FCEP-2 MLS core (embedded natively - no DLL loading)
 fish_11_mls = { path = "../fish_11_mls" }
+fish_11_core = { path = "../fish_11_core" }
 openmls = { version = "=0.10.0", features = ["openmls_rust_crypto", "draft-ietf-mls-pq-ciphersuites"] }
 openmls_basic_credential = { version = "=0.7.0", features = ["draft-ietf-mls-pq-ciphersuites"] }
 openmls_traits = { version = "=0.7.0", features = ["draft-ietf-mls-pq-ciphersuites"] }

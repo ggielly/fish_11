@@ -90,7 +90,7 @@ impl IrcClient {
 
         info!(
             "Connecting to {}:{} (TLS: {}) as '{}'...",
-            self.config.server.address,
+            crate::redact_ident(&self.config.server.address),
             self.config.server.port,
             self.config.server.use_tls,
             crate::redact_ident(&self.config.server.nickname),

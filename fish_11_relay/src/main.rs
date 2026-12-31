@@ -78,13 +78,76 @@ enum Commands {
 }
 
 #[cfg(debug_assertions)]
-pub fn redact_ident(ident: impl AsRef<str>) -> String {
-    ident.as_ref().to_string()
+pub fn redact_ident(value: impl std::fmt::Display) -> String {
+    value.to_string()
 }
 
 #[cfg(not(debug_assertions))]
-pub fn redact_ident(_ident: impl AsRef<str>) -> String {
+pub fn redact_ident(_value: impl std::fmt::Display) -> String {
     "[redacted]".to_string()
+}
+
+struct SanitizingWriter<W: std::io::Write> {
+    inner: W,
+    buf: Vec<u8>,
+}
+
+impl<W: std::io::Write> SanitizingWriter<W> {
+    fn new(inner: W) -> Self {
+        Self { inner, buf: Vec::new() }
+    }
+
+    fn flush_complete_lines(&mut self) -> std::io::Result<()> {
+        while let Some(pos) = self.buf.iter().position(|&b| b == b'\n') {
+            let line: Vec<u8> = self.buf.drain(..=pos).collect();
+            let text = String::from_utf8_lossy(&line);
+            let masked = fish_11_core::logging::security::mask_release_sensitive(&text);
+            self.inner.write_all(masked.as_bytes())?;
+        }
+        Ok(())
+    }
+
+    fn flush_rest(&mut self) -> std::io::Result<()> {
+        self.flush_complete_lines()?;
+        if !self.buf.is_empty() {
+            let text = String::from_utf8_lossy(&self.buf).to_string();
+            self.buf.clear();
+            let masked = fish_11_core::logging::security::mask_release_sensitive(&text);
+            self.inner.write_all(masked.as_bytes())?;
+        }
+        self.inner.flush()
+    }
+}
+
+impl<W: std::io::Write> std::io::Write for SanitizingWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.buf.extend_from_slice(buf);
+        self.flush_complete_lines()?;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.flush_rest()
+    }
+}
+
+impl<W: std::io::Write> Drop for SanitizingWriter<W> {
+    fn drop(&mut self) {
+        let _ = self.flush_rest();
+    }
+}
+
+struct SanitizingMakeWriter<M>(M);
+
+impl<'a, M> tracing_subscriber::fmt::MakeWriter<'a> for SanitizingMakeWriter<M>
+where
+    M: tracing_subscriber::fmt::MakeWriter<'a>,
+{
+    type Writer = SanitizingWriter<M::Writer>;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        SanitizingWriter::new(self.0.make_writer())
+    }
 }
 
 /// Initialize tracing logging and return an optional guard that must be kept alive
@@ -116,11 +179,11 @@ fn init_logging(
                 path.file_name().unwrap_or_default(),
             );
             let (non_blocking, guard) = tracing_appender::non_blocking(file_appender);
-            subscriber.with_writer(non_blocking).init();
+            subscriber.with_writer(SanitizingMakeWriter(non_blocking)).init();
             Some(vec![guard])
         }
         None => {
-            subscriber.init();
+            subscriber.with_writer(SanitizingMakeWriter(std::io::stdout)).init();
             None
         }
     }
@@ -162,7 +225,7 @@ async fn run_relay_bot(bridge: &DllBridge, config_path: &Path, insecure_cli: boo
 
     // Initialize device identity via DLL
     let init_res = bridge.call_dll_fn("FiSH11_FCEP2_InitDevice", "RelayBot_CLI")?;
-    info!("Device initialized: {}", init_res);
+    info!("Device initialized: {}", crate::redact_ident(&init_res));
 
     let app_config = AppConfig::load_or_create(config_path)?;
     app_config.validate()?;
@@ -339,7 +402,7 @@ async fn connect_and_listen(
 ) -> Result<()> {
     info!(
         "Connecting to {}:{} (TLS: {}) as '{}'{}...",
-        app_config.server.address,
+        crate::redact_ident(&app_config.server.address),
         app_config.server.port,
         app_config.server.use_tls,
         crate::redact_ident(&app_config.server.nickname),

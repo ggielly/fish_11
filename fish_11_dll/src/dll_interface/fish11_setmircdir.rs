@@ -113,7 +113,7 @@ dll_function_identifier!(FiSH11_SetMircDir, data, {
     // validate the path before touching the environment.
     std::env::set_var("MIRCDIR", &canonical);
 
-    log_info!("MIRCDIR set to: {}", canonical.display());
+    log_info!("MIRCDIR set to: {}", fish_11_core::logging::security::redact_ident(canonical.display()));
 
     Ok(format!("FiSH_11 mIRC directory set to: {}", canonical.display()))
 });

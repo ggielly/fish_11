@@ -115,7 +115,7 @@ impl BacklogServer {
         nat_helper::log_nat_status(&nat_cfg);
         info!(
             "Backlog server listening on {} (max peers: {}, timeout: {}s)",
-            listen_addr, self.config.max_peers, self.config.peer_timeout_secs,
+            crate::redact_ident(listen_addr), self.config.max_peers, self.config.peer_timeout_secs,
         );
 
         loop {
@@ -123,15 +123,15 @@ impl BacklogServer {
                 Ok((stream, addr)) => {
                     let peer_count = self.peers.read().await.len();
                     if peer_count >= self.config.max_peers {
-                        warn!("Max peers ({}) reached, rejecting {}", self.config.max_peers, addr);
+                        warn!("Max peers ({}) reached, rejecting {}", self.config.max_peers, crate::redact_ident(addr));
                         continue;
                     }
 
-                    info!("New backlog peer connection from {}", addr);
+                    info!("New backlog peer connection from {}", crate::redact_ident(addr));
                     let server = self.clone();
                     tokio::spawn(async move {
                         if let Err(e) = server.clone().handle_peer(stream, addr).await {
-                            debug!("Peer {} disconnected: {}", addr, e);
+                            debug!("Peer {} disconnected: {}", crate::redact_ident(addr), e);
                         }
                         server.peers.write().await.remove(&addr);
                     });
@@ -148,7 +148,7 @@ impl BacklogServer {
     async fn handle_peer(self: Arc<Self>, stream: TcpStream, addr: SocketAddr) -> Result<()> {
         // Apply NAT keepalive on the TcpStream
         if let Err(e) = nat_helper::set_nat_keepalive(&stream, self.config.peer_timeout_secs) {
-            warn!("Failed to set NAT keepalive for {}: {}", addr, e);
+            warn!("Failed to set NAT keepalive for {}: {}", crate::redact_ident(addr), e);
         }
 
         let (reader, writer) = tokio::io::split(stream);
@@ -192,7 +192,7 @@ impl BacklogServer {
             match buf_reader.read_exact(&mut len_buf).await {
                 Ok(_) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
-                    debug!("Peer {} disconnected gracefully", addr);
+                    debug!("Peer {} disconnected gracefully", crate::redact_ident(addr));
                     break;
                 }
                 Err(e) => {
@@ -202,7 +202,7 @@ impl BacklogServer {
 
             let payload_len = u32::from_be_bytes(len_buf) as usize;
             if payload_len > MAX_PAYLOAD_SIZE as usize {
-                warn!("Oversized message ({} bytes) from {}, dropping", payload_len, addr);
+                warn!("Oversized message ({} bytes) from {}, dropping", payload_len, crate::redact_ident(addr));
                 continue;
             }
 
@@ -227,10 +227,10 @@ impl BacklogServer {
                                 peer.device_id = device_id.clone();
                                 peer.capabilities = capabilities.clone();
                             }
-                            info!("Peer {} announced as device {}", addr, device_id);
+                            info!("Peer {} announced as device {}", crate::redact_ident(addr), crate::redact_ident(device_id));
                         }
                         BacklogMessage::Pong { .. } => {
-                            debug!("Pong from {}", addr);
+                            debug!("Pong from {}", crate::redact_ident(addr));
                         }
                         _ => {}
                     }
@@ -239,7 +239,7 @@ impl BacklogServer {
                     let _ = self.message_tx.send(msg);
                 }
                 Err(e) => {
-                    debug!("Invalid message from {}: {}", addr, e);
+                    debug!("Invalid message from {}: {}", crate::redact_ident(addr), e);
                 }
             }
         }
@@ -254,7 +254,7 @@ impl BacklogServer {
             let _ = w.write_all(&json).await;
         }
 
-        info!("Peer {} disconnected", addr);
+        info!("Peer {} disconnected", crate::redact_ident(addr));
         Ok(())
     }
 

@@ -1,34 +1,63 @@
 use lazy_static::lazy_static;
 use regex::Regex;
 
-/// Redact a nickname or channel name from logs.
+/// Redact a nickname, channel, address, path or identifier from logs.
 ///
-/// In debug builds the identifier is kept for troubleshooting; release builds
-/// replace it before it reaches any log sink.
+/// Debug builds keep the value for troubleshooting; release builds replace
+/// it before it reaches any log sink.
 #[cfg(debug_assertions)]
-pub fn redact_ident(ident: impl AsRef<str>) -> String {
-    ident.as_ref().to_string()
+pub fn redact_ident(value: impl std::fmt::Display) -> String {
+    value.to_string()
 }
 
 #[cfg(not(debug_assertions))]
-pub fn redact_ident(_ident: impl AsRef<str>) -> String {
+pub fn redact_ident(_value: impl std::fmt::Display) -> String {
     "[redacted]".to_string()
 }
 
-/// Release-only defense in depth: remove IRC channel tokens from a message.
-#[cfg(not(debug_assertions))]
-pub fn mask_release_channels(input: &str) -> String {
+/// Release-only defense in depth: remove channels, paths, IP addresses and
+/// opaque identifiers from a log message.
+#[cfg_attr(debug_assertions, allow(dead_code))]
+fn mask_release_sensitive_inner(input: &str) -> String {
     lazy_static! {
         static ref CHANNEL_PATTERN: Regex =
             Regex::new(r#"(^|[\s'\"(\[{,;])[#&][^\s'\")\]},;]+"#).unwrap();
+        static ref WIN_PATH: Regex =
+            Regex::new(r#"[A-Za-z]:[\\/][^\s'\")\]},;]+"#).unwrap();
+        static ref UNC_PATH: Regex = Regex::new(r#"\\\\[^\s'\")\]},;]+"#).unwrap();
+        static ref UNIX_PATH: Regex =
+            Regex::new(r#"(^|[\s'\"(:=])(/(?:[^\s/'\")]+/)+[^\s'\")]*)"#).unwrap();
+        static ref IPV4_PATTERN: Regex = Regex::new(
+            r"\b(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\b"
+        )
+        .unwrap();
+        static ref IPV6_BRACKET: Regex = Regex::new(r"\[[0-9A-Fa-f:]+\](?::\d+)?").unwrap();
+        static ref IPV6: Regex =
+            Regex::new(r"\b(?:[0-9A-Fa-f]{1,4}:){3,7}[0-9A-Fa-f]{0,4}\b").unwrap();
+        static ref HEX_ID: Regex = Regex::new(r"\b[0-9A-Fa-f]{16,}\b").unwrap();
+        static ref B64_ID: Regex = Regex::new(r"\b[A-Za-z0-9_-]{20,}={0,2}\b").unwrap();
     }
-    CHANNEL_PATTERN.replace_all(input, "${1}[redacted]").to_string()
+    let result = CHANNEL_PATTERN.replace_all(input, "${1}[redacted]").to_string();
+    let result = WIN_PATH.replace_all(&result, "[redacted]").to_string();
+    let result = UNC_PATH.replace_all(&result, "[redacted]").to_string();
+    let result = UNIX_PATH.replace_all(&result, "${1}[redacted]").to_string();
+    let result = IPV4_PATTERN.replace_all(&result, "[redacted]").to_string();
+    let result = IPV6_BRACKET.replace_all(&result, "[redacted]").to_string();
+    let result = IPV6.replace_all(&result, "[redacted]").to_string();
+    let result = HEX_ID.replace_all(&result, "[redacted]").to_string();
+    B64_ID.replace_all(&result, "[redacted]").to_string()
+}
+
+#[cfg(not(debug_assertions))]
+pub fn mask_release_sensitive(input: &str) -> String {
+    mask_release_sensitive_inner(input)
 }
 
 #[cfg(debug_assertions)]
-pub fn mask_release_channels(input: &str) -> String {
+pub fn mask_release_sensitive(input: &str) -> String {
     input.to_string()
 }
+
 
 /// Masks sensitive information in log messages
 pub fn mask_sensitive_data(input: &str) -> String {
@@ -165,4 +194,18 @@ mod tests {
         assert!(result.contains("REDACTED"));
     }
 
+
+
+    #[test]
+    fn test_release_sanitizer_masks_paths_ips_ids_and_channels() {
+        let input = "ch #secret from 10.1.2.3:6667 id 0123456789abcdef0123456789abcdef b64 AbCdEfGhIjKlMnOpQrStUv file /home/alice/fish.log win C:\\Users\\alice\\fish.ini";
+        let out = mask_release_sensitive_inner(input);
+        assert!(!out.contains("#secret"));
+        assert!(!out.contains("10.1.2.3"));
+        assert!(!out.contains("0123456789abcdef0123456789abcdef"));
+        assert!(!out.contains("AbCdEfGhIjKlMnOpQrStUv"));
+        assert!(!out.contains("/home/alice"));
+        assert!(!out.contains("C:\\Users"));
+        assert!(out.contains("[redacted]"));
+    }
 }

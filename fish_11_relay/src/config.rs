@@ -87,20 +87,20 @@ impl AppConfig {
             }
 
             fs::write(p, toml_str).with_context(|| {
-                format!("Failed to create default config file at {}", p.display())
+                "Failed to create default config file".to_string()
             })?;
 
-            info!("Created default configuration file: {}", p.display());
+            info!("Created default configuration file: {}", crate::redact_ident(p.display()));
             return Ok(default_cfg);
         }
 
         let content = fs::read_to_string(p)
-            .with_context(|| format!("Failed to read config file at {}", p.display()))?;
+            .with_context(|| "Failed to read config file")?;
 
         let config: AppConfig = toml::from_str(&content)
-            .with_context(|| format!("Failed to parse TOML config from {}", p.display()))?;
+            .with_context(|| "Failed to parse TOML config")?;
 
-        info!("Loaded configuration from {}", p.display());
+        info!("Loaded configuration from {}", crate::redact_ident(p.display()));
         Ok(config)
     }
 
