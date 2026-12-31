@@ -93,7 +93,10 @@ pub fn remove_legacy_key(target: &str) -> Result<(), DllError> {
     }
 
     if removed_from_memory {
-        log::info!("FiSH10: Removed legacy key for '{}'", fish_11_core::logging::security::redact_ident(target));
+        log::info!(
+            "FiSH10: Removed legacy key for '{}'",
+            fish_11_core::logging::security::redact_ident(target)
+        );
         Ok(())
     } else {
         // If not in legacy memory, check if it's in FiSH 11 store to provide a better message

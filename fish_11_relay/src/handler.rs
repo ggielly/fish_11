@@ -48,7 +48,11 @@ pub async fn handle_irc_message(
                 if let Err(e) =
                     process_fcep2_line(client, store, config, source_nick, target, trimmed).await
                 {
-                    warn!("Error processing FCEP2 from {}: {}", crate::redact_ident(source_nick), e);
+                    warn!(
+                        "Error processing FCEP2 from {}: {}",
+                        crate::redact_ident(source_nick),
+                        e
+                    );
                 }
             }
         }
@@ -285,7 +289,11 @@ async fn handle_request(
                         format!("+FCEP2 S {} {}", commit.group_id_hex, commit.payload_b64);
                     client.send_notice(source_nick, &sync_line)?;
                 }
-                info!("Served {} sync commits to {}", commits.len(), crate::redact_ident(source_nick));
+                info!(
+                    "Served {} sync commits to {}",
+                    commits.len(),
+                    crate::redact_ident(source_nick)
+                );
             }
         }
         _ => {}

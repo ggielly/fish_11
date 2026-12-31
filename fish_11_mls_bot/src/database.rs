@@ -42,8 +42,7 @@ impl EncryptedStore {
     pub fn open<P: AsRef<Path>>(path: P, raw_key: &EncryptionKey) -> Result<Self> {
         let p = path.as_ref();
         if !p.exists() {
-            std::fs::create_dir_all(p)
-                .with_context(|| "Failed to create database directory")?;
+            std::fs::create_dir_all(p).with_context(|| "Failed to create database directory")?;
         }
 
         let db = sled::Config::new()

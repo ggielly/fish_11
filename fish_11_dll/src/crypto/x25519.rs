@@ -373,12 +373,18 @@ pub fn process_dh_key_exchange(
     // Store the shared key
     match crate::config::set_key(nickname, &shared_secret, network, false, true) {
         Ok(_) => {
-            log_audit(&format!("Key exchange completed with {}", fish_11_core::logging::security::redact_ident(nickname)));
+            log_audit(&format!(
+                "Key exchange completed with {}",
+                fish_11_core::logging::security::redact_ident(nickname)
+            ));
             Ok(())
         }
         Err(FishError::DuplicateEntry(_)) => {
             // Key already exists, try to overwrite
-            log_audit(&format!("Key exchange updated existing key for {}", fish_11_core::logging::security::redact_ident(nickname)));
+            log_audit(&format!(
+                "Key exchange updated existing key for {}",
+                fish_11_core::logging::security::redact_ident(nickname)
+            ));
             crate::config::set_key(nickname, &shared_secret, network, true, true)
         }
         Err(e) => Err(e),

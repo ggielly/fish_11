@@ -150,7 +150,10 @@ fn process_outgoing_fish10_message(line: &str) -> Option<String> {
     // Check if we have a legacy key for this target
     if !crate::legacy::is_legacy_target(target) {
         #[cfg(debug_assertions)]
-        debug!("FiSH10 Engine: no legacy key found for target: {}", fish_11_core::logging::security::redact_ident(target));
+        debug!(
+            "FiSH10 Engine: no legacy key found for target: {}",
+            fish_11_core::logging::security::redact_ident(target)
+        );
         return None;
     }
 
@@ -158,11 +161,19 @@ fn process_outgoing_fish10_message(line: &str) -> Option<String> {
     match legacy_encrypt(target, message) {
         Ok(encrypted) => {
             #[cfg(debug_assertions)]
-            debug!("FiSH10 Engine: encrypted message for {} ({} bytes)", fish_11_core::logging::security::redact_ident(target), encrypted.len());
+            debug!(
+                "FiSH10 Engine: encrypted message for {} ({} bytes)",
+                fish_11_core::logging::security::redact_ident(target),
+                encrypted.len()
+            );
             Some(format!("{} {} {}", command, target, encrypted))
         }
         Err(e) => {
-            error!("FiSH10 Engine: failed to encrypt message for {}: {}", fish_11_core::logging::security::redact_ident(target), e);
+            error!(
+                "FiSH10 Engine: failed to encrypt message for {}: {}",
+                fish_11_core::logging::security::redact_ident(target),
+                e
+            );
             None
         }
     }
@@ -178,7 +189,10 @@ fn process_outgoing_fish10_topic(_line: &str, target: &str, topic: &str) -> Opti
     // Check if we have a legacy key for this channel
     if !crate::legacy::is_legacy_target(target) {
         #[cfg(debug_assertions)]
-        debug!("FiSH10 Engine: no legacy key found for channel: {}", fish_11_core::logging::security::redact_ident(target));
+        debug!(
+            "FiSH10 Engine: no legacy key found for channel: {}",
+            fish_11_core::logging::security::redact_ident(target)
+        );
         return None;
     }
 
@@ -190,11 +204,19 @@ fn process_outgoing_fish10_topic(_line: &str, target: &str, topic: &str) -> Opti
     match crate::legacy::fish10_encryption::legacy_encrypt_topic(target, topic) {
         Ok(encrypted) => {
             #[cfg(debug_assertions)]
-            debug!("FiSH10 Engine: encrypted topic for {} ({} bytes)", fish_11_core::logging::security::redact_ident(target), encrypted.len());
+            debug!(
+                "FiSH10 Engine: encrypted topic for {} ({} bytes)",
+                fish_11_core::logging::security::redact_ident(target),
+                encrypted.len()
+            );
             Some(format!("TOPIC {} {}", target, encrypted))
         }
         Err(e) => {
-            error!("FiSH10 Engine: failed to encrypt topic for {}: {}", fish_11_core::logging::security::redact_ident(target), e);
+            error!(
+                "FiSH10 Engine: failed to encrypt topic for {}: {}",
+                fish_11_core::logging::security::redact_ident(target),
+                e
+            );
             None
         }
     }
@@ -304,11 +326,19 @@ fn handle_fish10_topic_message(line: &str) -> Option<String> {
     match crate::legacy::fish10_encryption::legacy_decrypt_topic(target, &payload) {
         Ok(decrypted) => {
             #[cfg(debug_assertions)]
-            info!("FiSH10 Engine: decrypted topic from {} ({} bytes)", fish_11_core::logging::security::redact_ident(target), decrypted.len());
+            info!(
+                "FiSH10 Engine: decrypted topic from {} ({} bytes)",
+                fish_11_core::logging::security::redact_ident(target),
+                decrypted.len()
+            );
             Some(format!("{} {} {}", command, target, decrypted))
         }
         Err(e) => {
-            error!("FiSH10 Engine: failed to decrypt topic from {}: {}", fish_11_core::logging::security::redact_ident(target), e);
+            error!(
+                "FiSH10 Engine: failed to decrypt topic from {}: {}",
+                fish_11_core::logging::security::redact_ident(target),
+                e
+            );
             None
         }
     }
@@ -349,7 +379,11 @@ fn handle_fish10_encrypted_message(line: &str) -> Option<String> {
     match legacy_decrypt(target, &payload) {
         Ok(decrypted) => {
             #[cfg(debug_assertions)]
-            info!("FiSH10 Engine: decrypted message from {} ({} bytes)", fish_11_core::logging::security::redact_ident(target), decrypted.len());
+            info!(
+                "FiSH10 Engine: decrypted message from {} ({} bytes)",
+                fish_11_core::logging::security::redact_ident(target),
+                decrypted.len()
+            );
             Some(format!("{} {} {}", command, target, decrypted))
         }
         Err(_e) => {
@@ -425,7 +459,8 @@ fn handle_dh1080_message(line: &str) -> Option<String> {
                             #[cfg(debug_assertions)]
                             error!(
                                 "FiSH10 Engine: failed to compute shared secret for {}: {}",
-                                fish_11_core::logging::security::redact_ident(target), e
+                                fish_11_core::logging::security::redact_ident(target),
+                                e
                             );
 
                             None
@@ -436,7 +471,8 @@ fn handle_dh1080_message(line: &str) -> Option<String> {
                     #[cfg(debug_assertions)]
                     error!(
                         "FiSH10 Engine: failed to generate DH1080 keypair for {}: {}",
-                        fish_11_core::logging::security::redact_ident(target), e
+                        fish_11_core::logging::security::redact_ident(target),
+                        e
                     );
 
                     error!("FiSH10 Engine: failed to generate DH1080 keypair");
@@ -479,14 +515,18 @@ fn handle_dh1080_message(line: &str) -> Option<String> {
                         #[cfg(debug_assertions)]
                         error!(
                             "FiSH10 Engine: failed to compute shared secret for {}: {}",
-                            fish_11_core::logging::security::redact_ident(target), e
+                            fish_11_core::logging::security::redact_ident(target),
+                            e
                         );
                         None
                     }
                 }
             } else {
                 #[cfg(debug_assertions)]
-                error!("FiSH10 Engine: no private key found for DH1080 FINISH from {}", fish_11_core::logging::security::redact_ident(target));
+                error!(
+                    "FiSH10 Engine: no private key found for DH1080 FINISH from {}",
+                    fish_11_core::logging::security::redact_ident(target)
+                );
                 None
             }
         }

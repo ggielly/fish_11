@@ -115,7 +115,9 @@ impl BacklogServer {
         nat_helper::log_nat_status(&nat_cfg);
         info!(
             "Backlog server listening on {} (max peers: {}, timeout: {}s)",
-            crate::redact_ident(listen_addr), self.config.max_peers, self.config.peer_timeout_secs,
+            crate::redact_ident(listen_addr),
+            self.config.max_peers,
+            self.config.peer_timeout_secs,
         );
 
         loop {
@@ -123,7 +125,11 @@ impl BacklogServer {
                 Ok((stream, addr)) => {
                     let peer_count = self.peers.read().await.len();
                     if peer_count >= self.config.max_peers {
-                        warn!("Max peers ({}) reached, rejecting {}", self.config.max_peers, crate::redact_ident(addr));
+                        warn!(
+                            "Max peers ({}) reached, rejecting {}",
+                            self.config.max_peers,
+                            crate::redact_ident(addr)
+                        );
                         continue;
                     }
 
@@ -202,7 +208,11 @@ impl BacklogServer {
 
             let payload_len = u32::from_be_bytes(len_buf) as usize;
             if payload_len > MAX_PAYLOAD_SIZE as usize {
-                warn!("Oversized message ({} bytes) from {}, dropping", payload_len, crate::redact_ident(addr));
+                warn!(
+                    "Oversized message ({} bytes) from {}, dropping",
+                    payload_len,
+                    crate::redact_ident(addr)
+                );
                 continue;
             }
 
@@ -227,7 +237,11 @@ impl BacklogServer {
                                 peer.device_id = device_id.clone();
                                 peer.capabilities = capabilities.clone();
                             }
-                            info!("Peer {} announced as device {}", crate::redact_ident(addr), crate::redact_ident(device_id));
+                            info!(
+                                "Peer {} announced as device {}",
+                                crate::redact_ident(addr),
+                                crate::redact_ident(device_id)
+                            );
                         }
                         BacklogMessage::Pong { .. } => {
                             debug!("Pong from {}", crate::redact_ident(addr));

@@ -401,9 +401,8 @@ dll_function_identifier!(FiSH11_FCEP2_SubmitProposal, data, {
             }
             "REMOVE" => {
                 let device_id = parse_hex16(&arg)?;
-                let index = find_member_by_device(&gs.group, &device_id).ok_or_else(|| {
-                    DllError::KeyNotFound("device not in group".to_string())
-                })?;
+                let index = find_member_by_device(&gs.group, &device_id)
+                    .ok_or_else(|| DllError::KeyNotFound("device not in group".to_string()))?;
                 gs.pending_remove.push(index);
             }
             "UPDATE" => {
@@ -509,9 +508,8 @@ dll_function_identifier!(FiSH11_FCEP2_RemoveDevice, data, {
     let channel = parts[0];
     let device_id = parse_hex16(parts[1])?;
     with_group(channel, |provider, device, gs| {
-        let index = find_member_by_device(&gs.group, &device_id).ok_or_else(|| {
-            DllError::KeyNotFound("device not in group".to_string())
-        })?;
+        let index = find_member_by_device(&gs.group, &device_id)
+            .ok_or_else(|| DllError::KeyNotFound("device not in group".to_string()))?;
         let (commit, _mode) = group::remove_member(
             &mut gs.group,
             &GroupMode::Active,

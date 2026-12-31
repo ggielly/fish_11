@@ -125,8 +125,8 @@ impl FileWriter {
 
                     // Add some randomness to avoid synchronization issues
                     if sleep_duration > Duration::from_micros(100) {
-                        let jitter_val = rand::rng()
-                            .random_range(0..(sleep_duration.as_micros() / 2) as u64);
+                        let jitter_val =
+                            rand::rng().random_range(0..(sleep_duration.as_micros() / 2) as u64);
                         std::thread::sleep(Duration::from_micros(jitter_val));
                     }
                 }

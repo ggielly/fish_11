@@ -86,9 +86,8 @@ impl IrcClient {
         realname: &str,
         password: Option<&str>,
     ) -> Result<Self, String> {
-        let stream = TcpStream::connect((host, port))
-            .await
-            .map_err(|e| format!("connect failed: {e}"))?;
+        let stream =
+            TcpStream::connect((host, port)).await.map_err(|e| format!("connect failed: {e}"))?;
         let _ = stream.set_nodelay(true);
         let (read, writer) = stream.into_split();
         let mut client = Self { writer, reader: BufReader::new(read), nick: nick.to_string() };

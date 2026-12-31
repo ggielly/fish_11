@@ -80,11 +80,18 @@ impl BacklogClient {
                 match reader.read_exact(&mut len_buf).await {
                     Ok(_) => {}
                     Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
-                        debug!("Backlog peer {} closed connection", crate::redact_ident(&addr_clone));
+                        debug!(
+                            "Backlog peer {} closed connection",
+                            crate::redact_ident(&addr_clone)
+                        );
                         break;
                     }
                     Err(e) => {
-                        warn!("Backlog read error from {}: {}", crate::redact_ident(&addr_clone), e);
+                        warn!(
+                            "Backlog read error from {}: {}",
+                            crate::redact_ident(&addr_clone),
+                            e
+                        );
                         break;
                     }
                 }
@@ -115,7 +122,10 @@ impl BacklogClient {
                         break;
                     }
                     Ok(_msg) => {
-                        debug!("Received backlog message from {}", crate::redact_ident(&addr_clone));
+                        debug!(
+                            "Received backlog message from {}",
+                            crate::redact_ident(&addr_clone)
+                        );
                     }
                     Err(e) => {
                         debug!("Invalid message from {}: {}", crate::redact_ident(&addr_clone), e);
@@ -182,7 +192,9 @@ impl BacklogClient {
                 Err(e) => {
                     warn!(
                         "Backlog connection to {} failed (retry in {}s): {}",
-                        crate::redact_ident(&self.addr), self.reconnect_secs, e
+                        crate::redact_ident(&self.addr),
+                        self.reconnect_secs,
+                        e
                     );
                     tokio::time::sleep(Duration::from_secs(self.reconnect_secs)).await;
                 }

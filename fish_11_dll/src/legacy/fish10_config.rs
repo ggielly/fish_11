@@ -12,7 +12,10 @@ pub fn load_legacy_config() -> Result<(), DllError> {
     // Get the blowfish.ini path
     let ini_path = get_blowfish_ini_path()?;
 
-    log::info!("LEGACY: Loading configuration from {}", fish_11_core::logging::security::redact_ident(ini_path.display()));
+    log::info!(
+        "LEGACY: Loading configuration from {}",
+        fish_11_core::logging::security::redact_ident(ini_path.display())
+    );
 
     // Update the global legacy configuration
     {
@@ -158,7 +161,10 @@ fn load_keys_from_blowfish_ini(
             current_section = Some(section_name.to_string());
 
             #[cfg(debug_assertions)]
-            log::debug!("LEGACY: Found section [{}]", fish_11_core::logging::security::redact_ident(section_name));
+            log::debug!(
+                "LEGACY: Found section [{}]",
+                fish_11_core::logging::security::redact_ident(section_name)
+            );
 
             continue;
         }
@@ -192,7 +198,10 @@ fn load_keys_from_blowfish_ini(
                 keys.insert(normalized_target.clone(), key_bytes);
 
                 #[cfg(debug_assertions)]
-                log::debug!("LEGACY: Loaded key for '{}'", fish_11_core::logging::security::redact_ident(normalized_target));
+                log::debug!(
+                    "LEGACY: Loaded key for '{}'",
+                    fish_11_core::logging::security::redact_ident(normalized_target)
+                );
             } else {
                 #[cfg(debug_assertions)]
                 log::warn!(
@@ -353,9 +362,17 @@ fn update_blowfish_ini_key(
 
     #[cfg(debug_assertions)]
     if let Some(_) = key {
-        log::debug!("LEGACY: Updated key for '{}' in {}", fish_11_core::logging::security::redact_ident(target), fish_11_core::logging::security::redact_ident(path_str));
+        log::debug!(
+            "LEGACY: Updated key for '{}' in {}",
+            fish_11_core::logging::security::redact_ident(target),
+            fish_11_core::logging::security::redact_ident(path_str)
+        );
     } else {
-        log::debug!("LEGACY: Removed key for '{}' from {}", fish_11_core::logging::security::redact_ident(target), fish_11_core::logging::security::redact_ident(path_str));
+        log::debug!(
+            "LEGACY: Removed key for '{}' from {}",
+            fish_11_core::logging::security::redact_ident(target),
+            fish_11_core::logging::security::redact_ident(path_str)
+        );
     }
 
     Ok(())
@@ -440,7 +457,11 @@ pub fn set_encrypt_topic_setting(
     })?;
 
     #[cfg(debug_assertions)]
-    log::debug!("LEGACY: Set encrypt_topic={} for {}", enabled, fish_11_core::logging::security::redact_ident(section_name));
+    log::debug!(
+        "LEGACY: Set encrypt_topic={} for {}",
+        enabled,
+        fish_11_core::logging::security::redact_ident(section_name)
+    );
 
     Ok(())
 }
@@ -542,7 +563,7 @@ mod tests {
         assert!(result.is_ok());
         // The function should return false by default when the setting is not found
         let value = result.unwrap();
-                assert!(!value); // Should default to false
+        assert!(!value); // Should default to false
     }
 
     #[test]

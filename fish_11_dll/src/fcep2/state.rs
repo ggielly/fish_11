@@ -115,9 +115,9 @@ pub fn with_group<R>(
 ) -> Result<R, DllError> {
     with_device("mIRC_User", |provider, device| {
         let mut groups = GROUPS.lock();
-        let group = groups.get_mut(channel).ok_or_else(|| {
-            DllError::KeyNotFound("no FCEP-2 group for channel".to_string())
-        })?;
+        let group = groups
+            .get_mut(channel)
+            .ok_or_else(|| DllError::KeyNotFound("no FCEP-2 group for channel".to_string()))?;
         f(provider, device, group)
     })
 }
@@ -148,12 +148,12 @@ fn seal(master: &[u8; 32], plaintext: &[u8]) -> Result<Vec<u8>, DllError> {
 
     let nonce_bytes = crate::utils::generate_random_bytes(DEVICE_NONCE);
     let cipher = ChaCha20Poly1305::new(&Key::from(*master));
-    let ciphertext = cipher.encrypt(&Nonce::try_from(nonce_bytes.as_slice()).expect("12-byte nonce"), plaintext).map_err(|_| {
-        DllError::EncryptionFailed {
+    let ciphertext = cipher
+        .encrypt(&Nonce::try_from(nonce_bytes.as_slice()).expect("12-byte nonce"), plaintext)
+        .map_err(|_| DllError::EncryptionFailed {
             context: "FCEP-2 device file".to_string(),
             cause: "AEAD encryption failed".to_string(),
-        }
-    })?;
+        })?;
     let mut out = DEVICE_MAGIC.to_vec();
     out.extend_from_slice(&nonce_bytes);
     out.extend_from_slice(&ciphertext);

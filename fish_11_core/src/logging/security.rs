@@ -58,7 +58,6 @@ pub fn mask_release_sensitive(input: &str) -> String {
     input.to_string()
 }
 
-
 /// Masks sensitive information in log messages
 pub fn mask_sensitive_data(input: &str) -> String {
     // Use a single buffer to avoid multiple allocations
@@ -113,9 +112,7 @@ fn is_valid_base64(input: &str) -> bool {
     }
 
     // Check that all characters are valid base64 or base64url
-    base64_chars
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '-' | '_'))
+    base64_chars.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '-' | '_'))
 }
 
 fn mask_ip_addresses(input: &str) -> String {
@@ -151,7 +148,8 @@ fn mask_potential_keys(input: &str) -> String {
 
 fn mask_bearer_tokens(input: &str) -> String {
     lazy_static! {
-        static ref BEARER_PATTERN: Regex = Regex::new(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{8,}").unwrap();
+        static ref BEARER_PATTERN: Regex =
+            Regex::new(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{8,}").unwrap();
     }
 
     BEARER_PATTERN.replace_all(input, "Bearer REDACTED").to_string()
@@ -193,8 +191,6 @@ mod tests {
         assert!(!result.contains("0011223344556677"));
         assert!(result.contains("REDACTED"));
     }
-
-
 
     #[test]
     fn test_release_sanitizer_masks_paths_ips_ids_and_channels() {

@@ -403,8 +403,10 @@ impl MlsManager {
         let kp = self.parse_keypackage(kp_b64)?;
         let provider = &self.provider;
         let signer = &self.signer;
-        let gs =
-            self.groups.get_mut(channel).ok_or_else(|| "no FCEP-2 group for channel".to_string())?;
+        let gs = self
+            .groups
+            .get_mut(channel)
+            .ok_or_else(|| "no FCEP-2 group for channel".to_string())?;
         let (welcome, commit, _mode) =
             group::add_member(&mut gs.group, &GroupMode::Active, provider, signer, &[kp])
                 .map_err(|e| format!("add member: {e}"))?;
@@ -438,8 +440,10 @@ impl MlsManager {
         let wanted = device_hex.trim().to_lowercase();
         let provider = &self.provider;
         let signer = &self.signer;
-        let gs =
-            self.groups.get_mut(channel).ok_or_else(|| "no FCEP-2 group for channel".to_string())?;
+        let gs = self
+            .groups
+            .get_mut(channel)
+            .ok_or_else(|| "no FCEP-2 group for channel".to_string())?;
         let mut leaf: Option<LeafNodeIndex> = None;
         for member in gs.group.members() {
             let id = String::from_utf8_lossy(member.credential.serialized_content()).to_string();
@@ -448,8 +452,7 @@ impl MlsManager {
                 break;
             }
         }
-        let idx =
-            leaf.ok_or_else(|| "device is not a member of channel".to_string())?;
+        let idx = leaf.ok_or_else(|| "device is not a member of channel".to_string())?;
         let (commit, _mode) =
             group::remove_member(&mut gs.group, &GroupMode::Active, provider, signer, idx)
                 .map_err(|e| format!("remove member: {e}"))?;
@@ -465,8 +468,10 @@ impl MlsManager {
     pub fn encrypt_message(&mut self, channel: &str, text: &str) -> Result<Vec<String>, String> {
         let provider = &self.provider;
         let signer = &self.signer;
-        let gs =
-            self.groups.get_mut(channel).ok_or_else(|| "no FCEP-2 group for channel".to_string())?;
+        let gs = self
+            .groups
+            .get_mut(channel)
+            .ok_or_else(|| "no FCEP-2 group for channel".to_string())?;
         let msg = group::send_message(&mut gs.group, &gs.mode, provider, signer, text.as_bytes())
             .map_err(|e| format!("encrypt: {e}"))?;
         let gid = gs.group.group_id().as_slice().to_vec();

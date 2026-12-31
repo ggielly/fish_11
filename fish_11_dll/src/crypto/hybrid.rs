@@ -259,9 +259,8 @@ pub fn responder_process(init: &[u8]) -> Result<([u8; 32], Vec<u8>)> {
             MLKEM768_EK_LEN
         ))
     })?;
-    let ek = MlKemEncapsulationKey::new(&ek_bytes).map_err(|_| {
-        FishError::InvalidInput("invalid ML-KEM-768 encapsulation key".to_string())
-    })?;
+    let ek = MlKemEncapsulationKey::new(&ek_bytes)
+        .map_err(|_| FishError::InvalidInput("invalid ML-KEM-768 encapsulation key".to_string()))?;
 
     let (mlkem_ct, ss_mlkem) = ek.encapsulate();
     let ss_mlkem = shared_key_to_array(ss_mlkem.as_slice())?;
@@ -385,10 +384,7 @@ mod tests {
     fn test_payload_constants_match_crate_sizes() {
         let (dk, ek) = MlKem768::generate_keypair();
         assert_eq!(ek.to_bytes().as_slice().len(), MLKEM768_EK_LEN);
-        assert_eq!(
-            dk.encapsulation_key().to_bytes().as_slice().len(),
-            MLKEM768_EK_LEN
-        );
+        assert_eq!(dk.encapsulation_key().to_bytes().as_slice().len(), MLKEM768_EK_LEN);
         let (ct, _) = ek.encapsulate();
         assert_eq!(ct.as_slice().len(), MLKEM768_CT_LEN);
         assert_eq!(INIT_PAYLOAD_LEN, 2 + 32 + MLKEM768_EK_LEN);

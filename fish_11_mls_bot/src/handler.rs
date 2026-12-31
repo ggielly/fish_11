@@ -124,7 +124,11 @@ async fn deliver_pending_welcomes(
                     ) {
                         let envelope = format!("+FCEP2 W {} {}", gid, payload);
                         if let Err(e) = client.send_notice(nick, &envelope) {
-                            error!("Failed to deliver Welcome to {}: {}", crate::redact_ident(nick), e);
+                            error!(
+                                "Failed to deliver Welcome to {}: {}",
+                                crate::redact_ident(nick),
+                                e
+                            );
                             return;
                         }
                     }
@@ -205,7 +209,11 @@ async fn process_fcep2_line(
                 store
                     .put("welcomes", key.as_bytes(), serde_json::to_vec(&welcomes)?.as_slice())
                     .await?;
-                info!("Stored Welcome for {} (group {})", crate::redact_ident(source_nick), crate::redact_ident(target_id));
+                info!(
+                    "Stored Welcome for {} (group {})",
+                    crate::redact_ident(source_nick),
+                    crate::redact_ident(target_id)
+                );
             }
             "C" => {
                 // §15.2: Commit logged for sync history
@@ -248,16 +256,22 @@ async fn process_fcep2_line(
                 // The response is for the requester named in target_id (parts[2])
                 let s_envelope = format!("+FCEP2 S {} {}", parts[2], resp_b64);
                 if let Err(e) = client.send_notice(source_nick, &s_envelope) {
-                    warn!("Failed to send sync response to {}: {}", crate::redact_ident(source_nick), e);
+                    warn!(
+                        "Failed to send sync response to {}: {}",
+                        crate::redact_ident(source_nick),
+                        e
+                    );
                 } else {
-                    info!("Relayed sync response (S envelope) to {}", crate::redact_ident(source_nick));
+                    info!(
+                        "Relayed sync response (S envelope) to {}",
+                        crate::redact_ident(source_nick)
+                    );
                 }
             }
         }
-        Ok(output) => debug!(
-            "DLL ProcessMessage result: {}",
-            output.split_whitespace().next().unwrap_or("")
-        ),
+        Ok(output) => {
+            debug!("DLL ProcessMessage result: {}", output.split_whitespace().next().unwrap_or(""))
+        }
         Err(_e) => {
             // DLL processed the envelope but returned a warning (e.g. unknown group).
             // The relay-level handlers above already dealt with it.
@@ -316,7 +330,11 @@ pub async fn handle_backlog_message(store: &EncryptedStore, msg: &BacklogMessage
             info!("Backlog: stored Welcome for device {}", crate::redact_ident(device_id));
         }
         BacklogMessage::Commit { group_id_b64, epoch, .. } => {
-            debug!("Backlog: Commit for group {} epoch {}", crate::redact_ident(group_id_b64), epoch);
+            debug!(
+                "Backlog: Commit for group {} epoch {}",
+                crate::redact_ident(group_id_b64),
+                epoch
+            );
         }
         _ => {}
     }
@@ -390,7 +408,12 @@ async fn handle_request(
                         }
                     }
                 }
-                info!("Served {} sync commits to {} (group {})", count, crate::redact_ident(source_nick), crate::redact_ident(group_id_b64));
+                info!(
+                    "Served {} sync commits to {} (group {})",
+                    count,
+                    crate::redact_ident(source_nick),
+                    crate::redact_ident(group_id_b64)
+                );
                 return Ok(());
             }
 
@@ -463,7 +486,11 @@ async fn handle_kp_request(
                 if let Some(payload_b64) = kp.get("payload").and_then(|v| v.as_str()) {
                     let resp = format!("+FCEP2 K {} {}", query, payload_b64);
                     client.send_notice(source_nick, &resp)?;
-                    info!("Served KeyPackage to {} for device {}", crate::redact_ident(source_nick), crate::redact_ident(query));
+                    info!(
+                        "Served KeyPackage to {} for device {}",
+                        crate::redact_ident(source_nick),
+                        crate::redact_ident(query)
+                    );
                     return Ok(());
                 }
             }

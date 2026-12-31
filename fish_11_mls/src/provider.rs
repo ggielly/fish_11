@@ -26,8 +26,7 @@ use openmls_rust_crypto::OpenMlsRustCrypto;
 
 /// The mandatory ciphersuite for FCEP-2.1 (ML-KEM-1024, AES-256-GCM, SHA-512,
 /// ML-DSA-87): the highest-security ML-KEM suite defined today.
-pub const FCEP2_CIPHERSUITE: Ciphersuite =
-    Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87;
+pub const FCEP2_CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87;
 
 /// Create an OpenMLS provider backed by RustCrypto primitives.
 ///

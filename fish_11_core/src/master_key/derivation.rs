@@ -29,9 +29,7 @@ pub fn derive_master_key_with_salt(
     // unpadded standard Base64 of 16 random bytes, matching the historical
     // PHC SaltString encoding.
     let (salt_bytes, salt_string) = if let Some(s) = salt {
-        let bytes = STANDARD_NO_PAD
-            .decode(s)
-            .map_err(|e| format!("Invalid salt: {}", e))?;
+        let bytes = STANDARD_NO_PAD.decode(s).map_err(|e| format!("Invalid salt: {}", e))?;
         (bytes, s.to_string())
     } else {
         let mut bytes = [0u8; 16];

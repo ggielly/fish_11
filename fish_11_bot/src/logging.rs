@@ -22,7 +22,6 @@ pub fn redact_ident(_value: impl std::fmt::Display) -> String {
     "[redacted]".to_string()
 }
 
-
 pub struct Logger {
     dir: PathBuf,
     console: bool,

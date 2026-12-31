@@ -126,7 +126,10 @@ pub fn get_config_path() -> Result<PathBuf> {
             path.push("fish_11.ini");
 
             #[cfg(debug_assertions)]
-            log_info!("get_config_path: using config path from MIRCDIR: {}", fish_11_core::logging::security::redact_ident(path.display()));
+            log_info!(
+                "get_config_path: using config path from MIRCDIR: {}",
+                fish_11_core::logging::security::redact_ident(path.display())
+            );
 
             Ok(path)
         }
