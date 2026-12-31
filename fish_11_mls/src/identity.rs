@@ -1,4 +1,4 @@
-//! Identity and device model for FCEP-2
+//! Identity and device model for FCEP-2.1
 
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
@@ -7,6 +7,9 @@ use rand::RngCore;
 
 use crate::error::{Fcep2Error, Result};
 use crate::provider::FCEP2_CIPHERSUITE;
+
+/// FCEP-2 protocol version encoded as (major << 8) | minor for version 2.1.
+pub const FCEP2_PROTOCOL_VERSION: u16 = 0x0201;
 
 /// Trust state of a known device identity.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -28,7 +31,7 @@ pub enum TrustState {
 pub struct DeviceIdentity {
     /// 128-bit random device identifier.
     pub device_id: [u8; 16],
-    /// Ed25519 fingerprint of the signing key.
+    /// SHA-256 fingerprint of the ML-DSA-87 signing key.
     pub fingerprint: [u8; 32],
     /// Human-readable label (e.g., "mIRC-laptop").
     pub label: String,
@@ -39,7 +42,7 @@ pub struct DeviceIdentity {
 /// Group binding: durable association between IRC network, channel, and MLS group.
 #[derive(Debug, Clone)]
 pub struct GroupBinding {
-    /// Protocol version (currently 2 for FCEP-2 v2.0).
+    /// Protocol version (0x0201 for FCEP-2 v2.1).
     pub protocol_version: u16,
     /// 32-byte random network identifier, generated on first config.
     pub network_id: [u8; 32],
@@ -47,7 +50,7 @@ pub struct GroupBinding {
     pub canonical_channel: String,
     /// MLS Group ID (128+ bits, CSPRNG-generated).
     pub mls_group_id: Vec<u8>,
-    /// Ed25519 fingerprint of the group creator.
+    /// SHA-256 fingerprint of the group creator's ML-DSA-87 signing key.
     pub creator_fingerprint: [u8; 32],
     /// Unix timestamp of group creation.
     pub created_at_unix: i64,
@@ -71,7 +74,7 @@ pub fn generate_network_id() -> [u8; 32] {
 ///
 /// Returns `(credential_with_key, signature_keys)` where:
 /// - `credential_with_key` can be used to create MLS groups and key packages
-/// - `signature_keys` is the Ed25519 signing key pair
+/// - `signature_keys` is the ML-DSA-87 signing key pair
 pub fn generate_identity(
     _provider: &impl OpenMlsProvider,
     label: &str,
@@ -90,7 +93,7 @@ pub fn generate_identity(
     Ok((credential_with_key, signature_keys))
 }
 
-/// Compute the Ed25519 fingerprint from a raw public key.
+/// Compute the SHA-256 fingerprint of a raw ML-DSA-87 public key.
 pub fn fingerprint_from_key(public_key: &[u8]) -> [u8; 32] {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
@@ -168,7 +171,7 @@ impl GroupBinding {
         creator_fingerprint: [u8; 32],
     ) -> Self {
         Self {
-            protocol_version: 2,
+            protocol_version: FCEP2_PROTOCOL_VERSION,
             network_id,
             canonical_channel: casemapping.canonicalize(channel),
             mls_group_id,
@@ -186,7 +189,7 @@ impl GroupBinding {
         creator_fingerprint: [u8; 32],
     ) -> Self {
         Self {
-            protocol_version: 2,
+            protocol_version: FCEP2_PROTOCOL_VERSION,
             network_id,
             canonical_channel,
             mls_group_id,

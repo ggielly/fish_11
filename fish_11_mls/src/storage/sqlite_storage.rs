@@ -1,7 +1,7 @@
 //! SQLite-backed `StorageProvider` implementation for OpenMLS.
 //!
 //! Follows the exact same key construction and serialization pattern as
-//! `MemoryStorage` (openmls_memory_storage-0.5.0), but with `rusqlite`
+//! `MemoryStorage` (openmls_memory_storage-0.7.0), but with `rusqlite`
 //! as the backing store and AEAD encryption for all values at rest.
 
 use std::sync::Mutex;
@@ -1016,6 +1016,22 @@ impl StorageProvider<CURRENT_VERSION> for SqliteStorage {
     ) -> Result<(), Self::Error> {
         let key = epoch_key_pairs_id::<CURRENT_VERSION>(group_id, epoch, leaf_index)?;
         self.delete_storage::<CURRENT_VERSION>(EPOCH_KEY_PAIRS_LABEL, &key)
+    }
+
+    fn delete_all_encryption_epoch_key_pairs<
+        GroupId: traits::GroupId<CURRENT_VERSION>,
+    >(
+        &self,
+        group_id: &GroupId,
+    ) -> Result<(), Self::Error> {
+        let mut prefix = EPOCH_KEY_PAIRS_LABEL.to_vec();
+        prefix.extend_from_slice(&serde_json::to_vec(group_id)?);
+        let conn = self.lock()?;
+        conn.execute(
+            "DELETE FROM openmls_store WHERE label = ?1 AND substr(key, 1, ?2) = ?3",
+            rusqlite::params![EPOCH_KEY_PAIRS_LABEL, prefix.len() as i64, prefix],
+        )?;
+        Ok(())
     }
 
     fn delete_key_package<KeyPackageRef: traits::HashReference<CURRENT_VERSION>>(

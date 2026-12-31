@@ -190,6 +190,14 @@ fn load_or_create_device(
         let plain = open_sealed(&master, &data)?;
         let file: DeviceFile = serde_json::from_slice(&plain)
             .map_err(|e| DllError::ConfigMalformed(format!("FCEP-2 device file: {e}")))?;
+        if file.signer.signature_scheme()
+            != fish_11_mls::provider::FCEP2_CIPHERSUITE.signature_algorithm()
+        {
+            return Err(DllError::ConfigMalformed(
+                "FCEP-2.0 device file is no longer supported; delete fcep2-device.bin to migrate to FCEP-2.1"
+                    .to_string(),
+            ));
+        }
         (file.device_id, file.fingerprint, file.label, file.network_id, file.signer)
     } else {
         let device_id = identity::generate_device_id();

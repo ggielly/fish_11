@@ -1,4 +1,4 @@
-//! FCEP-2 MLS group encryption core for FiSH-11
+//! FCEP-2.1 MLS group encryption core for FiSH-11
 //!
 //! This crate implements the cryptographic core of FCEP-2, delegating all
 //! group cryptographic operations to OpenMLS (RFC 9420). It does not contain

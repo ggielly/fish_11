@@ -1,15 +1,15 @@
 Network Working Group                                      Guillaume Gielly
 Request for Comments: XXXX                                   Fish11-Project
-Category: Standards Track                                      July 2026
+Category: Standards Track                                     December 2026
 
-         FiSH-11 Channel Encryption Protocol 2 (FCEP-2)
+       FiSH-11 Channel Encryption Protocol 2.1 (FCEP-2.1)
         MLS over Internet Relay Chat Transport Profile
 
 Status of This Memo
 
    This document specifies a prototype specification for FiSH-11 clients.
    The architecture and protocol design are stable. The reference
-   implementation uses OpenMLS 0.8.1 (pinned). Distribution of this memo
+   implementation uses OpenMLS 0.10.0 (pinned). Distribution of this memo
    is unlimited.
 
 Abstract
@@ -201,16 +201,19 @@ Table of Contents
 
 5.1. Mandatory MLS Version
 
-   FCEP-2 version 2.0 uses MLS version 1 as defined by RFC 9420.
+   FCEP-2 version 2.1 uses MLS version 1 as defined by RFC 9420.
+   The FCEP-2 protocol version value is 0x0201 ((major << 8) | minor).
 
 5.2. Mandatory Ciphersuite
 
-   An FCEP-2 implementation MUST support:
+   An FCEP-2 version 2.1 implementation MUST use only:
 
-      MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519
+      MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87
 
-   An implementation MAY negotiate other RFC 9420 ciphersuites only when
-   every device in the group advertises support for them.
+   This post-quantum ciphersuite provides ML-KEM-1024 key establishment,
+   AES-256-GCM encryption, SHA-512 key derivation, and ML-DSA-87
+   signatures. Earlier FCEP-2.0 ciphersuites based on X25519 and Ed25519
+   are NOT supported and MUST be rejected.
 
    FCEP-2 MUST NOT replace the MLS AEAD with ChaCha20-Poly1305, MUST NOT
    substitute custom HKDF labels, and MUST NOT inject FiSH-11 symmetric
@@ -231,8 +234,9 @@ Table of Contents
 
 6.1. Device Identity
 
-   Each installation MUST generate a long-lived MLS signing key pair.
-   The public signing key MUST be represented as an Ed25519 fingerprint.
+   Each installation MUST generate a long-lived ML-DSA-87 MLS signing key
+   pair. The public signing key MUST be represented as a SHA-256
+   fingerprint.
 
    A device identifier MUST be a randomly generated 128-bit value. It
    MUST remain stable across normal restarts and MUST change if the device
@@ -240,7 +244,7 @@ Table of Contents
 
    The following is an example identity label:
 
-      fish11:ed25519:6d8a...e91c/device:550e8400-e29b-41d4-a716-446655440000
+      fish11:mldsa87:6d8a...e91c/device:550e8400-e29b-41d4-a716-446655440000
 
 6.2. Nicknames
 
@@ -776,7 +780,7 @@ Table of Contents
    client MUST remain in CommitConflict state. It MUST NOT choose another
    branch solely because of later IRC delivery order.
 
-   FCEP-2 version 2.0 defines manual resolution as mandatory. A user may:
+   FCEP-2 version 2.1 defines manual resolution as mandatory. A user may:
 
    - select one locally validated branch after inspecting the conflict;
    - restore an authenticated prior backup and rejoin a selected branch;
@@ -785,7 +789,7 @@ Table of Contents
    An implementation MAY support an explicit GroupPolicy extension that
    grants conflict-resolution authority to verified administrator devices
    or to an append-only relay ordering service. Such an extension is out
-   of scope for FCEP-2 version 2.0 and MUST NOT silently alter V2.0
+   of scope for FCEP-2 version 2.1 and MUST NOT silently alter V2.1
    Manual conflict behavior.
 
 15.5. Epoch Transition

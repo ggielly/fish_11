@@ -72,7 +72,7 @@ pub fn create_group(
     let keypackages: Vec<KeyPackage> = invited_keypackages.to_vec();
 
     // add_members returns (MlsMessageOut, MlsMessageOut, Option<GroupInfo>)
-    // In 0.8.1: (commit, welcome_serialized, group_info)
+    // (commit, welcome_serialized, group_info)
     let (commit, welcome_serialized, _group_info) = group
         .add_members(provider, signer, &keypackages)
         .map_err(|e| Fcep2Error::Mls(format!("Failed to add initial members: {}", e)))?;

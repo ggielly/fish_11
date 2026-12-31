@@ -8,7 +8,7 @@ FiSH_11 is an IRC encryption plugin/addon written in Rust. It provides strong en
 
 Its primary focus is the mIRC client for Windows (with WinSock DLL hooks for transparent operation, c0z it's fun), with cross-platform libraries and a CLI for Linux. 
 
-NEW ! Channel encryption now uses ([MLS / RFC 9420](https://datatracker.ietf.org/doc/rfc9420/)) in a FCEP-2 based implementation.
+NEW ! Channel encryption now uses ([MLS / RFC 9420](https://datatracker.ietf.org/doc/rfc9420/)) in a FCEP-2.1 (ML-KEM-1024 / ML-DSA-87) implementation.
 
 ## Features
 

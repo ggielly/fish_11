@@ -1,4 +1,4 @@
-//! Native FCEP-2 (MLS over IRC) support for the bot.
+//! Native FCEP-2.1 (MLS over IRC) support for the bot.
 //!
 //! Uses `fish_11_mls` (OpenMLS, RFC 9420) directly: no DLL, no FFI.
 //! Local state lives in an encrypted SQLite database rooted in `fcep2.data_key`.
@@ -171,7 +171,17 @@ impl MlsManager {
         let device: DeviceFile = if device_path.exists() {
             let raw = fs::read(&device_path).map_err(|e| format!("read device: {e}"))?;
             let plain = open(&storage_key, &raw)?;
-            serde_json::from_slice(&plain).map_err(|e| format!("parse device: {e}"))?
+            let file: DeviceFile =
+                serde_json::from_slice(&plain).map_err(|e| format!("parse device: {e}"))?;
+            if file.signer.signature_scheme()
+                != fish_11_mls::provider::FCEP2_CIPHERSUITE.signature_algorithm()
+            {
+                return Err(
+                    "FCEP-2.0 device file is no longer supported; delete fcep2-device.bin to migrate to FCEP-2.1"
+                        .to_string(),
+                );
+            }
+            file
         } else {
             let device_id = random16();
             let cred_label = format!("{label}|{}", hex16(&device_id));
@@ -218,6 +228,12 @@ impl MlsManager {
             let gid_obj = GroupId::from_slice(gid);
             match MlsGroup::load(provider.storage(), &gid_obj) {
                 Ok(Some(group)) => {
+                    if group.ciphersuite() != fish_11_mls::provider::FCEP2_CIPHERSUITE {
+                        return Err(format!(
+                            "group {channel} uses legacy ciphersuite {:?}; delete fcep2-openmls.db to migrate to FCEP-2.1",
+                            group.ciphersuite()
+                        ));
+                    }
                     let binding = GroupBinding::new_with_canonical(
                         [0u8; 32],
                         channel.clone(),
@@ -668,9 +684,14 @@ mod tests {
         }
         assert_eq!(decrypted.as_deref(), Some("hello from FCEP-2"));
 
-        // Replaying the same ciphertext is rejected as duplicate.
-        let evs = b.handle_line("botA", "#room", &msg_lines[0]).unwrap();
-        assert!(evs.is_empty() || matches!(evs[0], MlsEvent::Duplicate));
+        // Replaying the same ciphertext must not decrypt again (fragmented or not).
+        let mut replayed = Vec::new();
+        for line in &msg_lines {
+            if let Ok(evs) = b.handle_line("botA", "#room", line) {
+                replayed.extend(evs);
+            }
+        }
+        assert!(replayed.iter().all(|e| !matches!(e, MlsEvent::Decrypted { .. })));
 
         // State persists across a restart of A.
         let state = a.group_state("#room").unwrap();
@@ -707,10 +728,20 @@ mod tests {
         for line in &welcome {
             let _ = b.handle_line("botA", "#r", line);
         }
-        let msg = a.encrypt_message("#r", "secret").unwrap();
-        let mut tampered = msg[0].clone();
-        let last = tampered.pop().unwrap();
-        tampered.push(if last == 'A' { 'B' } else { 'A' });
-        assert!(b.handle_line("botA", "#r", &tampered).is_err());
+        let mut msg = a.encrypt_message("#r", "secret").unwrap();
+        let last_idx = msg.len() - 1;
+        let line = msg[last_idx].clone();
+        let split = line.rfind(' ').unwrap() + 1;
+        let mut data = line[split..].to_string();
+        let first = data.remove(0);
+        data.insert(0, if first == 'A' { 'B' } else { 'A' });
+        msg[last_idx] = format!("{}{}", &line[..split], data);
+        let mut rejected = false;
+        for line in &msg {
+            if b.handle_line("botA", "#r", line).is_err() {
+                rejected = true;
+            }
+        }
+        assert!(rejected, "tampered ciphertext must be rejected");
     }
 }

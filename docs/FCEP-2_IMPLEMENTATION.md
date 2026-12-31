@@ -17,7 +17,7 @@ fish_11_dll  (src/dll_interface/fish11_fcep2.rs  - mIRC ABI glue)
              (src/fcep2/state.rs                 - provider, device, groups)
    |
    v
-fish_11_mls  (OpenMLS 0.8.1, RFC 9420)
+fish_11_mls  (OpenMLS 0.10.0, RFC 9420, FCEP-2.1)
    |  group / keypackage / identity / envelope / fragment / persistence
    v
 SQLite encrypted storage (<mircdir>/fcep2-openmls.db)
@@ -25,8 +25,8 @@ SQLite encrypted storage (<mircdir>/fcep2-openmls.db)
 
 - `fish_11_mls` is the only cryptographic core. It owns all MLS operations
   (group creation, add/remove, proposals, commits, application messages)
-  through OpenMLS and the mandatory ciphersuite
-  `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`.
+  through OpenMLS and the mandatory FCEP-2.1 ciphersuite
+  `MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87`.
 - `fish_11_dll` does not implement any group crypto. It only translates the
   mIRC `$dll()` strings into calls on `fish_11_mls` and keeps session state.
 - `fish_11_relay` and `fish_11_mls_bot` provide the optional IRC

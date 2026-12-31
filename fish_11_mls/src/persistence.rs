@@ -1,4 +1,4 @@
-//! State persistence for FCEP-2 groups
+//! State persistence for FCEP-2.1 groups
 //!
 //! Handles atomic read/write of MLS group state, device identity,
 //! known devices, commit conflicts, and outbox entries.
@@ -207,6 +207,12 @@ impl PersistedGroup {
 
         let mut loaded: PersistedGroup = serde_json::from_slice(&json)
             .map_err(|e| Fcep2Error::Persistence(format!("Deserialization failed: {}", e)))?;
+        if loaded.binding.protocol_version != crate::identity::FCEP2_PROTOCOL_VERSION {
+            return Err(Fcep2Error::Persistence(format!(
+                "unsupported FCEP-2 protocol version 0x{:04x}",
+                loaded.binding.protocol_version
+            )));
+        }
 
         // Decrypt serialized_mls_group if schema_version >= 2 and key provided
         if loaded.schema_version >= 2 {
@@ -340,7 +346,7 @@ mod tests {
     fn test_persisted_group() -> PersistedGroup {
         PersistedGroup {
             binding: GroupBindingData {
-                protocol_version: 2,
+                protocol_version: crate::identity::FCEP2_PROTOCOL_VERSION,
                 network_id: [0x42; 32],
                 canonical_channel: "#test".to_string(),
                 mls_group_id: vec![0x01; 16],

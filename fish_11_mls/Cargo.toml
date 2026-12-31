@@ -14,12 +14,12 @@ crate-type = ["rlib"]
 extensions-draft-08 = []
 
 [dependencies]
-# MLS core is pinned to 0.8.1 for API stability
-openmls = { version = "=0.8.1", features = ["openmls_rust_crypto"] }
-openmls_rust_crypto = "=0.5.1"
-openmls_basic_credential = "=0.5.0"
-openmls_traits = "=0.5.0"
-tls_codec = "=0.4.2"
+# MLS core is pinned to 0.10.0 for API stability
+openmls = { version = "=0.10.0", features = ["openmls_rust_crypto", "draft-ietf-mls-pq-ciphersuites"] }
+openmls_rust_crypto = { version = "=0.7.0", features = ["draft-ietf-mls-pq-ciphersuites"] }
+openmls_basic_credential = { version = "=0.7.0", features = ["draft-ietf-mls-pq-ciphersuites"] }
+openmls_traits = { version = "=0.7.0", features = ["draft-ietf-mls-pq-ciphersuites"] }
+tls_codec = "=0.5.0"
 
 # Encoding
 base64 = "0.22"
@@ -34,7 +34,7 @@ rand = "0.8.7"
 log = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-rusqlite = { version = "0.40.1", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 hkdf = "0.13"
 chacha20poly1305 = "0.10.1"
 
