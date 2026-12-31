@@ -12,7 +12,7 @@
 
 [Download the latest release :material-download:](https://github.com/ggielly/fish_11/releases/latest){ .md-button .md-button--primary }
 [Installation guide :material-book-open-variant:](INSTALLATION.md){ .md-button }
-[View source on GitHub :fontawesome/brands/github:](https://github.com/ggielly/fish_11){ .md-button }
+[View source on GitHub :fontawesome-brands-github:](https://github.com/ggielly/fish_11){ .md-button }
 
 </div>
 
