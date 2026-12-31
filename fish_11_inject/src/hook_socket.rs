@@ -277,13 +277,14 @@ pub unsafe extern "system" fn hooked_send(
         let mut hasher = Sha256::new();
         hasher.update(data_slice);
         let hash = hasher.finalize();
+        let hash_hex: String = hash.iter().map(|b| format!("{:02x}", b)).collect();
 
         #[cfg(debug_assertions)]
         trace!(
-            "Socket {}: [SEND HOOK] large buffer: len={} SHA256={:x}",
+            "Socket {}: [SEND HOOK] large buffer: len={} SHA256={}",
             s.0,
             data_slice.len(),
-            hash
+            hash_hex
         );
     }
 

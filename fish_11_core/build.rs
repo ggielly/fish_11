@@ -1,10 +1,8 @@
-use vergen::{BuildBuilder, Emitter};
+use vergen::Build;
 
 fn main() {
-    // Emit the instructions
-    let mut emitter = Emitter::default();
-
-    emitter.add_instructions(&BuildBuilder::all_build().unwrap()).unwrap();
-
+    let build = Build::all_build();
+    let mut emitter = vergen::Emitter::default();
+    emitter.add_instructions(&build).unwrap();
     emitter.emit().unwrap();
 }

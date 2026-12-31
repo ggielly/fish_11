@@ -3,9 +3,12 @@
 //! Handles the derivation of the master key from a password using Argon2id,
 //! and derivation of subkeys using HKDF with proper context separation.
 
-use argon2::password_hash::SaltString;
-use argon2::{Algorithm, Argon2, Params, PasswordHasher, Version};
+use argon2::{Algorithm, Argon2, Params, Version};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD_NO_PAD;
 use hkdf::Hkdf;
+use rand::RngCore;
+use rand::rngs::OsRng;
 use sha2::Sha256;
 
 /// Prefix for all HKDF contexts to ensure separation from other applications
@@ -23,13 +26,19 @@ pub fn derive_master_key_with_salt(
     password: &str,
     salt: Option<&str>,
 ) -> Result<([u8; 32], String), String> {
-    use argon2::password_hash::rand_core::OsRng;
-
-    // Use provided salt or generate a new one
-    let salt_string = if let Some(s) = salt {
-        SaltString::from_b64(s).map_err(|e| format!("Invalid salt: {}", e))?
+    // Use provided salt or generate a new one. Salts are stored as
+    // unpadded standard Base64 of 16 random bytes, matching the historical
+    // PHC SaltString encoding.
+    let (salt_bytes, salt_string) = if let Some(s) = salt {
+        let bytes = STANDARD_NO_PAD
+            .decode(s)
+            .map_err(|e| format!("Invalid salt: {}", e))?;
+        (bytes, s.to_string())
     } else {
-        SaltString::generate(&mut OsRng)
+        let mut bytes = [0u8; 16];
+        OsRng.fill_bytes(&mut bytes);
+        let encoded = STANDARD_NO_PAD.encode(bytes);
+        (bytes.to_vec(), encoded)
     };
 
     // Create Argon2id instance with parameters
@@ -49,19 +58,13 @@ pub fn derive_master_key_with_salt(
 
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
 
-    // Hash the password
-    let password_hash = argon2
-        .hash_password(password.as_bytes(), salt_string.as_salt())
+    // Derive the raw 32-byte key with Argon2id.
+    let mut key = [0u8; 32];
+    argon2
+        .hash_password_into(password.as_bytes(), &salt_bytes, &mut key)
         .map_err(|e| format!("Argon2 hashing error: {}", e))?;
 
-    // Extract the hash and convert to 32-byte array
-    let hash = password_hash.hash.unwrap();
-    let hash_bytes = hash.as_bytes();
-    let mut key = [0u8; 32];
-
-    key.copy_from_slice(hash_bytes);
-
-    Ok((key, salt_string.to_string()))
+    Ok((key, salt_string))
 }
 
 /// Derive the master key from a password (generates new random salt)

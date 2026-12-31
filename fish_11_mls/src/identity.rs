@@ -3,7 +3,7 @@
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_traits::OpenMlsProvider;
-use rand::RngCore;
+use rand::Rng;
 
 use crate::error::{Fcep2Error, Result};
 use crate::provider::FCEP2_CIPHERSUITE;
@@ -59,14 +59,14 @@ pub struct GroupBinding {
 /// Generate a random 128-bit device identifier.
 pub fn generate_device_id() -> [u8; 16] {
     let mut id = [0u8; 16];
-    rand::thread_rng().fill_bytes(&mut id);
+    rand::rng().fill_bytes(&mut id);
     id
 }
 
 /// Generate a random 32-byte network identifier.
 pub fn generate_network_id() -> [u8; 32] {
     let mut id = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut id);
+    rand::rng().fill_bytes(&mut id);
     id
 }
 

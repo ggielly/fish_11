@@ -3,7 +3,7 @@
 //! Provides HMAC-SHA256 signing of timestamps to prevent tampering
 //! with key creation dates in the configuration file.
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 
 use crate::error::{FishError, Result};

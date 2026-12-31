@@ -9,9 +9,9 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use num_bigint::{BigUint, RandomBits};
+use num_bigint::BigUint;
 use num_traits::Num;
-use rand::Rng;
+use rand::RngCore;
 use rand::rngs::OsRng;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
@@ -296,7 +296,9 @@ pub fn generate_dh1080_keypair() -> Result<DH1080KeyPair, DllError> {
     let mut rng = OsRng;
     let p_minus_two = &p - BigUint::from(2u32);
     let priv_key: BigUint = loop {
-        let candidate: BigUint = rng.sample(RandomBits::new(1080));
+        let mut bytes = [0u8; 135];
+        rng.fill_bytes(&mut bytes);
+        let candidate = BigUint::from_bytes_be(&bytes);
         if candidate >= BigUint::from(2u32) && candidate <= p_minus_two {
             break candidate;
         }

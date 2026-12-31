@@ -18,21 +18,19 @@ chrono = { version = "0.4", features = ["serde"] }
 lazy_static = "1.4"
 rand = "0.8.7"
 scopeguard = "1.2.0"
-argon2 = "0.5"
-chacha20poly1305 = "0.10"
-hkdf = "0.12"
+argon2 = "0.6.0"
+chacha20poly1305 = "0.11.0"
+hkdf = "0.13.0"
 # Must match hkdf 0.12 / digest 0.10 (see Hkdf::<Sha256>); sha2 0.11 pulls digest 0.11 and breaks HKDF.
-sha2 = "0.10"
+sha2 = "0.11.3"
 secrecy = "0.8"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 zeroize = "1.8"
-subtle = "2.6"
 hex = "0.4"
-rust-ini = "0.21.3"
-base64 = "0.22"
+base64 = "0.23.1"
 tempfile = "3"
 
 [build-dependencies]
-vergen = { version = "9.0.6", features = ["build", "cargo", "rustc", "si"] }
+vergen = { version = "10.2.1", features = ["build"] }
 

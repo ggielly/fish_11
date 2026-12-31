@@ -54,7 +54,7 @@ pub fn password_verifier_for_key(key: &[u8; 32]) -> String {
 
     let mut hasher = Sha256::new();
     hasher.update(key);
-    format!("{:x}", hasher.finalize())
+    hex::encode(hasher.finalize())
 }
 
 /// Change the master password after validating the old one

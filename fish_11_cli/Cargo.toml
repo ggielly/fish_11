@@ -15,5 +15,5 @@ fish_11_core = { path = "../fish_11_core" }
 winapi = { version = "0.3", features = ["winuser", "windef", "libloaderapi"] }
 
 [build-dependencies]
-vergen = { version = "9.0.6", features = ["build", "cargo", "rustc", "si"] }
+vergen = { version = "10.2.1", features = ["build"] }
 

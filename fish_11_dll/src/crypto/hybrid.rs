@@ -179,10 +179,8 @@ pub fn parse_payload(payload: &[u8]) -> Result<(HybridRole, [u8; 32], Vec<u8>)> 
 /// # Errors
 /// Propagates RNG or encoding errors from the underlying crates.
 pub fn initiator_start() -> Result<(InitiatorState, Vec<u8>)> {
-    let mut rng = OsRng;
-
     let (mlkem_dk, mlkem_ek) = MlKem768::generate_keypair();
-    let x25519_secret = StaticSecret::random_from_rng(rng);
+    let x25519_secret = StaticSecret::random();
     let x25519_public = PublicKey::from(&x25519_secret);
 
     let ek_bytes = mlkem_ek.to_bytes();
@@ -249,9 +247,7 @@ pub fn responder_process(init: &[u8]) -> Result<([u8; 32], Vec<u8>)> {
         ));
     }
 
-    let mut rng = OsRng;
-
-    let x25519_secret = StaticSecret::random_from_rng(rng);
+    let x25519_secret = StaticSecret::random();
     let x25519_public = PublicKey::from(&x25519_secret);
 
     // Validates the peer key and rejects an all-zero shared secret.

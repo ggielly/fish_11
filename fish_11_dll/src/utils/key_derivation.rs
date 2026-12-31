@@ -15,7 +15,7 @@
 //!   with other FiSH clients unless both sides agree on it.
 
 use hkdf::Hkdf;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 
 use crate::unified_error::{DllError, DllResult};

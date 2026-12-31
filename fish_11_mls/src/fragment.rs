@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use rand::RngCore;
+use rand::Rng;
 
 use crate::envelope::{DEFAULT_IRC_BUDGET, FCEP2_PREFIX, Fcep2Type, IrcLineBudget};
 use crate::error::{Fcep2Error, Result};
@@ -401,7 +401,7 @@ pub fn fragment_payload(
 /// Generate a random 128-bit object identifier for fragmentation.
 pub fn generate_object_id() -> [u8; 16] {
     let mut id = [0u8; 16];
-    rand::thread_rng().fill_bytes(&mut id);
+    rand::rng().fill_bytes(&mut id);
     id
 }
 

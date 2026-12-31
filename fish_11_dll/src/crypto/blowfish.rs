@@ -4,8 +4,7 @@
 //! for legacy compatibility purposes, with the custom base64 alphabet.
 
 use blowfish::Blowfish;
-use blowfish::cipher::generic_array::GenericArray;
-use blowfish::cipher::{BlockDecrypt, BlockEncrypt, KeyInit};
+use blowfish::cipher::{Block, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit};
 use byteorder::BigEndian;
 
 use crate::unified_error::DllError;
@@ -157,7 +156,7 @@ pub fn encrypt_message(
 
     let mut ciphertext = Vec::with_capacity(bytes.len());
     for chunk in bytes.chunks_exact(8) {
-        let mut block = GenericArray::clone_from_slice(chunk);
+        let mut block = { let mut b = Block::<Blowfish<BigEndian>>::default(); b.copy_from_slice(chunk); b };
         bf.encrypt_block(&mut block);
         ciphertext.extend_from_slice(&block);
     }
@@ -195,7 +194,7 @@ pub fn decrypt_message(
 
     let mut plaintext = Vec::with_capacity(ciphertext.len());
     for chunk in ciphertext.chunks_exact(8) {
-        let mut block = GenericArray::clone_from_slice(chunk);
+        let mut block = { let mut b = Block::<Blowfish<BigEndian>>::default(); b.copy_from_slice(chunk); b };
         bf.decrypt_block(&mut block);
         plaintext.extend_from_slice(&block);
     }
@@ -276,7 +275,7 @@ pub fn encrypt_message_cbc(
         }
 
         // Encrypt the block
-        let mut output_block = GenericArray::clone_from_slice(&block);
+        let mut output_block = { let mut b = Block::<Blowfish<BigEndian>>::default(); b.copy_from_slice(&block); b };
         cipher.encrypt_block(&mut output_block);
         ciphertext.extend_from_slice(&output_block);
 
@@ -335,7 +334,7 @@ pub fn decrypt_message_cbc(
         let original_block = chunk.to_vec();
 
         // Decrypt the block
-        let mut output_block = GenericArray::clone_from_slice(chunk);
+        let mut output_block = { let mut b = Block::<Blowfish<BigEndian>>::default(); b.copy_from_slice(chunk); b };
         cipher.decrypt_block(&mut output_block);
 
         // XOR with previous block

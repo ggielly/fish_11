@@ -20,9 +20,10 @@
 //! [ciphertext + tag: N bytes]      ← AEAD output
 //! ```
 
-use chacha20poly1305::{AeadInPlace, KeyInit, XChaCha20Poly1305, XNonce};
+use chacha20poly1305::aead::{Aead, Payload};
+use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
 use hkdf::Hkdf;
-use rand::RngCore;
+use rand::Rng;
 use sha2::Sha256;
 use zeroize::Zeroize;
 
@@ -110,14 +111,11 @@ pub fn seal_value(
         .map_err(|e| SqliteStorageError::Sqlite(format!("AEAD key setup failed: {}", e)))?;
 
     let mut nonce_bytes = [0u8; NONCE_LEN];
-    rand::thread_rng().fill_bytes(&mut nonce_bytes);
+    rand::rng().fill_bytes(&mut nonce_bytes);
     let nonce = XNonce::from_slice(&nonce_bytes);
 
-    let mut ciphertext = plaintext.to_vec();
-    ciphertext.resize(ciphertext.len() + TAG_LEN, 0);
-
-    cipher
-        .encrypt_in_place(nonce, aad, &mut ciphertext)
+    let ciphertext = cipher
+        .encrypt(nonce, Payload { msg: plaintext, aad })
         .map_err(|e| SqliteStorageError::Sqlite(format!("AEAD encrypt failed: {}", e)))?;
 
     let mut out = Vec::with_capacity(SEALED_OVERHEAD + plaintext.len());
@@ -149,19 +147,14 @@ pub fn open_value(
     let _version = u16::from_be_bytes([sealed[5], sealed[6]]);
     let nonce = XNonce::from_slice(&sealed[7..7 + NONCE_LEN]);
 
-    let mut ciphertext = sealed[7 + NONCE_LEN..].to_vec();
+    let ciphertext = &sealed[7 + NONCE_LEN..];
 
     let cipher = XChaCha20Poly1305::new_from_slice(&key.0)
         .map_err(|e| SqliteStorageError::Sqlite(format!("AEAD key setup failed: {}", e)))?;
 
-    cipher.decrypt_in_place(nonce, aad, &mut ciphertext).map_err(|_| {
+    cipher.decrypt(nonce, Payload { msg: ciphertext, aad }).map_err(|_| {
         SqliteStorageError::Sqlite("AEAD decrypt failed (wrong key or tampered)".to_string())
-    })?;
-
-    // The plaintext is ciphertext minus the 16-byte tag (already verified by decrypt_in_place)
-    let plaintext_len = ciphertext.len().saturating_sub(TAG_LEN);
-    ciphertext.truncate(plaintext_len);
-    Ok(ciphertext)
+    })
 }
 
 /// Build the AAD for an OpenMLS storage value.

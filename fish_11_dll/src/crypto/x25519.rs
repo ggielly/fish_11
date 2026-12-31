@@ -71,7 +71,7 @@ pub fn generate_keypair() -> X25519KeyPair {
 
     // Extremely unlikely (the generator loops until representable), but keep
     // a plain X25519 fallback.
-    let secret = StaticSecret::random_from_rng(OsRng);
+    let secret = StaticSecret::random();
     let public = PublicKey::from(&secret);
 
     let private_bytes = secret.to_bytes();
