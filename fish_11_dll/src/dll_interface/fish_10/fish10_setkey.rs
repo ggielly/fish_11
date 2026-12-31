@@ -17,7 +17,7 @@ dll_function_identifier!(FiSH10_SetKey, data, {
     // Use the enhanced set_legacy_key function that handles both hex and plain text
     legacy::set_legacy_key(&target, key_input)?;
 
-    log_info!("FiSH10: Successfully set legacy key for '{}'", target);
+    log_info!("FiSH10: Successfully set legacy key for '{}'", fish_11_core::logging::security::redact_ident(&target));
 
     Ok(format!("Legacy key set for {}", target))
 });

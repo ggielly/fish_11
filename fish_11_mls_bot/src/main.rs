@@ -250,6 +250,16 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
+#[cfg(debug_assertions)]
+pub fn redact_ident(ident: impl AsRef<str>) -> String {
+    ident.as_ref().to_string()
+}
+
+#[cfg(not(debug_assertions))]
+pub fn redact_ident(_ident: impl AsRef<str>) -> String {
+    "[redacted]".to_string()
+}
+
 // ── Logging ───────────────────────────────────────────────────────────────
 
 /// Initialize tracing logging with optional file output.

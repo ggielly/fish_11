@@ -48,7 +48,7 @@ pub async fn handle_irc_message(
                 if let Err(e) =
                     process_fcep2_line(client, store, config, source_nick, target, trimmed).await
                 {
-                    warn!("Error processing FCEP2 from {}: {}", source_nick, e);
+                    warn!("Error processing FCEP2 from {}: {}", crate::redact_ident(source_nick), e);
                 }
             }
         }
@@ -85,12 +85,12 @@ async fn deliver_pending_welcomes(
         }
         let envelope = format!("+FCEP2 W {} {}", welcome.group_id_hex, welcome.payload_b64);
         if let Err(e) = client.send_notice(nick, &envelope) {
-            error!("Failed to deliver Welcome to {}: {}", nick, e);
+            error!("Failed to deliver Welcome to {}: {}", crate::redact_ident(nick), e);
             return;
         }
     }
 
-    info!("Delivered {} stored Welcome(s) to {}", count, nick);
+    info!("Delivered {} stored Welcome(s) to {}", count, crate::redact_ident(nick));
 }
 
 /// Parse and route a `+FCEP2` line
@@ -133,7 +133,7 @@ async fn process_fcep2_line(
                 "Fragment {}/{} from {} buffered for reassembly",
                 index + 1,
                 count,
-                source_nick
+                crate::redact_ident(source_nick)
             ),
         }
         return Ok(());
@@ -192,7 +192,7 @@ async fn handle_standard_envelope(
         }
         Fcep2Type::Welcome => {
             store.store_welcome(target.to_string(), target_b64, payload_b64).await;
-            info!("Stored Welcome from {}", source_nick);
+            info!("Stored Welcome from {}", crate::redact_ident(source_nick));
         }
         Fcep2Type::Commit => {
             // §15.2 / §15.5: epoch MUST be extracted from the MLS Commit object
@@ -200,7 +200,7 @@ async fn handle_standard_envelope(
             let epoch = extract_epoch_from_raw_payload(&raw_payload).unwrap_or_else(|| {
                 warn!(
                     "Failed to extract epoch from Commit payload for group {}; using 0",
-                    target_b64
+                    crate::redact_ident(&target_b64)
                 );
                 0
             });
@@ -215,10 +215,10 @@ async fn handle_standard_envelope(
         Fcep2Type::Ack => {
             // §13.3: ACK for Welcome consumption : log but the Welcome was already
             // removed from the store upon JOIN delivery (get_pending_welcomes removes on read)
-            trace!("Received ACK from {}", source_nick);
+            trace!("Received ACK from {}", crate::redact_ident(source_nick));
         }
         Fcep2Type::Sync => {
-            trace!("Received Sync object for group {}", target_b64);
+            trace!("Received Sync object for group {}", crate::redact_ident(&target_b64));
         }
         Fcep2Type::Application | Fcep2Type::Proposal => {
             trace!("Relay pass-through for {:?} envelope", kind);
@@ -263,7 +263,7 @@ async fn handle_request(
                 // device_id_hex should be base64url; store already encodes it as URL_SAFE_NO_PAD
                 let resp = format!("+FCEP2 K {} {}", kp.device_id_b64, kp.payload_b64);
                 client.send_notice(source_nick, &resp)?;
-                info!("Served KeyPackage to {}", source_nick);
+                info!("Served KeyPackage to {}", crate::redact_ident(source_nick));
             } else {
                 // §9.2: NACK format: +FCEP2 X <request-id> <payload>
                 let err_resp = format!(
@@ -285,7 +285,7 @@ async fn handle_request(
                         format!("+FCEP2 S {} {}", commit.group_id_hex, commit.payload_b64);
                     client.send_notice(source_nick, &sync_line)?;
                 }
-                info!("Served {} sync commits to {}", commits.len(), source_nick);
+                info!("Served {} sync commits to {}", commits.len(), crate::redact_ident(source_nick));
             }
         }
         _ => {}

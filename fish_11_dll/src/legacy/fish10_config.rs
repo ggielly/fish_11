@@ -158,7 +158,7 @@ fn load_keys_from_blowfish_ini(
             current_section = Some(section_name.to_string());
 
             #[cfg(debug_assertions)]
-            log::debug!("LEGACY: Found section [{}]", section_name);
+            log::debug!("LEGACY: Found section [{}]", fish_11_core::logging::security::redact_ident(section_name));
 
             continue;
         }
@@ -192,12 +192,12 @@ fn load_keys_from_blowfish_ini(
                 keys.insert(normalized_target.clone(), key_bytes);
 
                 #[cfg(debug_assertions)]
-                log::debug!("LEGACY: Loaded key for '{}'", normalized_target);
+                log::debug!("LEGACY: Loaded key for '{}'", fish_11_core::logging::security::redact_ident(normalized_target));
             } else {
                 #[cfg(debug_assertions)]
                 log::warn!(
                     "LEGACY: Invalid key length for '{}' ({} bytes), skipping",
-                    target,
+                    fish_11_core::logging::security::redact_ident(target),
                     key_bytes.len()
                 );
             }
@@ -353,9 +353,9 @@ fn update_blowfish_ini_key(
 
     #[cfg(debug_assertions)]
     if let Some(_) = key {
-        log::debug!("LEGACY: Updated key for '{}' in {}", target, path_str);
+        log::debug!("LEGACY: Updated key for '{}' in {}", fish_11_core::logging::security::redact_ident(target), path_str);
     } else {
-        log::debug!("LEGACY: Removed key for '{}' from {}", target, path_str);
+        log::debug!("LEGACY: Removed key for '{}' from {}", fish_11_core::logging::security::redact_ident(target), path_str);
     }
 
     Ok(())
@@ -440,7 +440,7 @@ pub fn set_encrypt_topic_setting(
     })?;
 
     #[cfg(debug_assertions)]
-    log::debug!("LEGACY: Set encrypt_topic={} for {}", enabled, section_name);
+    log::debug!("LEGACY: Set encrypt_topic={} for {}", enabled, fish_11_core::logging::security::redact_ident(section_name));
 
     Ok(())
 }

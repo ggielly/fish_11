@@ -16,7 +16,7 @@ dll_function_identifier!(FiSH10_DelKey, data, {
     // Remove the key from the legacy key store
     legacy::fish10_key_management::remove_legacy_key(&target)?;
 
-    log_info!("FiSH10: successfully removed legacy key for '{}'", target);
+    log_info!("FiSH10: successfully removed legacy key for '{}'", fish_11_core::logging::security::redact_ident(&target));
 
     Ok(format!("legacy key deleted for {}", target))
 });

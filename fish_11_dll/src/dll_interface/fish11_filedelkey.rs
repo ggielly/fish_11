@@ -29,9 +29,9 @@ dll_function_identifier!(FiSH11_FileDelKey, data, {
     #[cfg(debug_assertions)]
     log::info!(
         "Key deletion requested for nickname/channel: {} on network: {} (original: {})",
-        nickname,
+        fish_11_core::logging::security::redact_ident(&nickname),
         network,
-        input_trimmed
+        fish_11_core::logging::security::redact_ident(input_trimmed)
     );
 
     config::delete_key(&nickname, Some(network))?;

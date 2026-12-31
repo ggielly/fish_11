@@ -93,7 +93,7 @@ impl IrcClient {
             self.config.server.address,
             self.config.server.port,
             self.config.server.use_tls,
-            self.config.server.nickname,
+            crate::redact_ident(&self.config.server.nickname),
         );
 
         let mut client = Client::from_config(irc_config)
@@ -103,9 +103,9 @@ impl IrcClient {
         client.identify().map_err(|e| anyhow!("Failed to identify on IRC: {}", e))?;
 
         info!(
-            "Connected to IRC as '{}'. Joining channels: {:?}",
-            client.current_nickname(),
-            self.config.server.channels
+            "Connected to IRC as '{}'. Joining {} channel(s)",
+            crate::redact_ident(client.current_nickname()),
+            self.config.server.channels.len()
         );
 
         *attempt = 0;

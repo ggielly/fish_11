@@ -95,7 +95,7 @@ pub async fn handle_irc_message(
     if let Err(e) =
         process_fcep2_line(client, store, bridge, config, &source_nick, &target, trimmed).await
     {
-        warn!("FCEP-2 processing error from {}: {}", source_nick, e);
+        warn!("FCEP-2 processing error from {}: {}", crate::redact_ident(source_nick), e);
     }
 }
 
@@ -124,14 +124,14 @@ async fn deliver_pending_welcomes(
                     ) {
                         let envelope = format!("+FCEP2 W {} {}", gid, payload);
                         if let Err(e) = client.send_notice(nick, &envelope) {
-                            error!("Failed to deliver Welcome to {}: {}", nick, e);
+                            error!("Failed to deliver Welcome to {}: {}", crate::redact_ident(nick), e);
                             return;
                         }
                     }
                 }
                 // Remove delivered welcomes
                 let _ = store.delete("welcomes", key.as_bytes()).await;
-                info!("Delivered {} Welcome(s) to {}", welcomes.len(), nick);
+                info!("Delivered {} Welcome(s) to {}", welcomes.len(), crate::redact_ident(nick));
             }
         }
         Ok(None) => {}
@@ -205,7 +205,7 @@ async fn process_fcep2_line(
                 store
                     .put("welcomes", key.as_bytes(), serde_json::to_vec(&welcomes)?.as_slice())
                     .await?;
-                info!("Stored Welcome for {} (group {})", source_nick, target_id);
+                info!("Stored Welcome for {} (group {})", crate::redact_ident(source_nick), target_id);
             }
             "C" => {
                 // §15.2: Commit logged for sync history
@@ -234,7 +234,7 @@ async fn process_fcep2_line(
                 debug!("Sync object received for group {}", target_id);
             }
             "X" => {
-                debug!("ACK from {} ({} bytes)", source_nick, payload.len());
+                debug!("ACK from {} ({} bytes)", crate::redact_ident(source_nick), payload.len());
             }
             _ => {}
         }
@@ -248,9 +248,9 @@ async fn process_fcep2_line(
                 // The response is for the requester named in target_id (parts[2])
                 let s_envelope = format!("+FCEP2 S {} {}", parts[2], resp_b64);
                 if let Err(e) = client.send_notice(source_nick, &s_envelope) {
-                    warn!("Failed to send sync response to {}: {}", source_nick, e);
+                    warn!("Failed to send sync response to {}: {}", crate::redact_ident(source_nick), e);
                 } else {
-                    info!("Relayed sync response (S envelope) to {}", source_nick);
+                    info!("Relayed sync response (S envelope) to {}", crate::redact_ident(source_nick));
                 }
             }
         }
@@ -390,7 +390,7 @@ async fn handle_request(
                         }
                     }
                 }
-                info!("Served {} sync commits to {} (group {})", count, source_nick, group_id_b64);
+                info!("Served {} sync commits to {} (group {})", count, crate::redact_ident(source_nick), group_id_b64);
                 return Ok(());
             }
 
@@ -438,7 +438,7 @@ async fn handle_request(
                         }
                     }
                 }
-                info!("Served {} sync commits to {}", count, source_nick);
+                info!("Served {} sync commits to {}", count, crate::redact_ident(source_nick));
             }
             Ok(())
         }
@@ -463,7 +463,7 @@ async fn handle_kp_request(
                 if let Some(payload_b64) = kp.get("payload").and_then(|v| v.as_str()) {
                     let resp = format!("+FCEP2 K {} {}", query, payload_b64);
                     client.send_notice(source_nick, &resp)?;
-                    info!("Served KeyPackage to {} for device {}", source_nick, query);
+                    info!("Served KeyPackage to {} for device {}", crate::redact_ident(source_nick), crate::redact_ident(query));
                     return Ok(());
                 }
             }

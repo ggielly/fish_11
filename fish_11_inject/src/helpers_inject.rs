@@ -40,6 +40,7 @@ unsafe fn unwrap_farproc(ptr: FARPROC) -> *const () {
 
 /// Initialize the logger
 pub fn init_logger() {
+    #[cfg(debug_assertions)]
     if std::env::var_os("FISH11_LOG_SENSITIVE").is_some() {
         crate::LOG_SENSITIVE_CONTENT.store(true, std::sync::atomic::Ordering::Relaxed);
     }

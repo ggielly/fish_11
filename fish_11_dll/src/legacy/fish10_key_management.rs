@@ -51,7 +51,7 @@ pub fn set_legacy_key(target: &str, key_input: &str) -> Result<(), DllError> {
         }
     }
 
-    log::info!("Set legacy key for '{}'", target);
+    log::info!("Set legacy key for '{}'", fish_11_core::logging::security::redact_ident(target));
     Ok(())
 }
 
@@ -93,14 +93,14 @@ pub fn remove_legacy_key(target: &str) -> Result<(), DllError> {
     }
 
     if removed_from_memory {
-        log::info!("FiSH10: Removed legacy key for '{}'", target);
+        log::info!("FiSH10: Removed legacy key for '{}'", fish_11_core::logging::security::redact_ident(target));
         Ok(())
     } else {
         // If not in legacy memory, check if it's in FiSH 11 store to provide a better message
         if crate::config::get_key(target, None).is_ok() || crate::config::has_channel_key(target) {
             log::info!(
                 "FiSH10: Key for '{}' not found in legacy store, but it exists in FiSH 11 store.",
-                target
+                fish_11_core::logging::security::redact_ident(target)
             );
             // We return Ok anyway because the "legacy" key is indeed "not there" (deleted or never existed)
             Ok(())

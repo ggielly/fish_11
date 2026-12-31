@@ -126,7 +126,7 @@ dll_function_identifier!(FiSH11_EncryptMsg, data, {
     // Format the result with the FiSH protocol prefix and return.
     let result = format!("{} {}", encryption_prefix, encrypted_base64);
 
-    log_info!("Successfully encrypted message for {}", nickname);
+    log_info!("Successfully encrypted message for {}", fish_11_core::logging::security::redact_ident(nickname));
 
     config::increment_encryption_counter();
 

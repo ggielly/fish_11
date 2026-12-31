@@ -136,7 +136,7 @@ impl Bot {
             b.password.as_deref(),
         )
         .await?;
-        self.logger.system(format!("connected to {}:{} as {}", b.server, b.port, client.nick));
+        self.logger.system(format!("connected to {}:{} as {}", b.server, b.port, crate::logging::redact_ident(&client.nick)));
         self.client = Some(client);
         let channels = self.cfg.bot.channels.clone();
         for ch in &channels {
@@ -184,7 +184,7 @@ impl Bot {
         // Cluster heartbeat + expiry.
         let expired = self.cluster.expire_peers();
         for nick in expired {
-            self.logger.system(format!("cluster peer timed out: {nick}"));
+            self.logger.system(format!("cluster peer timed out: {}", crate::logging::redact_ident(&nick)));
         }
         if self.cluster.enabled() && self.last_heartbeat.elapsed() >= Duration::from_secs(25) {
             self.last_heartbeat = Instant::now();
@@ -225,7 +225,7 @@ impl Bot {
             }
             "001" => {}
             "ERROR" => {
-                self.logger.system(format!("server error: {}", msg.params.join(" ")));
+                self.logger.system(format!("server error: {}", crate::logging::redact_ident(&msg.params.join(" "))));
             }
             "JOIN" => {
                 let chan = target.clone();
@@ -253,7 +253,7 @@ impl Bot {
                 self.remove_member(&target, &victim);
                 if victim.eq_ignore_ascii_case(&self.my_nick()) {
                     self.joined.retain(|c| !c.eq_ignore_ascii_case(&target));
-                    self.logger.system(format!("kicked from {target} by {nick}"));
+                    self.logger.system(format!("kicked from {} by {}", crate::logging::redact_ident(&target), crate::logging::redact_ident(&nick)));
                     if self.cfg.bot.auto_rejoin {
                         self.send_line(&format!("JOIN {target}")).await;
                     }
@@ -278,7 +278,7 @@ impl Bot {
                         m.nick = new_nick.clone();
                     }
                 }
-                self.logger.system(format!("nick change: {nick} -> {new_nick}"));
+                self.logger.system(format!("nick change: {} -> {}", crate::logging::redact_ident(&nick), crate::logging::redact_ident(&new_nick)));
             }
             "353" => {
                 // :server 353 me = #chan :@op +voice nick
@@ -352,7 +352,7 @@ impl Bot {
     }
 
     async fn on_self_join(&mut self, chan: &str) {
-        self.logger.system(format!("joined {chan}"));
+        self.logger.system(format!("joined {}", crate::logging::redact_ident(&chan)));
         if self.cfg.cluster.enabled {
             let my = self.my_nick();
             let frame = self.cluster.hello(&my).serialize();
@@ -394,7 +394,7 @@ impl Bot {
             && !text.starts_with("+FCEP2 ")
             && !text.starts_with("+FISHBOT ")
         {
-            self.logger.channel(target, format!("<{nick}> [message content redacted]"));
+            self.logger.channel(target, format!("<{}> [message content redacted]", crate::logging::redact_ident(&nick)));
         }
 
         // 1. Cluster frames.
@@ -407,7 +407,7 @@ impl Bot {
                         self.notice(&dest, &frame.serialize()).await;
                     }
                     ClusterAction::PeerVerified(peer) => {
-                        self.logger.system(format!("cluster peer verified: {peer}"));
+                        self.logger.system(format!("cluster peer verified: {}", crate::logging::redact_ident(&peer)));
                         if self.mls.is_some() {
                             let auto = self.cfg.fcep2.auto_channels.clone();
                             for ch in auto {
@@ -438,11 +438,14 @@ impl Bot {
                     match mls.store_remote_keypackage(target, nick, &kp_b64) {
                         Ok(dev) => {
                             self.logger.system(format!(
-                                "stored FCEP-2 KeyPackage for {nick} (device {dev}) in {target}"
+                                "stored FCEP-2 KeyPackage for {} (device {}) in {}",
+                                crate::logging::redact_ident(&nick),
+                                dev,
+                                crate::logging::redact_ident(&target)
                             ));
                         }
                         Err(e) => {
-                            self.logger.system(format!("invalid KeyPackage from {nick}: {e}"));
+                            self.logger.system(format!("invalid KeyPackage from {}: {e}", crate::logging::redact_ident(&nick)));
                             return;
                         }
                     }
@@ -457,7 +460,9 @@ impl Bot {
                         match mls.create_group_with_kps(target, &[kp_b64]) {
                             Ok((welcome_lines, _commit)) => {
                                 self.logger.system(format!(
-                                    "created FCEP-2 group for {target} with {nick}"
+                                    "created FCEP-2 group for {} with {}",
+                                    crate::logging::redact_ident(&target),
+                                    crate::logging::redact_ident(&nick)
                                 ));
                                 for line in welcome_lines {
                                     self.notice(target, &line).await;
@@ -482,7 +487,7 @@ impl Bot {
                         for ev in events {
                             match ev {
                                 MlsEvent::Decrypted { channel, sender, text } => {
-                                    self.logger.channel(&channel, format!("[{sender}] [message content redacted]"));
+                                    self.logger.channel(&channel, format!("[{}] [message content redacted]", crate::logging::redact_ident(&sender)));
                                     // Allow owners to run commands sent encrypted.
                                     let cp = self.cmd_prefix().to_string();
                                     if !cp.is_empty() && text.starts_with(&cp) {
@@ -499,17 +504,21 @@ impl Bot {
                                 }
                                 MlsEvent::Joined { channel, group_id_hex } => {
                                     self.logger.system(format!(
-                                        "joined FCEP-2 group in {channel} (gid {group_id_hex})"
+                                        "joined FCEP-2 group in {} (gid {group_id_hex})",
+                                        crate::logging::redact_ident(&channel)
                                     ));
                                 }
                                 MlsEvent::Commit { channel, epoch } => {
                                     self.logger.system(format!(
-                                        "FCEP-2 commit applied in {channel}: epoch {epoch}"
+                                        "FCEP-2 commit applied in {}: epoch {epoch}",
+                                        crate::logging::redact_ident(&channel)
                                     ));
                                 }
                                 MlsEvent::Proposal { channel, sender } => {
                                     self.logger.system(format!(
-                                        "FCEP-2 proposal from {sender} in {channel}"
+                                        "FCEP-2 proposal from {} in {}",
+                                        crate::logging::redact_ident(&sender),
+                                        crate::logging::redact_ident(&channel)
                                     ));
                                 }
                                 MlsEvent::FragmentWait { .. }
@@ -518,7 +527,7 @@ impl Bot {
                             }
                         }
                     }
-                    Err(e) => self.logger.system(format!("FCEP-2 error in {target}: {e}")),
+                    Err(e) => self.logger.system(format!("FCEP-2 error in {}: {e}", crate::logging::redact_ident(&target))),
                 }
             }
             return;
@@ -759,10 +768,10 @@ impl Bot {
             for line in lines {
                 self.privmsg(chan, &line).await;
             }
-            self.logger.channel(chan, format!("<{}> [message content redacted] (encrypted)", self.my_nick()));
+            self.logger.channel(chan, format!("<{}> [message content redacted] (encrypted)", crate::logging::redact_ident(&self.my_nick())));
         } else {
             self.privmsg(chan, text).await;
-            self.logger.channel(chan, format!("<{}> [message content redacted]", self.my_nick()));
+            self.logger.channel(chan, format!("<{}> [message content redacted]", crate::logging::redact_ident(&self.my_nick())));
         }
     }
 

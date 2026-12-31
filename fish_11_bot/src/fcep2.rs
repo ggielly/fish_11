@@ -246,7 +246,7 @@ impl MlsManager {
                     );
                 }
                 Ok(None) => {}
-                Err(e) => return Err(format!("load MLS group for {channel}: {e:?}")),
+                Err(e) => return Err(format!("load MLS group failed: {e:?}")),
             }
         }
 
@@ -404,7 +404,7 @@ impl MlsManager {
         let provider = &self.provider;
         let signer = &self.signer;
         let gs =
-            self.groups.get_mut(channel).ok_or_else(|| format!("no FCEP-2 group for {channel}"))?;
+            self.groups.get_mut(channel).ok_or_else(|| "no FCEP-2 group for channel".to_string())?;
         let (welcome, commit, _mode) =
             group::add_member(&mut gs.group, &GroupMode::Active, provider, signer, &[kp])
                 .map_err(|e| format!("add member: {e}"))?;
@@ -439,7 +439,7 @@ impl MlsManager {
         let provider = &self.provider;
         let signer = &self.signer;
         let gs =
-            self.groups.get_mut(channel).ok_or_else(|| format!("no FCEP-2 group for {channel}"))?;
+            self.groups.get_mut(channel).ok_or_else(|| "no FCEP-2 group for channel".to_string())?;
         let mut leaf: Option<LeafNodeIndex> = None;
         for member in gs.group.members() {
             let id = String::from_utf8_lossy(member.credential.serialized_content()).to_string();
@@ -449,7 +449,7 @@ impl MlsManager {
             }
         }
         let idx =
-            leaf.ok_or_else(|| format!("device {device_hex} is not a member of {channel}"))?;
+            leaf.ok_or_else(|| "device is not a member of channel".to_string())?;
         let (commit, _mode) =
             group::remove_member(&mut gs.group, &GroupMode::Active, provider, signer, idx)
                 .map_err(|e| format!("remove member: {e}"))?;
@@ -466,7 +466,7 @@ impl MlsManager {
         let provider = &self.provider;
         let signer = &self.signer;
         let gs =
-            self.groups.get_mut(channel).ok_or_else(|| format!("no FCEP-2 group for {channel}"))?;
+            self.groups.get_mut(channel).ok_or_else(|| "no FCEP-2 group for channel".to_string())?;
         let msg = group::send_message(&mut gs.group, &gs.mode, provider, signer, text.as_bytes())
             .map_err(|e| format!("encrypt: {e}"))?;
         let gid = gs.group.group_id().as_slice().to_vec();
@@ -484,7 +484,7 @@ impl MlsManager {
     /// Build a sync request line (NOTICE).
     pub fn sync_request(&mut self, channel: &str) -> Result<Vec<String>, String> {
         let gs =
-            self.groups.get(channel).ok_or_else(|| format!("no FCEP-2 group for {channel}"))?;
+            self.groups.get(channel).ok_or_else(|| "no FCEP-2 group for channel".to_string())?;
         let payload = format!("{}:{}", channel, gs.group.epoch().as_u64()).into_bytes();
         let gid = gs.group.group_id().as_slice().to_vec();
         let lines =
@@ -570,7 +570,7 @@ impl MlsManager {
                 let gs = self
                     .groups
                     .get_mut(target)
-                    .ok_or_else(|| format!("no FCEP-2 group for {target}"))?;
+                    .ok_or_else(|| "no FCEP-2 group for target".to_string())?;
                 let mls_in =
                     keypackage::deserialize_mls_message(&payload).map_err(|e| e.to_string())?;
                 let processed = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

@@ -238,7 +238,7 @@ fn attempt_encryption(line: &str, network_name: Option<&str>) -> Option<String> 
         (&cmd_part[6..], true)
     } else {
         #[cfg(debug_assertions)]
-        log_warn!("Engine: could not extract target from command part: {}", cmd_part);
+        log_warn!("Engine: could not extract target from command part");
         return None;
     };
 
@@ -264,7 +264,7 @@ fn attempt_encryption(line: &str, network_name: Option<&str>) -> Option<String> 
             let key_array: &[u8; 32] = match key.as_slice().try_into() {
                 Ok(arr) => arr,
                 Err(_) => {
-                    log_error!("Engine: invalid key length for topic on channel '{}'", target);
+                    log_error!("Engine: invalid key length for topic on channel '{}'", fish_11_core::logging::security::redact_ident(target));
                     return None;
                 }
             };
@@ -276,7 +276,7 @@ fn attempt_encryption(line: &str, network_name: Option<&str>) -> Option<String> 
                     Err(e) => {
                         log_error!(
                             "Engine: topic encryption failed for channel '{}': {}",
-                            target,
+                            fish_11_core::logging::security::redact_ident(target),
                             e
                         );
                         return None;
@@ -294,7 +294,7 @@ fn attempt_encryption(line: &str, network_name: Option<&str>) -> Option<String> 
                     Err(e) => {
                         log_error!(
                             "Engine: legacy topic encryption failed for '{}': {}",
-                            target,
+                            fish_11_core::logging::security::redact_ident(target),
                             e
                         );
                         return None;
@@ -316,7 +316,7 @@ fn attempt_encryption(line: &str, network_name: Option<&str>) -> Option<String> 
             let key = match crate::config::get_manual_channel_key(target) {
                 Ok(key) => zeroize::Zeroizing::new(key),
                 Err(e) => {
-                    log_error!("Engine: failed to get manual channel key for '{}': {}", target, e);
+                    log_error!("Engine: failed to get manual channel key for '{}': {}", fish_11_core::logging::security::redact_ident(target), e);
                     return None;
                 }
             };
@@ -335,7 +335,7 @@ fn attempt_encryption(line: &str, network_name: Option<&str>) -> Option<String> 
                 Err(e) => {
                     log_error!(
                         "Engine: channel encryption failed for '{}' (manual key): {}",
-                        target,
+                        fish_11_core::logging::security::redact_ident(target),
                         e
                     );
                     return None;
@@ -356,7 +356,7 @@ fn attempt_encryption(line: &str, network_name: Option<&str>) -> Option<String> 
                     (encrypted_b64, false)
                 }
                 Err(e) => {
-                    log_error!("Engine: channel encryption failed for '{}': {}", target, e);
+                    log_error!("Engine: channel encryption failed for '{}': {}", fish_11_core::logging::security::redact_ident(target), e);
                     return None;
                 }
             }
@@ -373,7 +373,7 @@ fn attempt_encryption(line: &str, network_name: Option<&str>) -> Option<String> 
                 Err(e) => {
                     log_error!(
                         "Engine: legacy channel message encryption failed for '{}': {}",
-                        target,
+                        fish_11_core::logging::security::redact_ident(target),
                         e
                     );
                     return None;
@@ -394,7 +394,7 @@ fn attempt_encryption(line: &str, network_name: Option<&str>) -> Option<String> 
             let key_array: &[u8; 32] = match key.as_slice().try_into() {
                 Ok(arr) => arr,
                 Err(_) => {
-                    log_error!("Engine: invalid key length for target '{}'", target);
+                    log_error!("Engine: invalid key length for target '{}'", fish_11_core::logging::security::redact_ident(target));
                     return None;
                 }
             };
@@ -413,7 +413,7 @@ fn attempt_encryption(line: &str, network_name: Option<&str>) -> Option<String> 
                     enc
                 }
                 Err(e) => {
-                    log_error!("Engine: encryption failed for target '{}': {}", target, e);
+                    log_error!("Engine: encryption failed for target '{}': {}", fish_11_core::logging::security::redact_ident(target), e);
                     return None;
                 }
             };
@@ -428,7 +428,7 @@ fn attempt_encryption(line: &str, network_name: Option<&str>) -> Option<String> 
                 Err(e) => {
                     log_error!(
                         "Engine: legacy private message encryption failed for '{}': {}",
-                        target,
+                        fish_11_core::logging::security::redact_ident(target),
                         e
                     );
                     return None;
@@ -456,7 +456,7 @@ fn attempt_encryption(line: &str, network_name: Option<&str>) -> Option<String> 
     };
 
     #[cfg(debug_assertions)]
-    log_info!("Engine: successfully encrypted {} to '{}'", msg_type, target);
+    log_info!("Engine: successfully encrypted {} to '{}'", msg_type, fish_11_core::logging::security::redact_ident(target));
 
     // Metrics are updated here, outside any CONFIG critical section.
     if !used_legacy {
@@ -535,7 +535,7 @@ fn attempt_decryption(line: &str, network: Option<&str>) -> Option<String> {
 
                 log_info!(
                     "Engine: successfully decrypted FCEP topic for channel '{}'",
-                    key_identifier
+                    fish_11_core::logging::security::redact_ident(key_identifier)
                 );
                 crate::config::increment_decryption_counter();
                 let prefix_and_command = &line[..msg_index];
@@ -551,7 +551,7 @@ fn attempt_decryption(line: &str, network: Option<&str>) -> Option<String> {
                         Ok(decrypted) => {
                             log_info!(
                                 "Engine: successfully decrypted legacy topic for channel '{}'",
-                                key_identifier
+                                fish_11_core::logging::security::redact_ident(key_identifier)
                             );
                             let prefix_and_command = &line[..msg_index];
                             return Some(format!("{} :{}\r\n", prefix_and_command, decrypted));
@@ -559,7 +559,7 @@ fn attempt_decryption(line: &str, network: Option<&str>) -> Option<String> {
                         Err(e) => {
                             log_error!(
                                 "Engine: legacy topic decryption failed for channel '{}': {}",
-                                key_identifier,
+                                fish_11_core::logging::security::redact_ident(key_identifier),
                                 e
                             );
                             return None;
@@ -621,7 +621,7 @@ fn attempt_decryption(line: &str, network: Option<&str>) -> Option<String> {
 
                 log_info!(
                     "Engine: successfully decrypted incoming FCEP topic for channel '{}'",
-                    key_identifier
+                    fish_11_core::logging::security::redact_ident(key_identifier)
                 );
                 crate::config::increment_decryption_counter();
                 let prefix_and_command = &line[..msg_index];
@@ -637,7 +637,7 @@ fn attempt_decryption(line: &str, network: Option<&str>) -> Option<String> {
                         Ok(decrypted) => {
                             log_info!(
                                 "Engine: successfully decrypted incoming legacy topic for channel '{}'",
-                                key_identifier
+                                fish_11_core::logging::security::redact_ident(key_identifier)
                             );
                             let prefix_and_command = &line[..msg_index];
                             return Some(format!("{} :{}\r\n", prefix_and_command, decrypted));
@@ -645,7 +645,7 @@ fn attempt_decryption(line: &str, network: Option<&str>) -> Option<String> {
                         Err(e) => {
                             log_error!(
                                 "Engine: incoming legacy topic decryption failed for channel '{}': {}",
-                                key_identifier,
+                                fish_11_core::logging::security::redact_ident(key_identifier),
                                 e
                             );
                             return None;
@@ -730,7 +730,7 @@ fn attempt_decryption(line: &str, network: Option<&str>) -> Option<String> {
                         #[cfg(debug_assertions)]
                         log_info!(
                             "Engine: successfully decrypted legacy message from '{}'",
-                            sender
+                            fish_11_core::logging::security::redact_ident(sender)
                         );
                         let prefix_and_command = &line[..msg_index];
                         return Some(format!("{} :{}\r\n", prefix_and_command, decrypted));
@@ -738,7 +738,7 @@ fn attempt_decryption(line: &str, network: Option<&str>) -> Option<String> {
                     Err(e) => {
                         log_error!(
                             "Engine: legacy decryption failed for sender '{}': {}",
-                            sender,
+                            fish_11_core::logging::security::redact_ident(sender),
                             e
                         );
                         return None;
@@ -831,7 +831,7 @@ fn attempt_decryption(line: &str, network: Option<&str>) -> Option<String> {
                 Err(e) => {
                     log_error!(
                         "Engine: failed to get manual channel key for '{}': {}",
-                        key_identifier,
+                        fish_11_core::logging::security::redact_ident(key_identifier),
                         e
                     );
                     return None;
@@ -843,7 +843,7 @@ fn attempt_decryption(line: &str, network: Option<&str>) -> Option<String> {
                 Err(e) => {
                     log_error!(
                         "Engine: decryption failed for channel '{}' (manual key): {}",
-                        key_identifier,
+                        fish_11_core::logging::security::redact_ident(key_identifier),
                         e
                     );
                     return None;
@@ -856,7 +856,7 @@ fn attempt_decryption(line: &str, network: Option<&str>) -> Option<String> {
                     Ok(k) => k,
                     Err(e) => {
                         #[cfg(debug_assertions)]
-                        log_warn!("Engine: no key found for '{}': {}", key_identifier, e);
+                        log_warn!("Engine: no key found for '{}': {}", fish_11_core::logging::security::redact_ident(key_identifier), e);
                         return None;
                     }
                 },
@@ -865,7 +865,7 @@ fn attempt_decryption(line: &str, network: Option<&str>) -> Option<String> {
             let key_array: &[u8; 32] = match key.as_slice().try_into() {
                 Ok(arr) => arr,
                 Err(_) => {
-                    log_error!("Engine: invalid key length for identifier '{}'", key_identifier);
+                    log_error!("Engine: invalid key length for identifier '{}'", fish_11_core::logging::security::redact_ident(key_identifier));
                     return None;
                 }
             };
@@ -873,7 +873,7 @@ fn attempt_decryption(line: &str, network: Option<&str>) -> Option<String> {
             match decrypt_message(key_array, encrypted_data, Some(key_identifier.as_bytes())) {
                 Ok(msg) => msg,
                 Err(e) => {
-                    log_error!("Engine: decryption failed for sender '{}': {}", sender, e);
+                    log_error!("Engine: decryption failed for sender '{}': {}", fish_11_core::logging::security::redact_ident(sender), e);
                     return None;
                 }
             }
@@ -883,7 +883,7 @@ fn attempt_decryption(line: &str, network: Option<&str>) -> Option<String> {
             Ok(k) => k,
             Err(e) => {
                 #[cfg(debug_assertions)]
-                log_warn!("Engine: no key found for '{}': {}", key_identifier, e);
+                log_warn!("Engine: no key found for '{}': {}", fish_11_core::logging::security::redact_ident(key_identifier), e);
                 return None;
             }
         };
@@ -891,7 +891,7 @@ fn attempt_decryption(line: &str, network: Option<&str>) -> Option<String> {
         let key_array: &[u8; 32] = match key.as_slice().try_into() {
             Ok(arr) => arr,
             Err(_) => {
-                log_error!("Engine: invalid key length for identifier '{}'", key_identifier);
+                log_error!("Engine: invalid key length for identifier '{}'", fish_11_core::logging::security::redact_ident(key_identifier));
                 return None;
             }
         };
@@ -899,14 +899,14 @@ fn attempt_decryption(line: &str, network: Option<&str>) -> Option<String> {
         match decrypt_message(key_array, encrypted_data, None) {
             Ok(msg) => msg,
             Err(e) => {
-                log_error!("Engine: decryption failed for sender '{}': {}", sender, e);
+                log_error!("Engine: decryption failed for sender '{}': {}", fish_11_core::logging::security::redact_ident(sender), e);
                 return None;
             }
         }
     };
 
     #[cfg(debug_assertions)]
-    log_info!("Engine: successfully decrypted {} byte message from '{}'", decrypted.len(), sender);
+    log_info!("Engine: successfully decrypted {} byte message from '{}'", decrypted.len(), fish_11_core::logging::security::redact_ident(sender));
 
     // Metrics are updated here, outside any CONFIG critical section.
     crate::config::increment_decryption_counter();

@@ -77,6 +77,16 @@ enum Commands {
     },
 }
 
+#[cfg(debug_assertions)]
+pub fn redact_ident(ident: impl AsRef<str>) -> String {
+    ident.as_ref().to_string()
+}
+
+#[cfg(not(debug_assertions))]
+pub fn redact_ident(_ident: impl AsRef<str>) -> String {
+    "[redacted]".to_string()
+}
+
 /// Initialize tracing logging and return an optional guard that must be kept alive
 /// for the lifetime of the process (if writing to a file).
 fn init_logging(
@@ -332,7 +342,7 @@ async fn connect_and_listen(
         app_config.server.address,
         app_config.server.port,
         app_config.server.use_tls,
-        app_config.server.nickname,
+        crate::redact_ident(&app_config.server.nickname),
         if insecure { " (insecure mode)" } else { "" }
     );
 

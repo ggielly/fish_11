@@ -1,6 +1,35 @@
 use lazy_static::lazy_static;
 use regex::Regex;
 
+/// Redact a nickname or channel name from logs.
+///
+/// In debug builds the identifier is kept for troubleshooting; release builds
+/// replace it before it reaches any log sink.
+#[cfg(debug_assertions)]
+pub fn redact_ident(ident: impl AsRef<str>) -> String {
+    ident.as_ref().to_string()
+}
+
+#[cfg(not(debug_assertions))]
+pub fn redact_ident(_ident: impl AsRef<str>) -> String {
+    "[redacted]".to_string()
+}
+
+/// Release-only defense in depth: remove IRC channel tokens from a message.
+#[cfg(not(debug_assertions))]
+pub fn mask_release_channels(input: &str) -> String {
+    lazy_static! {
+        static ref CHANNEL_PATTERN: Regex =
+            Regex::new(r#"(^|[\s'\"(\[{,;])[#&][^\s'\")\]},;]+"#).unwrap();
+    }
+    CHANNEL_PATTERN.replace_all(input, "${1}[redacted]").to_string()
+}
+
+#[cfg(debug_assertions)]
+pub fn mask_release_channels(input: &str) -> String {
+    input.to_string()
+}
+
 /// Masks sensitive information in log messages
 pub fn mask_sensitive_data(input: &str) -> String {
     // Use a single buffer to avoid multiple allocations

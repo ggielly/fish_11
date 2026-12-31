@@ -9,6 +9,19 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use chrono::Local;
+#[cfg(not(debug_assertions))]
+use sha2::{Digest, Sha256};
+
+#[cfg(debug_assertions)]
+pub fn redact_ident(ident: impl AsRef<str>) -> String {
+    ident.as_ref().to_string()
+}
+
+#[cfg(not(debug_assertions))]
+pub fn redact_ident(_ident: impl AsRef<str>) -> String {
+    "[redacted]".to_string()
+}
+
 
 pub struct Logger {
     dir: PathBuf,
@@ -70,16 +83,34 @@ impl Logger {
     /// Channel message or event.
     pub fn channel(&self, channel: &str, message: impl AsRef<str>) {
         let (_, day) = Self::timestamp();
-        let safe = sanitize(channel);
-        self.append(&format!("channel-{safe}-{day}.log"), message.as_ref());
+        self.append(&format!("channel-{}-{day}.log", channel_log_id(channel)), message.as_ref());
     }
 }
 
+fn channel_log_id(channel: &str) -> String {
+    #[cfg(debug_assertions)]
+    {
+        sanitize(channel)
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        let digest = Sha256::digest(channel.as_bytes());
+        digest.iter().take(8).map(|b| format!("{:02x}", b)).collect()
+    }
+}
+
+#[cfg(debug_assertions)]
 fn sanitize(name: &str) -> String {
     name.trim_start_matches(['#', '&'])
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
         .collect()
+}
+
+#[cfg(not(debug_assertions))]
+fn sanitize(name: &str) -> String {
+    let _ = name;
+    String::new()
 }
 
 /// Read the last `n` lines of a file (helper for `.logs` command / tests).

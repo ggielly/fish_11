@@ -98,8 +98,15 @@ pub(crate) fn sensitive_logging_enabled() -> bool {
 /// Log a message only when sensitive-content logging is explicitly enabled.
 macro_rules! log_sensitive {
     ($level:ident, $($arg:tt)*) => {
-        if $crate::sensitive_logging_enabled() {
-            log::$level!($($arg)*);
+        #[cfg(debug_assertions)]
+        {
+            if $crate::sensitive_logging_enabled() {
+                log::$level!($($arg)*);
+            }
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            let _ = format_args!($($arg)*);
         }
     };
 }
