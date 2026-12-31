@@ -1,3 +1,4 @@
+use rand::Rng;
 // Master Key Core - Primary key that protects all other keys
 
 use std::fmt;
@@ -5,8 +6,6 @@ use std::sync::{Arc, Mutex};
 
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key};
-use rand::RngCore;
-use rand::rngs::OsRng;
 use zeroize::Zeroize;
 
 /// Primary Master Key - protects all other keys in the system
@@ -84,7 +83,7 @@ impl MasterKey {
     /// Generate a random nonce for encryption using the OS CSPRNG
     fn generate_nonce(&self) -> [u8; 12] {
         let mut nonce = [0u8; 12];
-        OsRng.fill_bytes(&mut nonce);
+        rand::rng().fill_bytes(&mut nonce);
         nonce
     }
 

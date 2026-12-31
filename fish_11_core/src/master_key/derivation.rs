@@ -7,8 +7,7 @@ use argon2::{Algorithm, Argon2, Params, Version};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD_NO_PAD;
 use hkdf::Hkdf;
-use rand::RngCore;
-use rand::rngs::OsRng;
+use rand::Rng;
 use sha2::Sha256;
 
 /// Prefix for all HKDF contexts to ensure separation from other applications
@@ -36,7 +35,7 @@ pub fn derive_master_key_with_salt(
         (bytes, s.to_string())
     } else {
         let mut bytes = [0u8; 16];
-        OsRng.fill_bytes(&mut bytes);
+        rand::rng().fill_bytes(&mut bytes);
         let encoded = STANDARD_NO_PAD.encode(bytes);
         (bytes.to_vec(), encoded)
     };

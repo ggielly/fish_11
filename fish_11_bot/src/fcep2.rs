@@ -21,7 +21,7 @@ use fish_11_mls::storage::{SqliteOpenMlsProvider, StorageKeys};
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_traits::OpenMlsProvider;
-use rand::RngCore;
+use rand::Rng;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tls_codec::Deserialize as TlsDeserialize;
@@ -75,10 +75,10 @@ fn key_from_secret(secret: &str) -> [u8; 32] {
 
 fn seal(key: &[u8; 32], plaintext: &[u8]) -> Result<Vec<u8>, String> {
     let mut nonce_bytes = [0u8; DEVICE_NONCE];
-    rand::thread_rng().fill_bytes(&mut nonce_bytes);
-    let cipher = ChaCha20Poly1305::new(Key::from_slice(key));
+    rand::rng().fill_bytes(&mut nonce_bytes);
+    let cipher = ChaCha20Poly1305::new(&Key::from(*key));
     let ct = cipher
-        .encrypt(Nonce::from_slice(&nonce_bytes), plaintext)
+        .encrypt(&Nonce::from(nonce_bytes), plaintext)
         .map_err(|_| "device encryption failed".to_string())?;
     let mut out = DEVICE_MAGIC.to_vec();
     out.extend_from_slice(&nonce_bytes);
@@ -93,9 +93,9 @@ fn open(key: &[u8; 32], data: &[u8]) -> Result<Vec<u8>, String> {
     }
     let nonce = &data[DEVICE_MAGIC.len()..DEVICE_MAGIC.len() + DEVICE_NONCE];
     let ct = &data[DEVICE_MAGIC.len() + DEVICE_NONCE..];
-    let cipher = ChaCha20Poly1305::new(Key::from_slice(key));
+    let cipher = ChaCha20Poly1305::new(&Key::from(*key));
     cipher
-        .decrypt(Nonce::from_slice(nonce), ct)
+        .decrypt(&Nonce::try_from(nonce).expect("12-byte nonce"), ct)
         .map_err(|_| "device file cannot be decrypted with fcep2.data_key".to_string())
 }
 
@@ -114,7 +114,7 @@ pub fn hex32(bytes: &[u8; 32]) -> String {
 
 fn random16() -> [u8; 16] {
     let mut id = [0u8; 16];
-    rand::thread_rng().fill_bytes(&mut id);
+    rand::rng().fill_bytes(&mut id);
     id
 }
 

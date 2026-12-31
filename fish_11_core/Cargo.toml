@@ -16,14 +16,14 @@ regex = "1.11.1"
 log = { version = "0.4", features = ["std"] }
 chrono = { version = "0.4", features = ["serde"] }
 lazy_static = "1.4"
-rand = "0.8.7"
+rand = "0.10.5"
 scopeguard = "1.2.0"
 argon2 = "0.6.0"
 chacha20poly1305 = "0.11.0"
 hkdf = "0.13.0"
 # Must match hkdf 0.12 / digest 0.10 (see Hkdf::<Sha256>); sha2 0.11 pulls digest 0.11 and breaks HKDF.
 sha2 = "0.11.3"
-secrecy = "0.8"
+secrecy = "0.10.3"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 zeroize = "1.8"

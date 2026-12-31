@@ -19,8 +19,8 @@ futures = "0.3"
 # CLI argument parsing
 clap = { version = "4", features = ["derive"] }
 
-# TOML configuration (same version as fish_11_relay: 0.8)
-toml = "0.8"
+# TOML configuration (same version as fish_11_relay)
+toml = "1.2.3"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 
@@ -31,13 +31,13 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 # Error handling
 anyhow = "1.0"
 hex = "0.4"
-base64 = "0.22"
+base64 = "0.23.1"
 
 # DLL loading (same as fish_11_relay)
-libloading = "0.8"
+libloading = "0.9.1"
 
 # Random (for nonce generation in database encryption)
-rand = "0.8.7"
+rand = "0.10.5"
 
 # File logging (same as fish_11_relay)
 tracing-appender = "0.2"
@@ -49,7 +49,7 @@ fish_11 = { path = "../fish_11_dll", optional = true }
 sled = "0.34"
 
 # Encryption for database at-rest (already used in fish_11_dll)
-chacha20poly1305 = "0.10.1"
+chacha20poly1305 = "0.11.0"
 hkdf = "0.13"
 sha2 = "0.11"
 
@@ -67,7 +67,7 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 # Windows-specific: Named pipe or event for daemon signal
-windows = { version = "0.62.2", features = [
+windows = { version = "0.101.0", features = [
     "Win32_Foundation",
     "Win32_Networking_WinSock",
     "Win32_System_Threading",

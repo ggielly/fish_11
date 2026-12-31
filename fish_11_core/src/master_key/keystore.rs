@@ -14,6 +14,7 @@
 //! that cannot be decrypted or parsed, are rejected. Plaintext keystores are never
 //! accepted.
 
+use rand::Rng;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -23,8 +24,6 @@ use base64::engine::general_purpose;
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use ini::Ini;
-use rand::RngCore;
-use rand::rngs::OsRng;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
@@ -105,7 +104,7 @@ impl Keystore {
     /// Create a new keystore with a random salt
     pub fn new() -> Self {
         let mut salt_bytes = [0u8; 32];
-        OsRng.fill_bytes(&mut salt_bytes);
+        rand::rng().fill_bytes(&mut salt_bytes);
         let salt = general_purpose::STANDARD.encode(&salt_bytes);
 
         Self {
@@ -256,9 +255,9 @@ impl Keystore {
         let ini_string = self.to_ini_string()?;
 
         let mut salt = [0u8; KEYSTORE_SALT_LEN];
-        OsRng.fill_bytes(&mut salt);
+        rand::rng().fill_bytes(&mut salt);
         let mut nonce_bytes = [0u8; KEYSTORE_NONCE_LEN];
-        OsRng.fill_bytes(&mut nonce_bytes);
+        rand::rng().fill_bytes(&mut nonce_bytes);
 
         let mut key = Self::derive_keystore_key(password, &salt)?;
         let cipher = ChaCha20Poly1305::new(&Key::from(key));

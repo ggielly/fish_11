@@ -88,9 +88,9 @@ pub struct LoggingConfig {
 
 /// Generate a cryptographically random 32-byte key as a hex string.
 fn generate_random_key_hex() -> String {
-    use rand::RngCore;
+    use rand::Rng;
     let mut key = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut key);
+    rand::rng().fill_bytes(&mut key);
     hex::encode(key)
 }
 

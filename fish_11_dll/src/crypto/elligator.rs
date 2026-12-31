@@ -9,8 +9,7 @@
 //! Diffie-Hellman computation and into the stored key.
 
 use elligator2::{from_representative, to_representative};
-use rand::RngCore;
-use rand::rngs::OsRng;
+use rand::Rng;
 
 /// Prefix used on the wire for an Elligator2-encoded public key.
 pub const ELLIGATOR_PREFIX: &str = "X25519_ES:";
@@ -21,7 +20,7 @@ pub const ELLIGATOR_PREFIX: &str = "X25519_ES:";
 /// Callers should then fall back to the regular X25519 encoding.
 pub fn encode_public_key(point: &[u8; 32]) -> Option<[u8; 32]> {
     let mut tweak = [0u8; 1];
-    OsRng.fill_bytes(&mut tweak);
+    rand::rng().fill_bytes(&mut tweak);
     to_representative(point, tweak[0])
 }
 

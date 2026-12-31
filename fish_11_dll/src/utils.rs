@@ -6,7 +6,6 @@ use std::ffi::{CString, c_char};
 
 use base64::{self, Engine};
 use rand::Rng;
-use rand::rngs::OsRng;
 
 /// Checks if there is an established TCP connection owned by the current process.
 ///
@@ -219,9 +218,9 @@ pub fn base64_decode(s: &str) -> Result<Vec<u8>, crate::error::FishError> {
 
 /// Generate random bytes
 pub fn generate_random_bytes(len: usize) -> Vec<u8> {
-    let mut rng = OsRng;
+    let mut rng = rand::rng();
     let mut bytes = vec![0u8; len];
-    rng.fill(&mut bytes[..]);
+    rng.fill_bytes(&mut bytes[..]);
     bytes
 }
 

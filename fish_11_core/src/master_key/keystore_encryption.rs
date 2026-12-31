@@ -8,12 +8,11 @@
 //! The previous hostname/username/cwd-derived "system key" has been removed: it
 //! was not secret and provided no real protection.
 
+use rand::Rng;
 use std::path::Path;
 
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
-use rand::RngCore;
-use rand::rngs::OsRng;
 
 use crate::master_key::keystore::Keystore;
 
@@ -25,7 +24,7 @@ pub fn encrypt_keystore_data(
     key: &[u8; 32],
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let mut nonce_bytes = [0u8; 12];
-    OsRng.fill_bytes(&mut nonce_bytes);
+    rand::rng().fill_bytes(&mut nonce_bytes);
     let nonce = Nonce::from(nonce_bytes);
 
     let cipher = ChaCha20Poly1305::new(&Key::from(*key));

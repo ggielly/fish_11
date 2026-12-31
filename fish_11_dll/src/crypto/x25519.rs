@@ -12,7 +12,7 @@ use std::any::Any;
 use chrono::{DateTime, Duration, Utc};
 use hkdf::Hkdf;
 use log::warn;
-use secrecy::{ExposeSecret, Secret};
+use secrecy::{ExposeSecret, SecretBox};
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
 use x25519_dalek::{PublicKey, StaticSecret};
@@ -24,7 +24,7 @@ use crate::utils::{base64_decode, base64_encode};
 #[derive(Debug)]
 /// Represents a key pair for Curve25519 key exchange
 pub struct X25519KeyPair {
-    pub private_key: Secret<[u8; 32]>,
+    pub private_key: SecretBox<[u8; 32]>,
     pub public_key: [u8; 32],
     pub creation_time: DateTime<Utc>,
     /// Uniform-looking encoding of `public_key`, when the point is
@@ -61,7 +61,7 @@ pub fn generate_keypair() -> X25519KeyPair {
     {
         log_audit("Generated new keypair (Elligator2-representable)");
         return X25519KeyPair {
-            private_key: Secret::new(*hidden.secret_bytes()),
+            private_key: SecretBox::new(Box::new(*hidden.secret_bytes())),
             public_key: *hidden.point(),
             creation_time: Utc::now(),
             representative: Some(*hidden.representative()),
@@ -74,7 +74,7 @@ pub fn generate_keypair() -> X25519KeyPair {
     let public = PublicKey::from(&secret);
 
     let private_bytes = secret.to_bytes();
-    let private_secret = Secret::new(private_bytes);
+    let private_secret = SecretBox::new(Box::new(private_bytes));
 
     // Log key generation (audit trail)
     log_audit("Generated new keypair");
@@ -138,7 +138,7 @@ impl KeyExchange for X25519KeyExchange {
 /// # Returns
 /// A 32-byte symmetric encryption key or an error if the public key is invalid.
 pub fn compute_shared_secret(
-    our_private: &Secret<[u8; 32]>,
+    our_private: &SecretBox<[u8; 32]>,
     their_public: &[u8; 32],
 ) -> Result<[u8; 32]> {
     // Validate the public key first

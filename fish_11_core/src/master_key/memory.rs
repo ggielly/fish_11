@@ -7,14 +7,14 @@
 //! their contents when dropped, preventing sensitive information from
 //! remaining in memory after use.
 
-use secrecy::{ExposeSecret, Secret};
+use secrecy::{ExposeSecret, SecretSlice, SecretString};
 
 /// Maximum size for secure allocations to prevent memory exhaustion attacks
 const MAX_SECURE_ALLOCATION_SIZE: usize = 1024 * 1024; // 1MB
 
 /// A secure string that automatically clears its contents when dropped
 pub struct SecureString {
-    inner: Secret<String>,
+    inner: SecretString,
 }
 
 impl std::fmt::Debug for SecureString {
@@ -35,7 +35,7 @@ impl SecureString {
             ));
         }
 
-        Ok(Self { inner: Secret::new(s) })
+        Ok(Self { inner: SecretString::from(s) })
     }
 
     /// Create a new secure string without validation (unsafe)
@@ -44,7 +44,7 @@ impl SecureString {
     /// This function does not validate the input size and should only be used
     /// when the caller has already validated the size.
     pub unsafe fn new_unchecked(s: String) -> Self {
-        Self { inner: Secret::new(s) }
+        Self { inner: SecretString::from(s) }
     }
 
     /// Get the value (use sparingly and securely)
@@ -55,13 +55,13 @@ impl SecureString {
     /// Clear the contents
     pub fn clear(&mut self) {
         // Replacing the inner Secret drops the old value, which secrecy zeroizes.
-        self.inner = Secret::new(String::new());
+        self.inner = SecretString::default();
     }
 }
 
 /// A secure byte vector that automatically clears its contents when dropped
 pub struct SecureBytes {
-    inner: Secret<Vec<u8>>,
+    inner: SecretSlice<u8>,
 }
 
 impl std::fmt::Debug for SecureBytes {
@@ -82,7 +82,7 @@ impl SecureBytes {
             ));
         }
 
-        Ok(Self { inner: Secret::new(bytes) })
+        Ok(Self { inner: SecretSlice::from(bytes) })
     }
 
     /// Create a new secure byte vector without validation (unsafe)
@@ -91,7 +91,7 @@ impl SecureBytes {
     /// This function does not validate the input size and should only be used
     /// when the caller has already validated the size.
     pub unsafe fn new_unchecked(bytes: Vec<u8>) -> Self {
-        Self { inner: Secret::new(bytes) }
+        Self { inner: SecretSlice::from(bytes) }
     }
 
     /// Get the value (use sparingly and securely)
@@ -102,7 +102,7 @@ impl SecureBytes {
     /// Clear the contents
     pub fn clear(&mut self) {
         // Replacing the inner Secret drops the old value, which secrecy zeroizes.
-        self.inner = Secret::new(Vec::new());
+        self.inner = SecretSlice::default();
     }
 }
 

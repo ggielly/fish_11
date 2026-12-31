@@ -237,7 +237,7 @@ fn get_or_generate_keypair_internal() -> DllResult<(X25519KeyPair, bool)> {
             // and we are inside the dll where we know the types.
             let new_keypair = match boxed_keypair.as_any().downcast_ref::<X25519KeyPair>() {
                 Some(kp) => X25519KeyPair {
-                    private_key: secrecy::Secret::new(*kp.private_key.expose_secret()),
+                    private_key: secrecy::SecretBox::new(Box::new(*kp.private_key.expose_secret())),
                     public_key: kp.public_key,
                     creation_time: kp.creation_time,
                     representative: kp.representative,
@@ -457,7 +457,7 @@ mod tests {
     fn test_validate_keypair_safety_all_zeros() {
         let keypair = X25519KeyPair {
             public_key: [0u8; 32],
-            private_key: secrecy::Secret::new([0u8; 32]),
+            private_key: secrecy::SecretBox::new(Box::new([0u8; 32])),
             creation_time: chrono::Utc::now(),
             representative: None,
         };
@@ -480,7 +480,7 @@ mod tests {
 
         let keypair = X25519KeyPair {
             public_key: [0u8; 32],
-            private_key: secrecy::Secret::new(private_key),
+            private_key: secrecy::SecretBox::new(Box::new(private_key)),
             creation_time: chrono::Utc::now(),
             representative: None,
         };
@@ -497,7 +497,7 @@ mod tests {
 
         let keypair = X25519KeyPair {
             public_key,
-            private_key: secrecy::Secret::new([0u8; 32]),
+            private_key: secrecy::SecretBox::new(Box::new([0u8; 32])),
             creation_time: chrono::Utc::now(),
             representative: None,
         };
@@ -568,7 +568,7 @@ mod tests {
     fn test_validate_keypair_all_zeros() {
         let keypair = X25519KeyPair {
             public_key: [0u8; 32],
-            private_key: secrecy::Secret::new([0u8; 32]),
+            private_key: secrecy::SecretBox::new(Box::new([0u8; 32])),
             creation_time: chrono::Utc::now(),
             representative: None,
         };
@@ -584,7 +584,7 @@ mod tests {
 
         let keypair = X25519KeyPair {
             public_key: [0u8; 32],
-            private_key: secrecy::Secret::new(private_key),
+            private_key: secrecy::SecretBox::new(Box::new(private_key)),
             creation_time: chrono::Utc::now(),
             representative: None,
         };
@@ -600,7 +600,7 @@ mod tests {
 
         let keypair = X25519KeyPair {
             public_key,
-            private_key: secrecy::Secret::new([0u8; 32]),
+            private_key: secrecy::SecretBox::new(Box::new([0u8; 32])),
             creation_time: chrono::Utc::now(),
             representative: None,
         };

@@ -11,8 +11,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use num_bigint::BigUint;
 use num_traits::Num;
-use rand::RngCore;
-use rand::rngs::OsRng;
+use rand::Rng;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
@@ -293,7 +292,7 @@ pub fn generate_dh1080_keypair() -> Result<DH1080KeyPair, DllError> {
 
     // SECURITY: use the OS CSPRNG (not a userspace PRNG) and keep the private
     // exponent in the valid range [2, p-2].
-    let mut rng = OsRng;
+    let mut rng = rand::rng();
     let p_minus_two = &p - BigUint::from(2u32);
     let priv_key: BigUint = loop {
         let mut bytes = [0u8; 135];

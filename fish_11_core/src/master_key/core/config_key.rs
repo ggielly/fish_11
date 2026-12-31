@@ -1,3 +1,4 @@
+use rand::Rng;
 // Configuration Key - Specialized key for encrypting/decrypting configuration
 
 use std::fmt;
@@ -6,8 +7,6 @@ use std::sync::{Arc, Mutex};
 use base64::Engine;
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key};
-use rand::RngCore;
-use rand::rngs::OsRng;
 use zeroize::Zeroize;
 
 use super::master_key::MasterKey;
@@ -82,7 +81,7 @@ impl ConfigKey {
     /// Generate a random nonce for encryption using the OS CSPRNG
     fn generate_nonce(&self) -> [u8; 12] {
         let mut nonce = [0u8; 12];
-        OsRng.fill_bytes(&mut nonce);
+        rand::rng().fill_bytes(&mut nonce);
         nonce
     }
 

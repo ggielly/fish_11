@@ -22,7 +22,7 @@ x25519-dalek = { version = "3.0.0", features = ["static_secrets", "getrandom"] }
 elligator2 = "0.1"
 chacha20poly1305 = "0.11.0"
 
-rand = "0.8.7"   # Can't bump to 0.9.2 because x25519 is not compatible >v0.9
+rand = "0.10.5"
 getrandom = { version = "0.4", features = ["sys_rng"] }
 sha2 = "0.11.3"
 base64 = "0.23.1"
@@ -32,7 +32,7 @@ rust-ini = "0.21.3"
 
 # Security enhancements
 subtle = "2.5"
-secrecy = "0.8"         # Can't bump to 0.10.0 because of a breaking change
+secrecy = "0.10.3"
 hkdf = "0.13.0"
 hmac = "0.13.0"
 lru_time_cache = "0.11"

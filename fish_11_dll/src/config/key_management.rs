@@ -818,7 +818,7 @@ pub(crate) fn get_keypair_internal(
         };
 
         return Ok(Some(crypto::x25519::X25519KeyPair {
-            private_key: secrecy::Secret::new(private_key),
+            private_key: secrecy::SecretBox::new(Box::new(private_key)),
             public_key,
             creation_time,
             representative,

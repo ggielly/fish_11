@@ -12,8 +12,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use chacha20poly1305::aead::Aead;
 use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce};
-use rand::RngCore;
-use rand::rngs::OsRng;
+use rand::Rng;
 use sled::{Db, Tree};
 use tracing::{debug, info, warn};
 
@@ -93,12 +92,12 @@ impl EncryptedStore {
         // Generate a random nonce per record (standard AEAD practice)
         let nonce = {
             let mut n = [0u8; 12];
-            OsRng.fill_bytes(&mut n);
+            rand::rng().fill_bytes(&mut n);
             n
         };
 
         let ciphertext = cipher
-            .encrypt(&Nonce::from_slice(&nonce), plaintext)
+            .encrypt(&Nonce::from(nonce), plaintext)
             .map_err(|e| anyhow::anyhow!("Encryption failed: {}", e))?;
 
         Ok((nonce.to_vec(), ciphertext))
@@ -110,7 +109,7 @@ impl EncryptedStore {
             .map_err(|e| anyhow::anyhow!("Failed to create cipher: {}", e))?;
 
         let plaintext = cipher
-            .decrypt(Nonce::from_slice(nonce), ciphertext)
+            .decrypt(&Nonce::try_from(nonce).expect("12-byte nonce"), ciphertext)
             .map_err(|e| anyhow::anyhow!("Decryption failed: {}", e))?;
 
         Ok(plaintext)

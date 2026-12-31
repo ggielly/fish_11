@@ -18,14 +18,13 @@
 //! - **v1 (legacy, decrypt only)**: `[version=1][generation u32 BE][counter u64 BE][ciphertext]`
 //!   The nonce is reconstructed from the counter as `[0u8; 4] || counter.to_be_bytes()`.
 
+use rand::Rng;
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use once_cell::sync::Lazy;
-use rand::RngCore;
-use rand::rngs::OsRng;
 
 /// Legacy blob version using counter-derived nonces (decrypt only).
 pub const BLOB_VERSION_COUNTER: u8 = 1;
@@ -220,7 +219,7 @@ pub fn encrypt_data(
 
     // Always use a fresh OS-generated random nonce.
     let mut nonce_bytes = [0u8; 12];
-    OsRng.fill_bytes(&mut nonce_bytes);
+    rand::rng().fill_bytes(&mut nonce_bytes);
 
     let aad = v2_associated_data(generation);
 
