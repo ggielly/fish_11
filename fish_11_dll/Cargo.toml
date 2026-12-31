@@ -28,6 +28,7 @@ sha2 = "0.11.3"
 base64 = "0.23.1"
 log = { version = "0.4.26", features = ["std"] }
 chrono = "0.4.40"
+rust-ini = "0.21.3"
 
 # Security enhancements
 subtle = "2.5"
@@ -36,7 +37,6 @@ hkdf = "0.13.0"
 hmac = "0.13.0"
 lru_time_cache = "0.11"
 zeroize = "1.8"
-libc = "0.2.177"
 parking_lot = "0.13.0"
 thiserror = "2.0"
 
@@ -46,7 +46,6 @@ serde_json = "1.0"
 
 # Legacy compatibility
 dirs = "7.0.0"
-tempfile = "3"
 sha1 = "0.11"
 hex = "0.4"
 blowfish = "0.10.0"
@@ -77,6 +76,7 @@ windows = { version = "0.101.0", features = [
 
 [dev-dependencies]
 tempfile = "3.0"
+libc = "0.2.177"
 
 [package.metadata.cargo-post]
 post-build = [

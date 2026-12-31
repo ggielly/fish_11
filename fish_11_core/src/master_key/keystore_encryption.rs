@@ -26,12 +26,12 @@ pub fn encrypt_keystore_data(
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let mut nonce_bytes = [0u8; 12];
     OsRng.fill_bytes(&mut nonce_bytes);
-    let nonce = Nonce::from_slice(&nonce_bytes);
+    let nonce = Nonce::from(nonce_bytes);
 
-    let cipher = ChaCha20Poly1305::new(Key::from_slice(key));
+    let cipher = ChaCha20Poly1305::new(&Key::from(*key));
 
     let ciphertext =
-        cipher.encrypt(nonce, data).map_err(|e| format!("Encryption failed: {}", e))?;
+        cipher.encrypt(&nonce, data).map_err(|e| format!("Encryption failed: {}", e))?;
 
     let mut result = Vec::with_capacity(nonce_bytes.len() + ciphertext.len());
     result.extend_from_slice(&nonce_bytes);
@@ -50,13 +50,13 @@ pub fn decrypt_keystore_data(
     }
 
     let nonce_bytes: [u8; 12] = encrypted_data[..12].try_into().unwrap();
-    let nonce = Nonce::from_slice(&nonce_bytes);
+    let nonce = Nonce::from(nonce_bytes);
     let ciphertext = &encrypted_data[12..];
 
-    let cipher = ChaCha20Poly1305::new(Key::from_slice(key));
+    let cipher = ChaCha20Poly1305::new(&Key::from(*key));
 
     let plaintext =
-        cipher.decrypt(nonce, ciphertext).map_err(|e| format!("Decryption failed: {}", e))?;
+        cipher.decrypt(&nonce, ciphertext).map_err(|e| format!("Decryption failed: {}", e))?;
 
     Ok(plaintext)
 }

@@ -235,10 +235,11 @@ impl EncryptedStore {
             None => None,
         };
 
-        tree.compare_and_swap(key, old_blob.as_deref(), new_blob.as_deref())
-            .map_err(|e| anyhow::anyhow!("CAS failed: {}", e))?;
-
-        Ok(true)
+        match tree.compare_and_swap(key, old_blob.as_deref(), new_blob.as_deref()) {
+            Ok(Ok(())) => Ok(true),
+            Ok(Err(_)) => Ok(false),
+            Err(e) => Err(anyhow::anyhow!("CAS failed: {}", e)),
+        }
     }
 
     /// Compact the database to reclaim space.

@@ -197,7 +197,7 @@ impl AppConfig {
                 anyhow::bail!("mls.mode must be 'relay', 'full', or 'master-key', got '{}'", other)
             }
         }
-        if self.backlog.listen_port == 0 || self.backlog.listen_port > 65535 {
+        if self.backlog.listen_port == 0 {
             anyhow::bail!("backlog.listen_port must be 1-65535");
         }
         Ok(())

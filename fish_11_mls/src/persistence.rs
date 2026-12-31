@@ -121,13 +121,13 @@ impl PersistedGroup {
 
         // Encrypt serialized_mls_group if a key is provided
         if let Some(key) = encryption_key {
-            let cipher = ChaCha20Poly1305::new(Key::from_slice(key));
+            let cipher = ChaCha20Poly1305::new(&Key::from(*key));
             let mut nonce_bytes = [0u8; 12];
             rand::rng().fill_bytes(&mut nonce_bytes);
-            let nonce = Nonce::from_slice(&nonce_bytes);
+            let nonce = Nonce::from(nonce_bytes);
 
             let ciphertext = cipher
-                .encrypt(nonce, group_to_save.serialized_mls_group.as_ref())
+                .encrypt(&nonce, group_to_save.serialized_mls_group.as_ref())
                 .map_err(|e| Fcep2Error::Persistence(format!("Encryption failed: {}", e)))?;
 
             // Prepend nonce to ciphertext
@@ -222,11 +222,11 @@ impl PersistedGroup {
                         "Encrypted group data too short".to_string(),
                     ));
                 }
-                let cipher = ChaCha20Poly1305::new(Key::from_slice(key));
+                let cipher = ChaCha20Poly1305::new(&Key::from(*key));
                 let (nonce_bytes, ciphertext) = loaded.serialized_mls_group.split_at(12);
-                let nonce = Nonce::from_slice(nonce_bytes);
+                let nonce = Nonce::try_from(nonce_bytes).expect("12-byte nonce");
                 let plaintext = cipher
-                    .decrypt(nonce, ciphertext)
+                    .decrypt(&nonce, ciphertext)
                     .map_err(|e| Fcep2Error::Persistence(format!("Decryption failed: {}", e)))?;
                 loaded.serialized_mls_group = plaintext;
             } else {

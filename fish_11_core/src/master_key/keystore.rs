@@ -231,8 +231,8 @@ impl Keystore {
         let ciphertext = &file_content[ciphertext_start..];
 
         let mut key = Self::derive_keystore_key(password, salt)?;
-        let cipher = ChaCha20Poly1305::new(Key::from_slice(&key));
-        let decrypted = cipher.decrypt(Nonce::from_slice(nonce), ciphertext);
+        let cipher = ChaCha20Poly1305::new(&Key::from(key));
+        let decrypted = cipher.decrypt(&Nonce::try_from(nonce).expect("12-byte nonce"), ciphertext);
         key.zeroize();
 
         let plaintext = decrypted.map_err(
@@ -261,8 +261,8 @@ impl Keystore {
         OsRng.fill_bytes(&mut nonce_bytes);
 
         let mut key = Self::derive_keystore_key(password, &salt)?;
-        let cipher = ChaCha20Poly1305::new(Key::from_slice(&key));
-        let encrypted = cipher.encrypt(Nonce::from_slice(&nonce_bytes), ini_string.as_bytes());
+        let cipher = ChaCha20Poly1305::new(&Key::from(key));
+        let encrypted = cipher.encrypt(&Nonce::from(nonce_bytes), ini_string.as_bytes());
         key.zeroize();
 
         let ciphertext = encrypted.map_err(|e| format!("Keystore encryption failed: {}", e))?;

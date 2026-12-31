@@ -41,16 +41,16 @@ impl ConfigKey {
     pub fn encrypt_config(&self, config_data: &str) -> Result<String, String> {
         use chacha20poly1305::Nonce;
 
-        let cipher = ChaCha20Poly1305::new(Key::from_slice(&self.key_material));
+        let cipher = ChaCha20Poly1305::new(&Key::from(self.key_material));
         let nonce = self.generate_nonce();
-        let nonce = Nonce::from_slice(&nonce);
+        let nonce = Nonce::from(nonce);
 
         cipher
-            .encrypt(nonce, config_data.as_bytes())
+            .encrypt(&nonce, config_data.as_bytes())
             .map_err(|e| format!("Config encryption failed: {}", e))
             .map(|ciphertext| {
                 let mut result = Vec::with_capacity(nonce.len() + ciphertext.len());
-                result.extend_from_slice(nonce);
+                result.extend_from_slice(&nonce);
                 result.extend_from_slice(&ciphertext);
                 base64::engine::general_purpose::STANDARD.encode(&result)
             })
@@ -69,12 +69,12 @@ impl ConfigKey {
         }
 
         let nonce_bytes = &encrypted_bytes[..12];
-        let nonce = Nonce::from_slice(nonce_bytes);
+        let nonce = Nonce::try_from(nonce_bytes).expect("12-byte nonce");
         let ciphertext = &encrypted_bytes[12..];
-        let cipher = ChaCha20Poly1305::new(Key::from_slice(&self.key_material));
+        let cipher = ChaCha20Poly1305::new(&Key::from(self.key_material));
 
         cipher
-            .decrypt(nonce, ciphertext)
+            .decrypt(&nonce, ciphertext)
             .map_err(|e| format!("Config decryption failed: {}", e))
             .map(|plaintext| String::from_utf8_lossy(&plaintext).into_owned())
     }

@@ -147,8 +147,8 @@ fn seal(master: &[u8; 32], plaintext: &[u8]) -> Result<Vec<u8>, DllError> {
     use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 
     let nonce_bytes = crate::utils::generate_random_bytes(DEVICE_NONCE);
-    let cipher = ChaCha20Poly1305::new(Key::from_slice(master));
-    let ciphertext = cipher.encrypt(Nonce::from_slice(&nonce_bytes), plaintext).map_err(|_| {
+    let cipher = ChaCha20Poly1305::new(&Key::from(*master));
+    let ciphertext = cipher.encrypt(&Nonce::try_from(nonce_bytes.as_slice()).expect("12-byte nonce"), plaintext).map_err(|_| {
         DllError::EncryptionFailed {
             context: "FCEP-2 device file".to_string(),
             cause: "AEAD encryption failed".to_string(),
@@ -170,8 +170,8 @@ fn open_sealed(master: &[u8; 32], data: &[u8]) -> Result<Vec<u8>, DllError> {
     }
     let nonce = &data[DEVICE_MAGIC.len()..DEVICE_MAGIC.len() + DEVICE_NONCE];
     let ct = &data[DEVICE_MAGIC.len() + DEVICE_NONCE..];
-    let cipher = ChaCha20Poly1305::new(Key::from_slice(master));
-    cipher.decrypt(Nonce::from_slice(nonce), ct).map_err(|_| {
+    let cipher = ChaCha20Poly1305::new(&Key::from(*master));
+    cipher.decrypt(&Nonce::try_from(nonce).expect("12-byte nonce"), ct).map_err(|_| {
         DllError::ConfigMalformed(
             "FCEP-2 device file cannot be decrypted with the current master key".to_string(),
         )

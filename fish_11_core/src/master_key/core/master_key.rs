@@ -52,14 +52,14 @@ impl MasterKey {
     /// Encrypt data using this master key
     pub fn encrypt(&self, data: &[u8]) -> Result<Vec<u8>, String> {
         use chacha20poly1305::Nonce;
-        let cipher = ChaCha20Poly1305::new(Key::from_slice(&self.key_material));
+        let cipher = ChaCha20Poly1305::new(&Key::from(self.key_material));
         let nonce = self.generate_nonce();
-        let nonce = Nonce::from_slice(&nonce);
+        let nonce = Nonce::from(nonce);
 
-        cipher.encrypt(nonce, data).map_err(|e| format!("Encryption failed: {}", e)).map(
+        cipher.encrypt(&nonce, data).map_err(|e| format!("Encryption failed: {}", e)).map(
             |ciphertext| {
                 let mut result = Vec::with_capacity(nonce.len() + ciphertext.len());
-                result.extend_from_slice(nonce);
+                result.extend_from_slice(&nonce);
                 result.extend_from_slice(&ciphertext);
                 result
             },
@@ -74,11 +74,11 @@ impl MasterKey {
         }
 
         let nonce_bytes = &encrypted_data[..12];
-        let nonce = Nonce::from_slice(nonce_bytes);
+        let nonce = Nonce::try_from(nonce_bytes).expect("12-byte nonce");
         let ciphertext = &encrypted_data[12..];
-        let cipher = ChaCha20Poly1305::new(Key::from_slice(&self.key_material));
+        let cipher = ChaCha20Poly1305::new(&Key::from(self.key_material));
 
-        cipher.decrypt(nonce, ciphertext).map_err(|e| format!("Decryption failed: {}", e))
+        cipher.decrypt(&nonce, ciphertext).map_err(|e| format!("Decryption failed: {}", e))
     }
 
     /// Generate a random nonce for encryption using the OS CSPRNG

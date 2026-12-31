@@ -112,10 +112,10 @@ pub fn seal_value(
 
     let mut nonce_bytes = [0u8; NONCE_LEN];
     rand::rng().fill_bytes(&mut nonce_bytes);
-    let nonce = XNonce::from_slice(&nonce_bytes);
+    let nonce = XNonce::from(nonce_bytes);
 
     let ciphertext = cipher
-        .encrypt(nonce, Payload { msg: plaintext, aad })
+        .encrypt(&nonce, Payload { msg: plaintext, aad })
         .map_err(|e| SqliteStorageError::Sqlite(format!("AEAD encrypt failed: {}", e)))?;
 
     let mut out = Vec::with_capacity(SEALED_OVERHEAD + plaintext.len());
@@ -145,14 +145,14 @@ pub fn open_value(
     }
 
     let _version = u16::from_be_bytes([sealed[5], sealed[6]]);
-    let nonce = XNonce::from_slice(&sealed[7..7 + NONCE_LEN]);
+    let nonce = XNonce::try_from(&sealed[7..7 + NONCE_LEN]).expect("24-byte nonce");
 
     let ciphertext = &sealed[7 + NONCE_LEN..];
 
     let cipher = XChaCha20Poly1305::new_from_slice(&key.0)
         .map_err(|e| SqliteStorageError::Sqlite(format!("AEAD key setup failed: {}", e)))?;
 
-    cipher.decrypt(nonce, Payload { msg: ciphertext, aad }).map_err(|_| {
+    cipher.decrypt(&nonce, Payload { msg: ciphertext, aad }).map_err(|_| {
         SqliteStorageError::Sqlite("AEAD decrypt failed (wrong key or tampered)".to_string())
     })
 }

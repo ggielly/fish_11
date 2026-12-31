@@ -12,7 +12,6 @@ use std::any::Any;
 use chrono::{DateTime, Duration, Utc};
 use hkdf::Hkdf;
 use log::warn;
-use rand::rngs::OsRng;
 use secrecy::{ExposeSecret, Secret};
 use sha2::Sha256;
 use subtle::ConstantTimeEq;

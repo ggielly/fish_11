@@ -3,6 +3,7 @@
 //! Multi-OS, static-friendly (no DLL loading, no external runtime deps),
 //! single-binary bot with eggdrop-like simple features, FCEP-2 (MLS/RFC 9420)
 //! support and authenticated cluster recognition.
+#![allow(dead_code)]
 
 mod bot;
 mod cluster;

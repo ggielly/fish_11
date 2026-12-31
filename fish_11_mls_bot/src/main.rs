@@ -11,6 +11,7 @@
 //!   - FCEP-2 KeyPackage, Welcome, Commit relay (§11.4, §13, §15, §18)
 //!   - Key master / backup base role (§11.4)
 
+#![allow(dead_code)]
 mod backlog_client;
 mod backlog_server;
 mod config;

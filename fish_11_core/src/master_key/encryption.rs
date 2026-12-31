@@ -216,7 +216,7 @@ pub fn encrypt_data(
     generation: u32,
 ) -> Result<EncryptedBlob, String> {
     // Create cipher instance
-    let cipher = ChaCha20Poly1305::new(Key::from_slice(key));
+    let cipher = ChaCha20Poly1305::new(&Key::from(*key));
 
     // Always use a fresh OS-generated random nonce.
     let mut nonce_bytes = [0u8; 12];
@@ -226,7 +226,7 @@ pub fn encrypt_data(
 
     // Encrypt the data, authenticating version and generation.
     let ciphertext = cipher
-        .encrypt(Nonce::from_slice(&nonce_bytes), Payload { msg: data, aad: &aad })
+        .encrypt(&Nonce::from(nonce_bytes), Payload { msg: data, aad: &aad })
         .map_err(|e| format!("Encryption failed: {}", e))?;
 
     Ok(EncryptedBlob::new(generation, nonce_bytes, ciphertext))
@@ -245,15 +245,15 @@ pub fn encrypt_data(
 /// * `Result<Vec<u8>, String>` - The decrypted plaintext
 pub fn decrypt_data(blob: &EncryptedBlob, key: &[u8; 32]) -> Result<Vec<u8>, String> {
     // Create cipher instance
-    let cipher = ChaCha20Poly1305::new(Key::from_slice(key));
-    let nonce = Nonce::from_slice(&blob.nonce);
+    let cipher = ChaCha20Poly1305::new(&Key::from(*key));
+    let nonce = Nonce::from(blob.nonce);
 
     let plaintext = match blob.version {
         // Legacy blobs used a counter nonce and no associated data.
-        BLOB_VERSION_COUNTER => cipher.decrypt(nonce, blob.ciphertext.as_ref()),
+        BLOB_VERSION_COUNTER => cipher.decrypt(&nonce, blob.ciphertext.as_ref()),
         BLOB_VERSION_RANDOM_NONCE => {
             let aad = v2_associated_data(blob.generation);
-            cipher.decrypt(nonce, Payload { msg: &blob.ciphertext, aad: &aad })
+            cipher.decrypt(&nonce, Payload { msg: &blob.ciphertext, aad: &aad })
         }
         version => return Err(format!("Unsupported encrypted blob version: {}", version)),
     };
@@ -280,9 +280,9 @@ mod tests {
     fn legacy_encrypt(data: &[u8], key: &[u8; 32], counter: u64) -> Vec<u8> {
         let mut nonce_bytes = [0u8; 12];
         nonce_bytes[4..].copy_from_slice(&counter.to_be_bytes());
-        let cipher = ChaCha20Poly1305::new(Key::from_slice(key));
+        let cipher = ChaCha20Poly1305::new(&Key::from(*key));
         let ciphertext =
-            cipher.encrypt(Nonce::from_slice(&nonce_bytes), data).expect("legacy encryption");
+            cipher.encrypt(&Nonce::from(nonce_bytes), data).expect("legacy encryption");
         ciphertext
     }
 
