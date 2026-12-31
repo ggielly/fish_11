@@ -909,7 +909,7 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
 name = "fish_11"
-version = "11.26.1"
+version = "11.26.2"
 dependencies = [
  "base64",
  "blowfish",
@@ -954,7 +954,7 @@ dependencies = [
 
 [[package]]
 name = "fish_11_bot"
-version = "11.26.1"
+version = "11.26.2"
 dependencies = [
  "base64",
  "chacha20poly1305",
@@ -977,7 +977,7 @@ dependencies = [
 
 [[package]]
 name = "fish_11_cli"
-version = "11.25.0"
+version = "11.26.2"
 dependencies = [
  "fish_11_core",
  "libloading 0.9.1",
@@ -987,7 +987,7 @@ dependencies = [
 
 [[package]]
 name = "fish_11_core"
-version = "11.26.1"
+version = "11.26.2"
 dependencies = [
  "argon2",
  "base64",
@@ -1013,7 +1013,7 @@ dependencies = [
 
 [[package]]
 name = "fish_11_inject"
-version = "11.26.1"
+version = "11.26.2"
 dependencies = [
  "bytes",
  "dashmap",
@@ -1028,7 +1028,7 @@ dependencies = [
 
 [[package]]
 name = "fish_11_mls"
-version = "11.26.1"
+version = "11.26.2"
 dependencies = [
  "base64",
  "chacha20poly1305",
@@ -1051,7 +1051,7 @@ dependencies = [
 
 [[package]]
 name = "fish_11_mls_bot"
-version = "11.26.0"
+version = "11.26.2"
 dependencies = [
  "anyhow",
  "base64",
@@ -1083,7 +1083,7 @@ dependencies = [
 
 [[package]]
 name = "fish_11_relay"
-version = "11.26.1"
+version = "11.26.2"
 dependencies = [
  "anyhow",
  "base64",

@@ -24,7 +24,7 @@
     otherwise the REST API with $env:GITHUB_TOKEN.
 
 .PARAMETER Version
-    Release version, e.g. 11.26.0. Defaults to the version in fish_11_dll/Cargo.toml.
+    Release version, e.g. 11.26.2. Defaults to the version in fish_11_dll/Cargo.toml.
 
 .PARAMETER Build
     Build number appended to the package name. Defaults to the git commit count.

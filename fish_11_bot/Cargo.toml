@@ -1,6 +1,6 @@
 [package]
 name = "fish_11_bot"
-version = "11.26.1"
+version = "11.26.2"
 edition = "2021"
 description = "FiSH-11 FCEP-2.1 IRC bot - multi-OS, static, eggdrop-like simple bot with cluster mode"
 license = "GPL-3.0-or-later"

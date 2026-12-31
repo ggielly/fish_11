@@ -1,6 +1,6 @@
 [package]
 name = "fish_11_mls_bot"
-version = "11.26.0"
+version = "11.26.2"
 edition = "2021"
 description = "FiSH_11 - FCEP-2 MLS IRC test bot with backlog and encrypted NoSQL storage"
 license = "GPL-3.0-or-later"

@@ -9,7 +9,7 @@
     uploaded to the release tagged v<Version>.
 
 .PARAMETER Version
-    Release version, without the 'v' prefix (e.g. 11.26.0).
+    Release version, without the 'v' prefix (e.g. 11.26.2).
 
 .PARAMETER GithubToken
     GitHub token with 'repo' scope. Defaults to $env:GITHUB_TOKEN.
@@ -19,7 +19,7 @@
     Skip the rustfmt check and the test suite before packaging.
 
 .EXAMPLE
-    .\scripts\upload-release-assets.ps1 -Version 11.26.0
+    .\scripts\upload-release-assets.ps1 -Version 11.26.2
 #>
 
 [CmdletBinding()]

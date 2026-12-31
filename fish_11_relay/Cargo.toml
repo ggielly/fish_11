@@ -1,6 +1,6 @@
 [package]
 name = "fish_11_relay"
-version = "11.26.1"
+version = "11.26.2"
 edition = "2021"
 description = "FiSH_11 - FCEP-2 IRC synchronizer and relay bot"
 license = "GPL-3.0-or-later"

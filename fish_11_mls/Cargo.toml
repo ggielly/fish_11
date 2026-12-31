@@ -1,6 +1,6 @@
 [package]
 name = "fish_11_mls"
-version = "11.26.1"
+version = "11.26.2"
 edition = "2021"
 description = "FCEP-2 MLS group encryption core for FiSH-11"
 license = "GPL-3.0-or-later"
