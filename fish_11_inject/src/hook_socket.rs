@@ -5,11 +5,15 @@ use std::ffi::c_int;
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex as StdMutex};
 
+#[cfg(debug_assertions)]
 use fish_11_core::globals::{
     CMD_JOIN, CMD_NOTICE, CMD_PRIVMSG, KEY_EXCHANGE_INIT, KEY_EXCHANGE_PUBKEY,
 };
-use log::{debug, error, info, trace, warn};
+#[cfg(debug_assertions)]
+use log::{debug, trace};
+use log::{error, info, warn};
 use retour::{Function, GenericDetour};
+#[cfg(debug_assertions)]
 use sha2::{Digest, Sha256};
 use windows::Win32::Networking::WinSock::{
     SOCKADDR, SOCKET, SOCKET_ERROR, WSAEINTR, WSAEINVAL, WSAGetLastError, WSASetLastError,
@@ -273,13 +277,13 @@ pub unsafe extern "system" fn hooked_send(
     #[cfg(debug_assertions)]
     debug!("[SEND DEBUG] socket {}: sending {} bytes via send()", s.0, len);
 
+    #[cfg(debug_assertions)]
     if data_slice.len() > 128 {
         let mut hasher = Sha256::new();
         hasher.update(data_slice);
         let hash = hasher.finalize();
         let hash_hex: String = hash.iter().map(|b| format!("{:02x}", b)).collect();
 
-        #[cfg(debug_assertions)]
         trace!(
             "Socket {}: [SEND HOOK] large buffer: len={} SHA256={}",
             s.0,

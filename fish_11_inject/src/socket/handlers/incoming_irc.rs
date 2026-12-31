@@ -1,8 +1,11 @@
+#[cfg(debug_assertions)]
 use fish_11_core::globals::{
     CMD_NOTICE, CMD_PRIVMSG, ENCRYPTION_PREFIX_FISH, ENCRYPTION_PREFIX_MCPS, ENCRYPTION_PREFIX_OK,
     KEY_EXCHANGE_INIT, KEY_EXCHANGE_PUBKEY,
 };
-use log::{debug, info, trace, warn};
+#[cfg(debug_assertions)]
+use log::debug;
+use log::{info, trace, warn};
 
 use crate::log_sensitive;
 use crate::socket::info::SocketInfo;

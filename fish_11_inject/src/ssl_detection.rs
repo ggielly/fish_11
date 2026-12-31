@@ -1,6 +1,8 @@
 use std::ffi::CString;
 
-use log::{debug, error};
+#[cfg(debug_assertions)]
+use log::debug;
+use log::error;
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::System::LibraryLoader::{GetModuleFileNameA, GetProcAddress};
 use windows::core::PCSTR;

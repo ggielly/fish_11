@@ -4,7 +4,9 @@ use std::collections::HashMap;
 use std::ffi::{CStr, CString};
 
 use fish_11_core::globals::FISH_INJECT_ENGINE_VERSION;
-use log::{error, info, trace, warn};
+#[cfg(debug_assertions)]
+use log::trace;
+use log::{error, info, warn};
 use parking_lot::{Mutex, RwLock};
 
 // C structure definition provided by engines.

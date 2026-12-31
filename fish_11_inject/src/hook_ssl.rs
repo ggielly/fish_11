@@ -2,7 +2,9 @@ use std::ffi::{CString, c_int};
 use std::sync::Mutex as StdMutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use log::{debug, error, info, trace, warn};
+#[cfg(debug_assertions)]
+use log::{debug, info};
+use log::{error, trace, warn};
 use once_cell::sync::Lazy;
 use retour::{Function, GenericDetour};
 use windows::Win32::Foundation::FARPROC;

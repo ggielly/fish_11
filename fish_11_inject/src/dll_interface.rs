@@ -4,7 +4,9 @@ use std::sync::atomic::Ordering;
 use fish_11_core::globals::{
     BUILD_DATE, BUILD_NUMBER, BUILD_TIME, BUILD_VERSION, MIRC_RETURN_DATA_COMMAND,
 };
-use log::{debug, error, info, warn};
+#[cfg(debug_assertions)]
+use log::debug;
+use log::{error, info, warn};
 use windows::Win32::Foundation::{HMODULE, HWND};
 use windows::Win32::UI::WindowsAndMessaging::{MB_ICONEXCLAMATION, MB_OK, MessageBoxW};
 
@@ -377,7 +379,7 @@ pub extern "system" fn FiSH11_InjectDebugInfo(
         );
     }
 
-    let copied_len = match write_mirc_output_buffer(
+    let _copied_len = match write_mirc_output_buffer(
         "FiSH11_InjectDebugInfo()",
         data.cast(),
         max_bytes,
@@ -392,7 +394,7 @@ pub extern "system" fn FiSH11_InjectDebugInfo(
     {
         debug!(
             "[DLL_INTERFACE DEBUG] FiSH11_InjectDebugInfo() : copied {} bytes to mIRC data buffer, null-terminated.",
-            copied_len
+            _copied_len
         );
     }
 

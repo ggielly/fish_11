@@ -21,7 +21,9 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use dashmap::DashMap;
-use log::{debug, trace, warn};
+#[cfg(debug_assertions)]
+use log::{debug, trace};
+use log::warn;
 use once_cell::sync::Lazy;
 
 use crate::hook_ssl::SSL;
